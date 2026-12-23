@@ -19,7 +19,9 @@ def exercise(base,effects):
     for key,table in required.items():
         reports[key]={}
         for name,steps in table.items():
-            source=a.digest(["input",key,name])
+            if key==a.OPTIONS:
+                plan=[options.operands(name,i,name in switches) for i in (0,1)]
+                source=a.digest(["option-v2",a.SOURCE[key],name,plan])
             if key!=a.OPTIONS:
                 source,argv,code,out,err,channels=operation.contract(key,name,a.digest)
             ref,actual,observations=[],[],[]
@@ -30,9 +32,9 @@ def exercise(base,effects):
                          code={"shape":3,"transport":5,"multi-sync":1,"watch-sync":130,"rejection":1}.get(name,0),
                          argv=([name] if key!=a.OPTIONS or side else []))
                 if key==a.OPTIONS:
-                    code,out,err,events=options.expected(name,side)
+                    code,out,err,events=options.paired(name,side)
                     channels=options.probes(events)
-                    argv=["gateway"]+(([name] if name in switches else [name,"_"]) if side else [])
+                    argv=plan[side]
                     run.update(argv=argv,code=code,stdout=out,stderr=err,events=events,files=a.digest(channels["disk"]))
                 else:
                     run.update(argv=argv,code=code,stdout=out,stderr=err,files=a.digest(channels["files"]))
@@ -81,6 +83,18 @@ def exercise(base,effects):
             if group==a.OPTIONS:
                 # Recreate a consistent forgery, including both independent
                 # channels and the binding. stdout alone cannot prove a flag.
+                for attack in ("argv","input"):
+                    forged=copy.deepcopy(row)
+                    if attack=="input":
+                        forged["input"]=a.digest("different dataset")
+                    for side,run in enumerate(forged["actual"]):
+                        obs=forged["observations"][side]
+                        if attack=="argv":
+                            run["argv"]=[run["argv"][0],"--unexpected",*run["argv"][1:]]
+                        run["input"]=obs["input"]=forged["input"]
+                        forged["reference"][side]=dict(run,id=forged["reference"][side]["id"])
+                        obs["binding"]=a.digest([identity,artifacts[group],group,case,run])
+                    reject({**reports,group:{**reports[group],case:forged}})
                 erased=copy.deepcopy(row)
                 for side,actual in enumerate(erased["actual"]):
                     actual.update(events=[],stdout=a.digest([side,"forged"]),files=a.digest([]))

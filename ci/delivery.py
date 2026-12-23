@@ -82,13 +82,14 @@ def option_effects(evidence):
             require(type(actual[2]) is int and actual[1:]==want)
     import option_contract
     for trials,flag in zip(evidence["info"],("--help","--version"),strict=True):
-        for trial,side in zip(trials,(0,1),strict=True):
+        other="--version" if flag=="--help" else "--help"
+        for trial,side in zip(trials,(0,1,2),strict=True):
             ident=trial[0]
             require(re.fullmatch("[0-9a-f]{32}",ident) and ident not in seen)
             seen.add(ident)
             code,out,err,events=option_contract.expected(flag,side)
             require(not events and type(trial[2]) is int and type(trial[5]) is int and type(trial[6]) is int)
-            require(trial[1:]==[[flag] if side else [],code,out,err,0,0])
+            require(trial[1:]==[([],[flag],[other,flag])[side],code,out,err,0,0])
 
 
 def gateway(row, revision, archive):

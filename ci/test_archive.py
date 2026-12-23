@@ -34,7 +34,7 @@ def test(source, sha):
             pass
         else:
             raise RuntimeError("installed case omission accepted "+name)
-        for key in ("code","stdout","stderr","server","files","input","effects","id"):
+        for key in ("code","stdout","stderr","server","files","input","effects","id","command","profile"):
             fake={**evidence,key:dict(code=7,server=evidence["server"][:-1] or [["unexpected"]],id="bad").get(key,"a"*64)}
             try:
                 mobile_evidence.validate(dict(paired,cases={**rows,name:fake}),direct)
@@ -107,7 +107,7 @@ def test(source, sha):
         raise RuntimeError("unbound direct observations accepted")
     import copy
     for item in range(2):
-        for side in range(2):
+        for side in range(3):
             for field in range(7):
                 mutated=copy.deepcopy(row["effects"])
                 trial=mutated["info"][item][side]

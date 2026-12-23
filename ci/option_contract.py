@@ -55,9 +55,11 @@ def expected(flag,side):
     status=0
     events=[]
     if name in INFO:
-        if not side:
-            status,err=2,"Invalid arguments\n"
-        elif name=="version":
+        if side==2:
+            status=2
+            left,right=("--help/-h","--version") if name=="help" else ("--version","--help/-h")
+            out=f"argument {left}: not allowed with argument {right}\n"
+        elif side and name=="version":
             pkg=tomllib.loads(Path("Cargo.toml").read_text())["package"]
             out=f'{pkg["name"]} {pkg["version"]} (compatibility target icloudpd 1.36.2)\n'
         else:
@@ -84,3 +86,50 @@ def probes(events):
         channel,detail=event.split(":")
         result[channel].append(detail)
     return result
+
+
+def operands(flag, side, switch):
+    """Sanitized minimum invocation. '_' represents an operand, never a secret."""
+    name=flag[2:]
+    if name in INFO:
+        # --help and an empty command are equivalent. Exercise a genuine
+        # contrast here in addition to the standalone installed help check.
+        base=["gateway","--version"] if name=="help" else ["gateway"]
+    elif name in ("watch-with-interval","username"):
+        base=["sync","--directory","_"]
+        if name!="username":
+            base.extend(["-u","_"])
+    elif name in ("temp-suffix","threads-num","keep-unicode-in-filenames","use-os-locale",
+                  "auto-delete","prune-orphans","prune-orphans-adopt-existing","delete-after-download",
+                  "keep-icloud-recent-days","delete-list","delete-list-max","delete-list-allow-undated"):
+        base=["gateway","-u","_","--directory","_"]
+        if name in ("delete-list-max","delete-list-allow-undated"):
+            base.extend(["--delete-list","_"])
+        if name=="prune-orphans-adopt-existing":
+            base.extend(["--prune-orphans","--folder-structure","none"])
+    else:
+        base=["direct","-u","_","--auth-only"]
+        if name.startswith("webui-"):
+            base.extend(["--watch-with-interval","1"])
+            if name=="webui-host":
+                base.append("--webui-api")
+        if name.startswith("smtp-") or name.startswith("notification-email"):
+            for other in ("--smtp-host","--smtp-port","--notification-email"):
+                if other!=flag:
+                    base.extend([other,"_"])
+            if name=="smtp-password":
+                base.extend(["--smtp-username","_"])
+    if side:
+        base.append(flag)
+        if not switch:
+            base.append("-" if name in ("password","smtp-password") else "_")
+    return base
+
+
+def paired(flag,side):
+    if flag=="--help":
+        return expected("--help",2) if side else expected("--version",1)
+    if flag in ("--log-level","--no-progress-bar"):
+        code,_,err,events=expected(flag,side)
+        return code,sha('{"index":1,"ok":true}\n'),err,events
+    return expected(flag,side)

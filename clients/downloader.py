@@ -83,12 +83,21 @@ def main(args):
         print("downloader.py BIN_DIRECTORY gateway|cloud|direct|sync|automation|retention|mirror [OPTIONS]")
         print("Backend --help describes the icloudpd compatibility target. See docs/options.md for supported combinations.\nUse a trusted absolute installation directory.")
         return 0
+    if len(args)==2 and args[1]=="gateway":
+        args=[*args,"--help"]
     if len(args)<3 or len(args)>1024:
         raise ValueError()
     directory,mode,*flags=args
     root=Path(directory)
     if not root.is_absolute() or mode not in ("gateway","cloud","direct","sync","automation","retention","mirror"):
         raise ValueError()
+    if mode=="gateway" and all(arg in ("--version","--help","-h") for arg in flags):
+        first=LABEL[flags[0]]
+        for arg in flags[1:]:
+            if LABEL[arg]!=first:
+                print(f"argument {LABEL[arg]}: not allowed with argument {first}")
+                return 2
+        flags=flags[:1]
     if flags in (["--help"],["-h"]):
         if mode=="direct":
             print("direct -u PROFILE [-u PROFILE ...] (--auth-only | --list-albums | --list-libraries) [--password-provider keyring|console [--mfa-provider console] [--webui-api]] [--watch-with-interval SECONDS [--webui-api [--webui-host 127.0.0.1]]] [--notification-script ABSOLUTE_PATH] [--smtp-host 127.0.0.1 --smtp-port PORT --notification-email ADDRESS [--notification-email-from ADDRESS] [--smtp-username ADDRESS --smtp-password - | --smtp-no-tls]] [--no-progress-bar] [--log-level LEVEL] [--library PrimarySync] [--domain com]")

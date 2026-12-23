@@ -73,6 +73,22 @@ def routes():
     }
 
 
+def commands(name,args,movie_digest,job):
+    if name in ("help","pipeline"):
+        return [["--mobile",*args]]
+    words=[args]
+    if name in ("cut","shape","transport"):
+        words=[["contract-check","--session","_"]]
+    elif name=="terminal":
+        words.append(["session","status"])
+    elif name=="late-video":
+        words=[["live-check","--write","ferrylight-live-a.mp4",job,movie_digest,"--confirm-write"],
+               ["live-check","--observe-location",job],["live-check","--observe-cleanup",job]]
+    elif name=="write-metadata":
+        words.append(["live-check","--observe-cleanup",job])
+    return [["--mobile","--local-ca","_","--port","_",*w,"--profile","_"] for w in words]
+
+
 def validate(report,direct):
     from mobile_dataset import media, EPOCH, CASES, dataset, digest, sha
     metadata={k:direct[k] for k in ("revision","run","attempt","archive","program")}
@@ -100,7 +116,12 @@ def validate(report,direct):
         err={"pipeline":b"An interactive terminal is required for hidden password and 2FA input.\n",
              "terminal":b"Apple ID: \nPassword: \n"}.get(name,b"")
         code={"cut":5,"shape":3,"transport":5,"pipeline":2}.get(name,0)
-        expected=dict(id=key,input=digest(dataset(name)),code=code,stdout=OUTPUT[name],stderr=sha(err),
+        job="af529923-3683-8124-a38e-b823ee037231"
+        if name=="write-metadata":
+            raw=sha(("mobile-v1/"+filename+"/"+h).encode())
+            job=f"{raw[:8]}-{raw[8:12]}-8{raw[13:16]}-a{raw[17:20]}-{raw[20:32]}"
+        expected=dict(command=digest(commands(name,CASES[name],h,job)),
+                      profile="unused" if name in ("help","pipeline") else "absent-cleared",id=key,input=digest(dataset(name)),code=code,stdout=OUTPUT[name],stderr=sha(err),
                       server=server[name],files=files,effects=digest(effect))
         if digest(row)!=digest(expected):
             raise ValueError("installed mobile mismatch "+name+" "+",".join(k for k in expected if row.get(k)!=expected[k]))

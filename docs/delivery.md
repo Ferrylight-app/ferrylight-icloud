@@ -219,3 +219,23 @@ observer channels. For mobile, the installed run ID and input digest must
 also match the corresponding sealed case. Normalized automation and Android
 channels describe the verifier contract. They do not demonstrate that
 independent producers have executed. Unavailable comparisons stay open.
+
+### Mobile profile and option controls
+
+The package probe checks an unused protected profile before login and a
+missing profile after local logout. Its command digest includes operation
+order, flags and synthetic operands. The temporary CA path, port and profile
+are replaced with placeholders. Passwords and approval text stay on stdin.
+Authentication setup and negative controls run outside the measured route
+trace. The JVM side uses a separate host store adapter. A second JVM can
+read its synthetic session and validate it, which does not test macOS Keychain.
+
+The empty gateway invocation prints the same help as --help in the pinned
+upstream. Both are checked independently, including absence of side effects.
+To distinguish a silently ignored help flag, the package also tests the
+mutually exclusive --version and --help in both orders. The upstream source
+build and the installed product must identify their own versions. A literal
+version mismatch is expected. Each of the 35 outstanding supplemental option
+contracts now pins the sanitized argument plan and reference revision.
+Those plans describe tests still needed. A valid plan digest cannot prove
+that a command ran, that credentials were accepted or that media changed.

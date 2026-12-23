@@ -144,3 +144,21 @@ with tempfile.TemporaryDirectory() as work:
                 assert p.stdout==out.getvalue().encode()
             else:
                 assert p.stdout.endswith(b"'<redacted>'\n")
+
+
+# Run the pinned CLI for real, including the default invocation and both
+# conflict orders. Keep the upstream version separate from the product.
+import hashlib
+with tempfile.TemporaryDirectory() as work:
+    for args,status,expected in (
+            ([],0,"48164be536e0926a1bf3093c189ff431a0f01a82abe34dcfc52c5273c89e3ca0"),
+            (["--help"],0,"48164be536e0926a1bf3093c189ff431a0f01a82abe34dcfc52c5273c89e3ca0"),
+            (["--version"],0,"195ed9d7f7a446d88417071facaf96d82de0e68281c061db2e14fac9917ee580"),
+            (["--help","--version"],2,hashlib.sha256(b"argument --version: not allowed with argument --help/-h\n").hexdigest()),
+            (["--version","--help"],2,hashlib.sha256(b"argument --help/-h: not allowed with argument --version\n").hexdigest())):
+        entry="import sys;sys.argv[0]='icloudpd';from icloudpd.cli import cli;sys.exit(cli())"
+        p=subprocess.run([sys.executable,"-B","-c",entry,*args],cwd=work,stdin=subprocess.DEVNULL,
+                         env=dict(HOME=work,PATH=work,TZ="UTC",COLUMNS="80",LC_ALL="C.UTF-8",
+                                  PYTHONPATH=os.environ["PYTHONPATH"]),timeout=15,capture_output=True)
+        assert not list(Path(work).iterdir()) and not p.stderr
+        assert p.returncode==status and hashlib.sha256(p.stdout).hexdigest()==expected

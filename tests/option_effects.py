@@ -89,7 +89,8 @@ def collect(launcher):
         info=[]
         for flag in ("--help","--version"):
             trials=[]
-            for args in ([],[flag]):
+            other="--version" if flag=="--help" else "--help"
+            for args in ([],[flag],[other,flag]):
                 network.calls.clear()
                 with tempfile.TemporaryDirectory(dir=root) as folder:
                     trial=subprocess.run([launcher,"gateway",*args],cwd=folder,stdin=subprocess.DEVNULL,

@@ -34,9 +34,20 @@ def probe(exe, ca, port, user, password, start, observe, confidential):
             initial=files()
             prefix=[exe,"--mobile","--local-ca",ca,"--port",str(port)]
             suffix=["--profile",profile]
+            launches=[]
+            def record(words):
+                public=[("_" if str(word) in {str(ca),str(port),profile} else str(word)) for word in words[1:]]
+                launches.append(public)
             def invoke(words, data=b"", cwd=root):
+                record(prefix+words+suffix)
                 return subprocess.run(prefix+words+suffix,env=env,cwd=cwd,input=data,capture_output=True,timeout=30)
             active=name not in ("help","pipeline")
+            if active:
+                start(None,None)
+                absent=invoke(["session","status"])
+                assert absent.returncode==1 and not absent.stderr and not observe()
+                assert json.loads(absent.stdout)["stage"]=="vault"
+                confidential(absent.stdout)
             if active and name!="terminal":
                 start(None,None)
                 before=invoke(["session","login"],(user+"\n"+password+"\n").encode())
@@ -51,11 +62,15 @@ def probe(exe, ca, port, user, password, start, observe, confidential):
                     assert observe()[-1][2].endswith("/zones/list" if fault=="absent" else "/records/lookup")
                     assert files()==initial
             start(model,state)
+            launches.clear()
             if not active:
+                record([exe,"--mobile",*args])
                 p=subprocess.run([exe,"--mobile",*args],env=env,input=b"WRITE\n" if name=="pipeline" else b"",
                                  cwd=root,capture_output=True,timeout=10)
             elif name=="terminal":
+                record(prefix+args+suffix)
                 master,slave=pty.openpty()
+                assert termios.tcgetattr(slave)[3]&termios.ECHO
                 try:
                     with subprocess.Popen(prefix+args+suffix,env=env,cwd=root,stdin=slave,stdout=subprocess.PIPE,stderr=subprocess.PIPE) as child:
                         err=b""
@@ -107,6 +122,7 @@ def probe(exe, ca, port, user, password, start, observe, confidential):
                 marker.write_text(str(EPOCH))
                 os.utime(marker,(EPOCH,EPOCH))
                 start(model,state)
+                launches.clear()
                 p=invoke(args,b"WRITE\n")
                 job=json.loads(p.stdout)["auditJob"]
                 assert p.returncode==0 and json.loads(p.stdout)["captureTimeMs"]==1000*EPOCH
@@ -154,9 +170,13 @@ def probe(exe, ca, port, user, password, start, observe, confidential):
                     assert not p.stderr
             trace=observe()
             assert bool(trace)==active
-            traces[name]=dict(id=secrets.token_hex(16),input=digest(model),code=p.returncode,stdout=sha(p.stdout),
-                              stderr=sha(p.stderr),server=trace,files=digest(initial),effects=digest(state))
+            receipt=digest(launches)
             if active:
                 start(None,None)
-                assert not invoke(["session","logout"]).returncode
+                assert invoke(["session","logout"]).returncode==0
+                cleared=invoke(["session","status"])
+                assert cleared.returncode==1 and json.loads(cleared.stdout)["stage"]=="vault" and not observe()
+                confidential(cleared.stdout+cleared.stderr)
+            traces[name]=dict(command=receipt,profile="absent-cleared" if active else "unused",id=secrets.token_hex(16),input=digest(model),code=p.returncode,stdout=sha(p.stdout),
+                              stderr=sha(p.stderr),server=trace,files=digest(initial),effects=digest(state))
     return traces

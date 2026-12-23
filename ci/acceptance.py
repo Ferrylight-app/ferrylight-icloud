@@ -96,13 +96,15 @@ def validate(key, name, steps, row, identity, artifact, used):
         receipt=dict(id=b["id"],input=b["input"],events=b["events"],files=b["files"],
                      binding=digest([identity,artifact,key,name,b]))
         if key==OPTIONS:
-            code,out,err,events=options.expected(name,side)
+            switch=option_schema()[name].get("action")=="store_true"
+            plan=[options.operands(name,i,switch) for i in (0,1)]
+            require(row["input"]==digest(["option-v2",SOURCE[key],name,plan]))
+            require(b["argv"]==plan[side])
+            code,out,err,events=options.paired(name,side)
             require((b["code"],b["stdout"],b["stderr"],b["events"])==(code,out,err,events))
             channels=options.probes(events)
             require(b["files"]==digest(channels["disk"]))
             receipt["channels"]=channels
-            if name[2:] in options.INFO:
-                require(b["argv"]==["gateway"]+([name] if side else []))
         else:
             source,argv,code,out,err,channels=operation.contract(key,name,digest)
             require(row["input"]==source and b["argv"]==argv and b["events"]==steps.split())
@@ -111,12 +113,7 @@ def validate(key, name, steps, row, identity, artifact, used):
         require(o==receipt)
     if key==OPTIONS:
         base,candidate=actual
-        require(name not in base["argv"] and candidate["argv"] in
-                [base["argv"]+[name],base["argv"]+[name,"_"]])
-        option=option_schema()[name]
-        suffix=[name] if option.get("action")=="store_true" else [name,"_"]
-        require(candidate["argv"]==base["argv"]+suffix and base["argv"] and
-                base["argv"][0] in ("gateway","direct","sync"))
+        require(name not in base["argv"] and candidate["argv"][:len(base["argv"])]==base["argv"])
         require(any(base[k]!=candidate[k] for k in ("stdout","stderr","files","events")))
 
 
