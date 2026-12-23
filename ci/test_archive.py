@@ -56,6 +56,7 @@ def test(source, sha):
                 dict(direct,audit=[[*r[:4],200] for r in direct["audit"]]),
                 dict(direct,server=[e for e in direct["server"] if e[0]!=next(c[0] for c in direct["cases"] if c[1]=="mobile-resolve")]),
                 dict(direct,server=[e for e in direct["server"] if e[3]!="/heic"]),
+                dict(direct,server=[e for e in direct["server"] if not (e[3].endswith("/lookup") and e[0]==next(c[0] for c in direct["cases"] if c[1]=="mobile-cleanup"))]),
                 dict(direct,readbacks=direct["readbacks"][:-1]),
                 dict(direct,readbacks=[[*direct["readbacks"][0][:2],direct["clip"]],*direct["readbacks"][1:]]),
                 dict(direct,readbacks=[[name,linked,direct["original"] if name==next(c[0] for c in direct["cases"] if c[1]=="index-corrupt") else h]

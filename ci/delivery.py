@@ -336,7 +336,8 @@ def direct(row, revision, archive):
         expect("mobile-verified",0,"duplicate-verified",[validate]+verified*2,authenticated=True)
         expect("mobile-wait",1,"audit",[validate,delta],authenticated=True)
         expect("mobile-false",1,"records/lookup",[validate,delta,lookup],authenticated=True)
-        expect("mobile-cleanup",0,"cleanup-observed",[validate,delta,lookup,lookup],authenticated=True)
+        # A tombstone contains no live asset to hydrate. Require the separate confirming lookup.
+        expect("mobile-cleanup",0,"cleanup-observed",[validate,delta,lookup],authenticated=True)
         expect("mobile-lost",1,"commit",[validate,delta]+transfer[1:]+[commit+[None]],authenticated=True)
         expect("mobile-many",1,"audit",[validate,delta,lookup],authenticated=True)
         expect("mobile-resolve",0,"reconciled",[validate,delta,lookup,lookup]+verified,authenticated=True)
