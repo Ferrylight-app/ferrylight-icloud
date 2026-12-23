@@ -33,6 +33,12 @@ fn run() -> Result<Value, Error> {
     let mut args = std::env::args_os().skip(1);
     while let Some(key) = args.next() {
         let key = key.into_string().map_err(|_| Error::Invalid)?;
+        let key = match key.as_str() {
+            "-l" => "--list-albums".into(),
+            "-a" => "--album".into(),
+            "-d" => "--directory".into(),
+            _ => key,
+        };
         let value = match key.as_str() {
             "--metadata" | "--list-albums" | "--skip-photos" | "--skip-videos"
             | "--list-libraries" | "--dry-run" => String::new(),
@@ -155,7 +161,44 @@ fn run() -> Result<Value, Error> {
     Ok(json!({"verified":data.len()}))
 }
 
+const HELP: &str = r#"ferrylight-replay reads one normalized library document from stdin (4 MiB maximum).
+No login or network access. The only write requires both --directory and --name.
+
+  --list-libraries
+  --library ZONE                  Default PrimarySync
+  --list-albums, -l
+  --album ID, -a ID               Select an ordered album by ID
+  --collection NAME               visible, favorites, hidden, recently-deleted
+  --skip-videos | --skip-photos
+  --id ID                         Select one item for verification
+  --metadata                      Return metadata including GPS, without byte transfer
+  --size VERSION                  original, alternative, adjusted, medium, thumb,
+                                  live-original, live-adjusted, live-medium, live-thumb
+  --dry-run                       Show planned byte count
+  --directory DIR, -d DIR         Private existing output directory
+  --name NAME                     Simple filename, no overwrite
+  --help, -h | --version
+
+See docs/replay.md and fixtures/library.json for the offline input format."#;
+
 fn main() -> ExitCode {
+    if std::env::args_os().len() == 2 {
+        match std::env::args_os()
+            .nth(1)
+            .as_deref()
+            .and_then(std::ffi::OsStr::to_str)
+        {
+            Some("--help" | "-h") => {
+                println!("{HELP}");
+                return ExitCode::SUCCESS;
+            }
+            Some("--version") => {
+                println!("ferrylight-replay {}", env!("CARGO_PKG_VERSION"));
+                return ExitCode::SUCCESS;
+            }
+            _ => (),
+        }
+    }
     match run() {
         Ok(result) => {
             println!("{result}");

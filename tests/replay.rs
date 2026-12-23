@@ -148,3 +148,25 @@ fn visibility_metadata_and_smart_filters() {
     m["libraries"][1]["pages"][0]["changes"][0]["asset"]["isHidden"] = json!({"value":"0"});
     assert_eq!(run(&args, &m.to_string()), Err("Invalid".into()));
 }
+
+#[test]
+fn discovery_never_requires_stdin_or_echoes_arguments() {
+    for flag in ["--help", "-h", "--version"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_ferrylight-replay"))
+            .arg(flag)
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        assert!(String::from_utf8_lossy(&out.stdout).contains("ferrylight-replay"));
+    }
+    for flag in [
+        "--delete-after-download",
+        "--prune-orphans",
+        "--password",
+        "--notification-script",
+        "--webui-api",
+        "--smtp-password",
+    ] {
+        assert_eq!(run(&[flag, "SENTINEL"], DATA), Err("Invalid".into()));
+    }
+}

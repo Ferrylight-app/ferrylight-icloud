@@ -70,3 +70,5 @@ The following checks exercise normalized input only. These groups remain pending
   one 64 KiB chunk, resumes from the reserved offset and resolves a lost commit reply by checking remote evidence.
 * mutations and retention use tests/mutation.rs on detached catalogs. Remote authorization, durable ownership,
   deletion-list disambiguation and service reconciliation remain pending.
+* tests/properties.rs runs deterministic mutations of page bytes and transaction fields.
+  This bounded corpus complements the examples. Coverage-guided fuzzing remains pending.

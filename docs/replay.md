@@ -15,7 +15,7 @@ out=$(mktemp -d)
 
 The example lists both libraries, applies two pages and a deletion, then selects the remaining asset.
 The first response supplies one byte. A range reply supplies the other two. The last command creates a file containing `abc`.
-Output is JSON. A failure returns status 1 and a fixed diagnostic on stderr. No credentials, real service, URLs or MCP access are involved.
+Use `--help` or `--version` without stdin for discovery. Replay output is JSON. A failure returns status 1 and a fixed diagnostic on stderr. No credentials, real service, URLs or MCP access are involved.
 
 ## Normalized contract
 
