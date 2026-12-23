@@ -19,7 +19,7 @@ for arch in aarch64 x86_64; do
     test "${#json[@]}" = 1
     mkdir -p "$tmp/lib/$abi"
     rustc --edition 2021 --target "$arch-linux-android" --crate-type cdylib -C opt-level=s -C strip=symbols \
-      -C linker="$linker" -C link-arg=-Wl,-z,max-page-size=16384 -L "dependency=$out/deps" \
+      -C linker="$linker" -C link-arg=-Wl,-z,max-page-size=16384 -L "dependency=$out/deps" -L dependency=target/release/deps \
       --extern ferrylight_icloud="$out/libferrylight_icloud.rlib" --extern serde_json="${json[0]}" \
       tests/offline/probe.rs -o "$tmp/lib/$abi/liboffline.so"
 done
@@ -46,7 +46,7 @@ sha256sum -c SHA256SUMS
 cat SHA256SUMS
 # Install only in this CI workflow's dedicated x86_64 emulator.
 test "${GITHUB_ACTIONS:-}" = true
-test "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1
+test "$(adb shell getprop ro.boot.qemu | tr -d '\r')" = 1
 test "$(adb shell getprop ro.product.cpu.abi | tr -d '\r')" = x86_64
 adb install "$apk"
 python3 - <<'PY'

@@ -11,7 +11,7 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost -addext su
   -out "$tmp/assets/loopback.pem" -keyout "$tmp/key" 2>/dev/null
 out=target/x86_64-linux-android/release
 rustc --edition 2021 --target x86_64-linux-android --crate-type cdylib -C opt-level=3 \
-  -C linker="$CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER" -L "dependency=$out/deps" \
+  -C linker="$CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER" -L "dependency=$out/deps" -L dependency=target/release/deps \
   --extern ferrylight_icloud="$out/libferrylight_icloud.rlib" tests/webview/session.rs -o "$tmp/lib/x86_64/libsession.so"
 cp tests/webview/index.html "$tmp/assets/"
 python3 -c 'import json; print(json.dumps(json.load(open("fixtures/pages.json"))[1]["input"]))' |
