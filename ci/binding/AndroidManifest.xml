@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="probe.bridge">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
+    <application android:allowBackup="false" android:extractNativeLibs="true">
+        <activity android:name="probe.BridgeActivity" android:exported="true"/>
+    </application>
+</manifest>

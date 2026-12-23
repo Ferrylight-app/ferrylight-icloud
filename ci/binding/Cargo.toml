@@ -1,0 +1,25 @@
+[package]
+name = "projection_probe"
+version = "0.1.0"
+license = "MIT"
+edition = "2021"
+publish = false
+
+[lib]
+path = "bridge.rs"
+crate-type = ["cdylib"]
+
+[[bin]]
+name = "generator"
+path = "generate.rs"
+required-features = ["generator"]
+
+[features]
+generator = ["uniffi/cli"]
+
+[dependencies]
+ferrylight-icloud = { path = "../.." }
+uniffi = "=0.29.4"
+
+[profile.release]
+opt-level = "s"

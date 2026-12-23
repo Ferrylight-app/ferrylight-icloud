@@ -50,3 +50,4 @@ python3 -B tests/android_replay.py target/debug/ferrylight-replay emulator
 sdkmanager --install 'platforms;android-35' 'build-tools;35.0.0'
 bash ci/offline-kit.sh
 bash ci/webview.sh
+bash ci/binding/build.sh android

@@ -100,8 +100,8 @@ REQUIRE = {
     "integrity": ("transfer::directory::linux::tests::crash_boundaries resume_restart_and_integrity "
                   "corrupt_partial_cannot_commit publish_only_verified_bytes_without_clobbering network"),
     "fuzz": "edge_corpus cli_corpus mutations_are_deterministic_and_fail_atomically truncated_and_mutated_inputs_are_total",
-    "security": "guards tls",
-    "platform": "offline_apk chromium android webview replay_device",
+    "security": "security_reports guards tls package_scan reference_scan",
+    "platform": "device_ffi jvm_ffi offline_apk chromium android webview replay_device",
     "performance": "paired",
     "package": "archive installed network guards tls sdk mcp sync",
 }

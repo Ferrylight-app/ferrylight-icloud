@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tarfile
 import tomllib
+import security
 
 from contracts import FUZZ, REQUIRE, GAPS, PACKAGE, REFERENCE
 
@@ -17,6 +18,7 @@ import paired
 BASE = "781d0d9e6de5c9c14fc67b740839247524f35e2a"
 CRATE = "ferrylight-icloud-0.1.0"
 FILES = {
+    "security": {"security.json"},
     "preview": {"fuzz.log", "rust.log", "package.log", "reference.log", "COMMIT", "SHA256SUMS", CRATE+".crate"},
     "performance": {"paired.json", "revisions.txt"},
     "platform": {"platform.log"},
@@ -130,18 +132,20 @@ def fuzz_cases(log):
 
 
 def cases(root, job, sha):
+    if job == "security":
+        return security.audit(decode((root/"security.json").read_bytes()))
     if job == "performance":
         driver = digest(Path("examples/measure.rs").read_bytes())
         require((root/"revisions.txt").read_text().splitlines() == [BASE, sha, driver+"  examples/measure.rs"])
         paired.audit(decode((root/"paired.json").read_bytes()))
         return ["paired"]
     if job == "platform":
-        return transcript(root/"platform.log", {"offline_apk":"offline universal APK on x86_64 emulator, cold and reopened","android_vault":"Android Keystore restart, account switch, recovery, expiry and remote revocation", "chromium":"Chromium offline restart and CORS", "android":"Android projection and invalid input", "webview":"WebView offline cache and CORS", "replay_device":"Android replay, changes and integrity against Linux"})
+        return transcript(root/"platform.log", {"jvm_ffi":"JVM Kotlin and direct UniFFI, disabled bridge and missing library", "device_ffi":"Android Kotlin and direct UniFFI on x86_64 with default-off and fallback", "offline_apk":"offline universal APK on x86_64 emulator, cold and reopened","android_vault":"Android Keystore restart, account switch, recovery, expiry and remote revocation", "chromium":"Chromium offline restart and CORS", "android":"Android projection and invalid input", "webview":"WebView offline cache and CORS", "replay_device":"Android replay, changes and integrity against Linux"})
     archive(root, sha)
     rust = (root/"rust.log").read_text()
     names = re.findall(r"^test (\S+) \.\.\. ok$", rust, re.M)
     require("FAILED" not in rust and "test result: ok." in rust)
-    external = set(FUZZ) | set(PACKAGE) | set(REFERENCE) | {"archive", "offline_apk", "android_vault", "android", "chromium", "webview", "replay_device", "paired", "reference_scan", "package_scan"}
+    external = set(FUZZ) | set(PACKAGE) | set(REFERENCE) | {"security_reports", "device_ffi", "jvm_ffi", "archive", "offline_apk", "android_vault", "android", "chromium", "webview", "replay_device", "paired", "reference_scan", "package_scan"}
     required = set(" ".join(REQUIRE.values()).split()) - external
     require(coverage(names, required) and not external.intersection(names))
     package = dict(PACKAGE, package_scan="package diagnostic containment")

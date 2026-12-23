@@ -61,13 +61,13 @@ class Evidence(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             log = root/"platform.log"
-            log.write_text("PASS offline universal APK on x86_64 emulator, cold and reopened\nPASS Android Keystore restart, account switch, recovery, expiry and remote revocation\nPASS Chromium offline restart and CORS\nPASS Android projection and invalid input\nPASS WebView offline cache and CORS\nPASS Android replay, changes and integrity against Linux\n")
+            log.write_text("PASS JVM Kotlin and direct UniFFI, disabled bridge and missing library\nPASS Android Kotlin and direct UniFFI on x86_64 with default-off and fallback\nPASS offline universal APK on x86_64 emulator, cold and reopened\nPASS Android Keystore restart, account switch, recovery, expiry and remote revocation\nPASS Chromium offline restart and CORS\nPASS Android projection and invalid input\nPASS WebView offline cache and CORS\nPASS Android replay, changes and integrity against Linux\n")
             raw = gate.encode(gate.evidence(root,"platform", self.identity))
             (root/"report.json").write_bytes(raw)
             needs = {"platform":{"result":"success", "outputs":{"digest":gate.digest(raw)}}}
             def read():
                 return gate.consume(root, "platform", self.identity, needs)
-            self.assertEqual(read(), ["android","android_vault","chromium","offline_apk","replay_device","webview"])
+            self.assertEqual(read(), ["android","android_vault","chromium","device_ffi","jvm_ffi","offline_apk","replay_device","webview"])
             needs["platform"]["result"] = "failure"
             with self.assertRaises(ValueError):
                 read()
@@ -83,6 +83,40 @@ class Evidence(unittest.TestCase):
     def test_duplicate_json_keys(self):
         with self.assertRaises(ValueError):
             gate.decode(b'{"sha":1,"sha":2}')
+
+    def test_security_scans(self):
+        import security
+        run = dict(tool=dict(driver=dict(name="CodeQL",rules=[dict(id="r",properties={"security-severity":"7.0"})])),
+                   results=[dict(ruleId="r")],invocations=[dict(executionSuccessful=True)])
+        document = dict(version="2.1.0",runs=[run])
+        for score in ["7.0","9.8","NaN","-1"]:
+            run["tool"]["driver"]["rules"][0]["properties"]["security-severity"]=score
+            with self.assertRaises(ValueError):
+                security.sarif(document)
+        run["results"]=[]
+        self.assertEqual(security.sarif(document),dict(rules=1,findings=0))
+        run["invocations"][0]["executionSuccessful"]=False
+        with self.assertRaises(ValueError):
+            security.sarif(document)
+        data = dict(code={k:dict(rules=1, findings=0, sha256="e"*64) for k in security.LANGUAGES},
+                    dependency={k:dict(errors=0,warnings=0) for k in security.SCANS},
+                    lock=security.sha(Path("Cargo.lock")), crates=security.inventory(),
+                    secrets=dict(count=0,sha256="b"*64),deny="d"*64)
+        self.assertEqual(security.audit(data),["security_reports"])
+        for section in ("code","dependency"):
+            for name in data[section]:
+                bad=copy.deepcopy(data)
+                del bad[section][name]
+                with self.assertRaises(ValueError):
+                    security.audit(bad)
+        for key in ("errors","warnings"):
+            bad=copy.deepcopy(data)
+            bad["dependency"]["advisories"][key]=1
+            with self.assertRaises(ValueError):
+                security.audit(bad)
+        data["secrets"]["count"]=1
+        with self.assertRaises(ValueError):
+            security.audit(data)
 
     def test_incomplete_or_duplicate(self):
         with self.assertRaises(ValueError):
