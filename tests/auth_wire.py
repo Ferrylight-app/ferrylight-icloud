@@ -141,7 +141,7 @@ def exercise(root,port):
         traces.append(trace)
     assert traces[0]==traces[1]
     history.clear()
-    for bad in [["login"], ["status","-u",profile], ["other",*cli[1:]], ["login",*cli[1:],"--logout"],
+    for bad in [["login","--test-ca","missing"], ["status","-u",profile], ["other",*cli[1:]], ["login",*cli[1:],"--logout"],
                 ["logout","-u","other",*cli[3:]]]:
         result=subprocess.run([cli[0],"session",*bad],stdin=subprocess.DEVNULL,capture_output=True,timeout=5)
         assert result.returncode==2 and not history

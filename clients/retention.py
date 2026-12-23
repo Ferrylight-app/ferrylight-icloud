@@ -1,0 +1,121 @@
+"""Plan or confirm verified backup actions on the disposable local HTTPS profile."""
+import argparse
+from datetime import datetime
+import json
+import math
+import os
+from pathlib import Path
+import stat
+import subprocess
+import sys
+import time
+
+
+class Arguments(argparse.ArgumentParser):
+    def error(self, message):
+        self.exit(2, "Invalid arguments\n")
+
+
+def entries(path, allow, maximum):
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), "rb") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise ValueError()
+        data = stream.read(65537)
+        if len(data) > 65536:
+            raise ValueError()
+    records = {}
+    for line in data.decode("utf-8-sig").splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        parts = line.split("\t")
+        if len(parts) not in (2,3) or not parts[1].strip().isascii() or not parts[1].strip().isdigit():
+            raise ValueError()
+        name = parts[0].strip()
+        if not name.strip() or name in records or len(records)>=maximum or len(name.encode())>120:
+            raise ValueError()
+        text = parts[2].strip() if len(parts)==3 else ""
+        stamp = None
+        if text:
+            try:
+                sec = float(text)
+            except ValueError:
+                parsed = datetime.fromisoformat(text.replace("Z","+00:00"))
+                if parsed.tzinfo is None:
+                    raise ValueError()
+                sec = parsed.timestamp()
+            if not math.isfinite(sec) or not 1e9 <= sec <= 4102444800:
+                raise ValueError()
+            stamp = round(sec*1000)
+        elif not allow:
+            raise ValueError()
+        records[name] = dict(size=int(parts[1]),millis=stamp)
+    if not records:
+        raise ValueError()
+    return records
+
+
+def run():
+    p=Arguments(allow_abbrev=False)
+    p.add_argument("--client",required=True,type=Path)
+    p.add_argument("--test-ca",required=True)
+    p.add_argument("-u","--username",required=True)
+    p.add_argument("-d","--directory",required=True)
+    actions=p.add_mutually_exclusive_group(required=True)
+    actions.add_argument("--delete-list",type=Path)
+    actions.add_argument("--delete-after-download",action="store_true")
+    actions.add_argument("--keep-icloud-recent-days",type=int)
+    actions.add_argument("--auto-delete",action="store_true")
+    p.add_argument("--delete-list-max",type=int)
+    p.add_argument("--delete-list-allow-undated",action="store_true")
+    p.add_argument("--downloaded-name",action="append")
+    p.add_argument("--asset-id")
+    p.add_argument("--restore",action="store_true")
+    mode=p.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--dry-run",action="store_true")
+    mode.add_argument("--confirm-write")
+    a=p.parse_args()
+    if os.environ.get("FERRYLIGHT_TEST_VAULT")!="disposable":
+        return 2
+    if not a.delete_list and (a.delete_list_max is not None or a.delete_list_allow_undated):
+        return 2
+    if not a.auto_delete and (a.asset_id or a.restore):
+        return 2
+    limit=50 if a.delete_list_max is None else a.delete_list_max
+    if not 1<=limit<=100:
+        return 2
+    if a.auto_delete:
+        if not a.confirm_write or not a.asset_id or not a.downloaded_name or len(a.downloaded_name)!=1:
+            return 2
+        request=dict(op="cleanup",key=a.asset_id,name=a.downloaded_name[0],confirm=a.confirm_write,restore=a.restore)
+    else:
+        request=dict(op="retention",limit=limit,confirm=a.confirm_write,before=2**63-1)
+        if a.delete_list:
+            if a.downloaded_name:
+                return 2
+            rows=entries(a.delete_list,a.delete_list_allow_undated,limit)
+            request.update(names=list(rows),targets=rows)
+        else:
+            if not a.downloaded_name or len(a.downloaded_name)>limit:
+                return 2
+            request.update(names=a.downloaded_name)
+            if a.keep_icloud_recent_days is not None:
+                if not 0<=a.keep_icloud_recent_days<=36500:
+                    return 2
+                # Stable until next UTC midnight. A changed cutoff invalidates confirmation.
+                request.update(before=(int(time.time())//86400-a.keep_icloud_recent_days)*86400000)
+    cmd=[str(a.client.resolve(strict=True)),"-u",a.username,"--test-ca",a.test_ca,
+         "--test-operation","--directory",a.directory]
+    result=subprocess.run(cmd,input=json.dumps(request).encode(),capture_output=True,timeout=60)
+    if result.returncode:
+        return result.returncode
+    sys.stdout.buffer.write(result.stdout)
+    return 0
+
+
+if __name__=="__main__":
+    try:
+        sys.exit(run())
+    except (ValueError,OSError,OverflowError):
+        sys.exit(2)
+    except subprocess.TimeoutExpired:
+        sys.exit(1)

@@ -13,5 +13,6 @@ export PYTHONPATH="$dir/upstream/src"
 if [[ ${1:-} == compare ]]; then python -B ci/compare.py; exit 0; fi
 python -B tests/reference.py target/debug/ferrylight-replay
 python -B tests/sidecars.py target/debug/ferrylight-replay
+python -B tests/reference_options.py
 python -B tests/cli_reference.py target/debug/ferrylight-fetch
 COMPARE_REFERENCE=1 bash ci/keyring.sh target/debug/ferrylight-cloud

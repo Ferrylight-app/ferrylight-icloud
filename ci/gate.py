@@ -19,6 +19,7 @@ import paired
 BASE = "781d0d9e6de5c9c14fc67b740839247524f35e2a"
 CRATE = "ferrylight-icloud-0.1.0"
 FILES = {
+    "jvm-scan": {"jvm.json"},
     "cross": {"runtime.json"},
     "security": {"security.json"},
     "preview": {"fuzz.log", "rust.log", "package.log", "reference.log", "COMMIT", "SHA256SUMS", CRATE+".crate"},
@@ -113,6 +114,7 @@ def archive(root, sha):
                 source = "Cargo.toml" if path == "Cargo.toml.orig" else path
                 require(not Path(source).is_absolute() and Path(source).read_bytes() == content)
         expected = {"Cargo.lock", "Cargo.toml", "Cargo.toml.orig", ".cargo_vcs_info.json", "tests/sdk.py"}
+        expected.update(str(p) for p in Path("clients").glob("*.py"))
         for folder in ("src","examples","tests"):
             expected.update(str(p) for p in Path(folder).rglob("*.rs"))
         expected.update(str(p) for p in Path("tests").glob("*.py"))
@@ -136,6 +138,8 @@ def fuzz_cases(log):
 def cases(root, job, sha):
     if job == "cross":
         return compare.audit(decode((root/"runtime.json").read_bytes()))
+    if job == "jvm-scan":
+        return security.audit_jvm(decode((root/"jvm.json").read_bytes()))
     if job == "security":
         return security.audit(decode((root/"security.json").read_bytes()))
     if job == "performance":
@@ -149,7 +153,7 @@ def cases(root, job, sha):
     rust = (root/"rust.log").read_text()
     names = re.findall(r"^test (\S+) \.\.\. ok$", rust, re.M)
     require("FAILED" not in rust and "test result: ok." in rust)
-    external = set(FUZZ) | set(PACKAGE) | set(REFERENCE) | {"four_runtimes", "security_reports", "device_ffi", "jvm_ffi", "archive", "offline_apk", "android_vault", "android", "chromium", "webview", "replay_device", "paired", "reference_scan", "package_scan"}
+    external = set(FUZZ) | set(PACKAGE) | set(REFERENCE) | {"jvm_scan", "four_runtimes", "security_reports", "device_ffi", "jvm_ffi", "archive", "offline_apk", "android_vault", "android", "chromium", "webview", "replay_device", "paired", "reference_scan", "package_scan"}
     required = set(" ".join(REQUIRE.values()).split()) - external
     require(coverage(names, required) and not external.intersection(names))
     package = dict(PACKAGE, package_scan="package diagnostic containment")

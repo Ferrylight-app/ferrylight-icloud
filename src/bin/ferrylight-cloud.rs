@@ -20,6 +20,7 @@ const HELP: &str =
 [--exclude-filename PATTERN]... [--skip-screenshots] [--skip-photos | --skip-videos] [--skip-live-photos]
 [--skip-created-before ISO_DATE_OR_TIMESTAMP] [--skip-created-after ISO_DATE_OR_TIMESTAMP]
 Fixture alias: session login|status|refresh|logout -u fixture-login --test-ca PATH
+Fixture read aliases: live-check --albums|--storage|--people -u PROFILE --test-ca PATH
 Fixture aliases: storage | people | upload --confirm-write | edit --confirm-write (require --test-ca)
 Reads a preprovisioned Secret Service profile. No sign-in. Test CA mode accepts localhost only.";
 
@@ -606,6 +607,18 @@ fn run(o: Options) -> Result<(), Error> {
     Ok(())
 }
 fn command(mut args: Vec<String>) -> Result<Options, ()> {
+    if args.first().map(String::as_str) == Some("live-check") {
+        if args.len() != 6 || !args.iter().any(|k| k == "--test-ca") {
+            return Err(());
+        }
+        let action = match args.get(1).map(String::as_str) {
+            Some("--storage") => "storage",
+            Some("--people") => "people",
+            Some("--albums") => "--list-albums",
+            _ => return Err(()),
+        };
+        args.splice(..2, [action.to_owned()]);
+    }
     let fixture = match args.first().map(String::as_str) {
         Some("storage") => Some("account"),
         Some("people") => Some("people"),
@@ -666,6 +679,10 @@ fn main() -> ExitCode {
             }
             _ => (),
         }
+    }
+    if args == ["session", "login"] {
+        eprintln!("Interactive sign-in unavailable");
+        return ExitCode::FAILURE;
     }
     match command(args) {
         Err(()) => {

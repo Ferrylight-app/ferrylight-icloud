@@ -39,6 +39,8 @@ def parse():
     parser.add_argument("--webui-api", action="store_true")
     parser.add_argument("--smtp-host", choices=["127.0.0.1"])
     parser.add_argument("--smtp-port", type=int)
+    parser.add_argument("--smtp-username",choices=["fixture@example.invalid"])
+    parser.add_argument("--smtp-password",choices=["-"],help="Read synthetic SMTP field from stdin")
     parser.add_argument("--smtp-no-tls", action="store_true")
     parser.add_argument("--notification-email")
     parser.add_argument("--notification-email-from")
@@ -47,7 +49,9 @@ def parse():
     a.web = "webui" in (a.password_provider,a.mfa_provider)
     if a.mfa_no_auto_push and a.mfa_provider=="webui" or a.webui_api and not a.web:
         parser.error("")
-    if any(v is not None for v in (a.notification_email, a.notification_email_from, a.smtp_host, a.smtp_port)) or a.smtp_no_tls:
+    if bool(a.smtp_username)!=bool(a.smtp_password) or a.smtp_no_tls and a.smtp_password:
+        parser.error("")
+    if any(v is not None for v in (a.smtp_username,a.notification_email, a.notification_email_from, a.smtp_host, a.smtp_port)) or a.smtp_no_tls:
         if not (a.smtp_host and a.smtp_port and 1024 <= a.smtp_port <= 65535 and a.notification_email):
             parser.error("")
         for addr in [a.notification_email,a.notification_email_from or a.notification_email]:
@@ -141,7 +145,7 @@ def hook(path):
         os.close(fd)
 
 
-def notify(a):
+def notify(a,mail_secret):
     if a.notification_script:
         hook(a.notification_script)
     if a.notification_email:
@@ -153,6 +157,8 @@ def notify(a):
         with smtplib.SMTP(a.smtp_host,a.smtp_port,local_hostname="localhost",timeout=3) as client:
             if not a.smtp_no_tls:
                 client.starttls(context=ssl.create_default_context(cafile=a.test_ca))
+            if a.smtp_username:
+                client.login(a.smtp_username,mail_secret)
             client.send_message(msg)
 
 
@@ -164,7 +170,14 @@ def run():
     if len(raw)>4096:
         return 2
     data=json.loads(raw)
-    if not isinstance(data,dict) or set(data)!={"port","proof","channel"} or data["channel"] not in ("device","sms"):
+    if not isinstance(data,dict):
+        return 2
+    mail_secret=None
+    if a.smtp_password:
+        mail_secret=data.pop("smtp_fixture",None)
+        if not isinstance(mail_secret,str) or not re.fullmatch("[0-9a-f]{32}",mail_secret):
+            return 2
+    if set(data)!={"port","proof","channel"} or data["channel"] not in ("device","sms"):
         return 2
     if a.mfa_no_auto_push and data["channel"]=="device":
         return 2
@@ -175,7 +188,7 @@ def run():
     cmd=[str(a.client.resolve(strict=True)),"session","login","-u",a.username,"--test-ca",a.test_ca]
     p=subprocess.run(cmd,input=json.dumps(data).encode(),timeout=30,capture_output=True)
     if p.returncode and p.stderr.strip()==b"Expired":
-        notify(a)
+        notify(a,mail_secret)
     if a.log_level!="error" or p.returncode:
         print("Session unavailable" if p.returncode else "Session active",file=sys.stderr)
     return p.returncode

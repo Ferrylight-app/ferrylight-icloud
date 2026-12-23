@@ -10,6 +10,7 @@ MEDIA = "signed HTTPS batch refresh, scoped dedup, disk limit, killed resume and
 FUZZ = {"edge_corpus": "1000000 edge-guided page and transaction mutations",
         "cli_corpus": "512 CLI argument and metadata mutations"}
 OPERATIONS = {
+    "retention_flags": "bounded TSV date, size, limit, changed confirmation and local restoration",
     "automation_wire": "local approval UI, HTTP origin, expiry hook, timeout, SMTP refusal and recovery",
     "session_commands": "session subcommands and flags agree on status, diagnostics, vault and HTTPS effects",
     "vault_pair":"independent vaults, switch, offline recovery, expiry, revocation and reprovision",
@@ -26,8 +27,10 @@ OPERATIONS = {
     "cleanup_https": "HTTPS cleanup, interrupted quarantine, ownership changes and no-clobber recovery",
 }
 PACKAGE = {
+    "selection": "capture date routing, symlink rejection, Live naming and RAW selection",
+    "mobile_shapes": "17 noninteractive mobile command exit and stream presence checks",
     "routing": "routed directories, XMP-only, verified sidecars and custom resume suffix",
-    "unsupported": "66 native flag rejections with no output files or vault",
+    "unsupported": "60 native flag rejections with no output files or vault",
     "batch": "serial account isolation, partial failure, watch stop and idempotent restart",
     "watch": "watch interval, fresh sessions and cancellation during HTTP and sleep",
     **OPERATIONS,
@@ -40,6 +43,7 @@ PACKAGE = {
     "installed": "installed archive CLI and SDK checks complete",
 }
 REFERENCE = {
+    "reference_options": "66 reference option effects, aliases and malformed inputs with no engine",
     "ref_batch": "upstream user defaults and overrides against ordered gateway plans",
     **{"debug_"+k:v for k,v in OPERATIONS.items()},
     "metadata": "24 normalized metadata projections against build_metadata",
@@ -88,8 +92,8 @@ REQUIRE = {
     "retention": "retention_https debug_retention_https retention_only_plans_complete_old_items",
     "cleanup": "cleanup_https debug_cleanup_https no_cleanup_without_two_complete_scans_and_unchanged_unique_copy",
     "offline": "cache cache_reference transfer::directory::linux::tests::state_replacement_crashes paired_upload_resume_and_uncertain_commit",
-    "mobile_cli": "session_commands debug_session_commands cli_list_read_verify_and_reject",
-    "options": "routing unsupported ref_batch batch watch flags parser predicates reference_tls tests::offset_boundaries",
+    "mobile_cli": "mobile_shapes session_commands debug_session_commands cli_list_read_verify_and_reject",
+    "options": "selection reference_options retention_flags debug_retention_flags routing unsupported ref_batch batch watch flags parser predicates reference_tls tests::offset_boundaries",
     "automation": "automation_wire debug_automation_wire batch watch cancellation_reaps_a_stalled_request_without_revoking_the_session",
     "isolation": ("guards network tls checkpoint_keys_partition_identical_resources_by_owner_and_origin "
                   "rejects_misbound_origins_and_sessions_before_io client::cloud::tests::reusing_a_profile_name_does_not_authorize_an_old_snapshot"),
@@ -101,7 +105,7 @@ REQUIRE = {
     "integrity": ("transfer::directory::linux::tests::crash_boundaries resume_restart_and_integrity "
                   "corrupt_partial_cannot_commit publish_only_verified_bytes_without_clobbering network"),
     "fuzz": "edge_corpus cli_corpus mutations_are_deterministic_and_fail_atomically truncated_and_mutated_inputs_are_total",
-    "security": "security_reports guards tls package_scan reference_scan",
+    "security": "jvm_scan security_reports guards tls package_scan reference_scan",
     "platform": "device_ffi jvm_ffi offline_apk chromium android webview replay_device",
     "performance": "paired four_runtimes",
     "package": "archive installed network guards tls sdk mcp sync",

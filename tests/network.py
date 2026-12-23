@@ -68,7 +68,11 @@ class Handler(BaseHTTPRequestHandler):
                 item["kind"]="video"
             if mode=="screen":
                 item["asset"]["assetSubtypeV2"]={"value":"3"}
+            if mode == "raw":
+                item["master"]["resOriginalAltRes"] = item["master"]["resOriginalRes"]
+                item["master"]["resOriginalAltFileType"]={"value":"public.camera-raw-image"}
             if mode == "live" and not more:
+                item["master"]["resOriginalFileType"]={"value":"public.heic"}
                 item["master"]["resOriginalVidComplRes"] = item["master"]["resOriginalRes"]
                 page["albums"] = [dict(id="album", kind="album", name="Trip", members=["asset"])]
             if more:
@@ -192,6 +196,28 @@ def run(exercise=False):
                 assert not saved.exists() and (output/"asset.original").read_bytes()==blob
                 assert [r for p,t,r in calls if r]==["bytes=9000-"]
                 print("PASS routed directories, XMP-only, verified sidecars and custom resume suffix")
+                mode="live"
+                output=root/"calendar"
+                output.mkdir()
+                flags=["-d",str(output),"--folder-structure","{:%Y/%m/%d}"]
+                for policy,name in [("suffix","asset_HEVC.MOV"),("original","asset.MOV")]:
+                    paths=cli(*flags,"--live-photo-mov-filename-policy",policy,"--only-print-filenames")
+                    assert paths.splitlines()==[str(output/"1970/01/01"/file) for file in ("asset.original",name)]
+                assert not list(output.iterdir())
+                (output/"1970").symlink_to(root)
+                cli(*flags,code=1)
+                assert not (root/"01").exists()
+                (output/"1970").unlink()
+                cli(*flags,"--live-photo-mov-filename-policy","suffix")
+                assert (output/"1970/01/01/asset_HEVC.MOV").read_bytes()==blob
+                mode="raw"
+                for policy,extension in [("original","alternative"),("alternative","original"),("as-is","original")]:
+                    assert cli("-d",str(output),"--align-raw",policy,"--only-print-filenames").strip()==str(output/("asset."+extension))
+                for flag in ["--align-raw","--folder-structure","--live-photo-mov-filename-policy"]:
+                    cli("-d",tmp,flag,"../escape",code=2)
+                    assert not calls
+                print("PASS capture date routing, symlink rejection, Live naming and RAW selection")
+                mode="ok"
                 args = ["-d", tmp]
                 cli(*args,"--watch-with-interval","-1",code=2)
                 assert not calls

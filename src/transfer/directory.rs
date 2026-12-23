@@ -29,6 +29,9 @@ impl Directory {
     pub(crate) fn replace_state(&self, _: &[u8]) -> Result<(), Error> {
         Err(Error::UnsafePath)
     }
+    pub fn dated(&self, _: &str, _: bool) -> Result<Option<Self>, Error> {
+        Err(Error::UnsafePath)
+    }
     pub fn open(_: &Path) -> Result<Self, Error> {
         Err(Error::UnsafePath)
     }
@@ -130,6 +133,37 @@ mod linux {
         }
     }
     impl Directory {
+        /// Descend only into numeric capture date components through pinned descriptors.
+        pub fn dated(&self, relative: &str, create: bool) -> Result<Option<Self>, Error> {
+            use std::os::unix::fs::DirBuilderExt;
+            let mut dir = self.dir.try_clone().map_err(io)?;
+            for (i, key) in relative.split('/').enumerate() {
+                if i >= 3
+                    || key.len() != if i == 0 { 4 } else { 2 }
+                    || !key.bytes().all(|b| b.is_ascii_digit())
+                {
+                    return Err(Error::UnsafePath);
+                }
+                let path = pinned(&dir).join(key);
+                if create {
+                    match fs::DirBuilder::new().mode(0o700).create(&path) {
+                        Ok(()) => dir.sync_all().map_err(io)?,
+                        Err(err) if err.kind() == ErrorKind::AlreadyExists => (),
+                        Err(err) => return Err(io(err)),
+                    }
+                }
+                dir = match OpenOptions::new()
+                    .read(true)
+                    .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+                    .open(path)
+                {
+                    Ok(next) => next,
+                    Err(err) if !create && err.kind() == ErrorKind::NotFound => return Ok(None),
+                    Err(_) => return Err(Error::UnsafePath),
+                };
+            }
+            Ok(Some(Self { dir }))
+        }
         pub fn open(root: &Path) -> Result<Self, Error> {
             if root.as_os_str().is_empty() {
                 return Err(Error::UnsafePath);

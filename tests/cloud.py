@@ -196,7 +196,7 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
     def serve(name, days="1"):
         openssl("req", "-new", "-nodes", "-newkey", "rsa:2048", "-subj", "/CN=" + name,
                 "-keyout", root / "key", "-out", root / "csr")
-        (root / "ext").write_text("subjectAltName=DNS:" + name)
+        (root / "ext").write_text("subjectAltName=DNS:" + name + (",IP:127.0.0.1" if name=="localhost" else ""))
         openssl("x509", "-req", "-in", root / "csr", "-CA", root / "ca", "-CAkey", root / "ca.key",
                 "-CAcreateserial", "-out", root / "cert", "-days", days, "-extfile", root / "ext")
         ctx.load_cert_chain(root / "cert", root / "key")

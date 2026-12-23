@@ -1,5 +1,8 @@
 """Noninteractive approval, callbacks, rejection and recovery with a disposable HTTPS vault."""
 import http.client
+import ssl
+import base64
+import secrets
 import json
 import os
 import re
@@ -13,9 +16,13 @@ import auth_wire as wire
 def exercise(root,port):
     cmd=[sys.executable,"-I","clients/automation.py","--client",sys.argv[1],"--test-ca",str(root/"ca"),
          "-u","fixture-login","--auth-only","--adp-web-access"]
-    def invoke(extra,code=0,web="",channel="device"):
+    mail_secret=secrets.token_hex(16)
+    def invoke(extra,code=0,web="",channel="device",smtp=False):
         wire.history.clear()
-        data=json.dumps(dict(port=port,proof=wire.proof,channel=channel)).encode()
+        payload=dict(port=port,proof=wire.proof,channel=channel)
+        if smtp:
+            payload["smtp_fixture"]=mail_secret
+        data=json.dumps(payload).encode()
         with subprocess.Popen(cmd+extra,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE) as proc:
             try:
                 if web:
@@ -46,7 +53,7 @@ def exercise(root,port):
                     data=None
                 out,err=proc.communicate(data,timeout=12)
                 assert proc.returncode==code and not out,(code,proc.returncode)
-                assert all(not x or x.encode() not in err for x in (wire.proof,wire.frame,wire.current,"fixture-code"))
+                assert all(not x or x.encode() not in err for x in (wire.proof,wire.frame,wire.current,mail_secret,"fixture-code"))
                 return err
             finally:
                 if proc.poll() is None:
@@ -66,17 +73,37 @@ def exercise(root,port):
     assert wire.history.count("fixture/send")==1
 
     messages=[]
+    tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(root/"cert",root/"key")
+    auth=[]
+    enable_tls=False
     class SMTP(socketserver.StreamRequestHandler):
         def handle(self):
             self.connection.settimeout(4)
             self.wfile.write(b"220 localhost\r\n")
             while True:
                 line=self.rfile.readline(512)
-                if line.startswith(b"quit"):
+                if line.lower().startswith(b"quit"):
                     self.wfile.write(b"221 bye\r\n")
                     return
                 if not line:
                     return
+                if enable_tls and line.lower().startswith(b"ehlo"):
+                    capabilities=b"AUTH PLAIN" if isinstance(self.connection,ssl.SSLSocket) else b"STARTTLS"
+                    self.wfile.write(b"250-localhost\r\n250 "+capabilities+b"\r\n")
+                    continue
+                if enable_tls and line.lower().startswith(b"starttls"):
+                    self.wfile.write(b"220 ready\r\n")
+                    self.connection=tls.wrap_socket(self.connection,server_side=True)
+                    self.rfile=self.connection.makefile("rb")
+                    self.wfile=self.connection.makefile("wb",buffering=0)
+                    continue
+                if line.startswith(b"AUTH PLAIN "):
+                    assert isinstance(self.connection,ssl.SSLSocket)
+                    assert base64.b64decode(line.split()[2])==b"\0fixture@example.invalid\0"+mail_secret.encode()
+                    auth.append(True)
+                    self.wfile.write(b"235 authenticated\r\n")
+                    continue
                 if line.startswith(b"data"):
                     self.wfile.write(b"354 go\r\n")
                     lines=[]
@@ -103,11 +130,18 @@ def exercise(root,port):
             wire.fault="expired"
             invoke(flags,1)
             assert not messages
-            invoke([*flags,"--smtp-no-tls",*hook],1)
+            assert invoke([*flags,"--smtp-no-tls",*hook],1)==b"Session unavailable\n"
             assert marker.read_bytes()==b"ok" and len(messages)==1
             msg=messages[0]
             assert b"target@example.invalid" in msg and b"source@example.invalid" in msg
             assert not any(v.encode() in msg for v in (wire.proof,wire.current,wire.frame,"fixture-code"))
+            secure=flags+["--smtp-password","-","--smtp-username","fixture@example.invalid"]
+            invoke(secure+["--smtp-no-tls"],2,smtp=True)
+            invoke(secure,2)
+            assert not auth
+            enable_tls=True
+            assert invoke(secure,1,smtp=True)==b"Session unavailable\n"
+            assert auth==[True] and len(messages)==2 and mail_secret.encode() not in messages[1]
             script.write_text("#!/bin/sh\nsleep 30\n")
             assert invoke(hook,1)==b"Automation failed\n"
             script.chmod(0o755)

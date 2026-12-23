@@ -176,7 +176,7 @@ and opens a fresh session on every pass. Zero runs once. A positive interval con
 list operations, auth-only and only-print-filenames. Invalid combinations return 2 before I/O.
 On Linux a watched pass observes SIGINT and SIGTERM during HTTP and sleep, stops the transport
 and exits 130 without clearing the session. A failed pass stops the watch. This is a serial
-worker. Notification scripts, SMTP, web UI and upstream failure retry policy are unimplemented.
+worker. See the separate local automation fixture for notifications and web approval. The gateway lacks upstream retry parity.
 
 ### Separate compilation and timing jobs
 
@@ -234,6 +234,12 @@ An expired challenge can invoke a trusted absolute hook owned by the caller with
 permissions and a two-second timeout. The hook runs with the caller's OS privileges, a minimal
 environment and no diagnostic forwarding. It is not a sandbox. SMTP is restricted to literal
 loopback and example.invalid addresses. TLS uses the supplied test CA unless explicitly disabled.
-No SMTP credentials are accepted. This fixture covers expiry, rejected STARTTLS, a local mail
+For TLS-only fixture authentication use --smtp-username fixture@example.invalid and --smtp-password - with a fresh 32-hex smtp_fixture field on stdin. This fixture covers expiry, rejected STARTTLS, a local mail
 sink, denial, cancellation, hook timeouts and recovery. It does not implement a production
-password manager, SMTP authentication, general web account management or unattended login.
+password manager, general SMTP provider support, general web account management or unattended login.
+
+The gateway accepts numeric date layouts `{:%Y}`, `{:%Y/%m}`, `{:%Y/%m/%d}` and `none`.
+It descends via pinned directory handles, refuses symlinks, and uses the captured local date.
+The default remains flat. Explicit RAW alignment changes which underlying rendition is
+requested when both are available. Live naming supports explicit original and suffix policies
+using safe IDs.

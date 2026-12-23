@@ -122,6 +122,8 @@ def exercise(root, owner, canary):
             name="storage" if op=="account" else "people"
             alias=subprocess.run([cmd[0],name,*cmd[1:-1]],stdin=subprocess.DEVNULL,text=True,timeout=20,capture_output=True)
             assert (alias.stdout,alias.stderr,alias.returncode)==(p.stdout,p.stderr,p.returncode)
+            probe=subprocess.run([cmd[0],"live-check","--"+name,*cmd[1:-1]],stdin=subprocess.DEVNULL,text=True,timeout=20,capture_output=True)
+            assert (probe.stdout,probe.stderr,probe.returncode)==(p.stdout,p.stderr,p.returncode)
         if code:
             assert not p.stdout
             return
@@ -253,6 +255,39 @@ def retention(download, select, root, port, owner, canary, content):
     fetch("live-original")
     assert execute(plan)["ids"]==[]
     fetch("thumb")
+    def cli(*flags,code=0):
+        result=subprocess.run([sys.executable,"-I","clients/retention.py","--client",sys.argv[1],
+                              *cmd[1:5], "--directory",str(folder),*flags],
+                              capture_output=True,timeout=12,stdin=subprocess.DEVNULL)
+        assert result.returncode==code and canary.encode() not in result.stdout+result.stderr,(flags,result.returncode)
+        if code:
+            assert not result.stdout
+            return
+        return json.loads(result.stdout)
+    items=root/"list.tsv"
+    flags=["--delete-list",str(items),"--delete-list-max","1"]
+    for bad in ["pair.HEIC\t2", "pair.HEIC\t2\t100", "pair.HEIC\t2\t2024-01-01",
+                "pair.HEIC\t2\tNaN", "pair.HEIC\t2\t1100000000\nother\t3\t1200000000"]:
+        items.write_text(bad)
+        cli(*flags,"--dry-run",code=2)
+    items.write_text(f"pair.HEIC\t{len(content)}")
+    assert cli(*flags,"--delete-list-allow-undated","--dry-run")["ids"]==["pair"]
+    cli(*flags,"--delete-list-allow-undated","--auto-delete","--dry-run",code=2)
+    cli(*flags,"--delete-list-allow-undated",code=2)
+    db["pair"]["fields"]["date"]=1700000000000
+    for offset,expected in [(120,["pair"]),(-120,["pair"]),(121,[]),(-121,[])]:
+        items.write_text(f"# exact\npair.HEIC\t{len(content)}\t{1700000000+offset}\n")
+        assert cli(*flags,"--dry-run")["ids"]==expected
+    items.write_text(f"pair.HEIC\t{len(content)}\t2023-11-14T22:13:20Z")
+    preview=cli(*flags,"--dry-run")
+    assert preview["ids"]==["pair"]
+    items.write_text(f"pair.HEIC\t{len(content)+1}\t1700000000")
+    assert cli(*flags,"--dry-run")["ids"]==[]
+    cli(*flags,"--confirm-write",preview["confirm"],code=1)
+    assert not db["pair"]["fields"]["deleted"]
+    db["pair"]["fields"]["date"]=100
+    for mode in [["--keep-icloud-recent-days","1"],["--delete-after-download"]]:
+        assert cli(*mode,"--dry-run","--downloaded-name","pair.HEIC")["ids"]==["pair"]
     assert execute(dict(plan,names=["PAIR.heic"]))["ids"]==[]
     execute(dict(plan,names=["pair.HEIC"]*2),code=1)
     execute(dict(plan,limit=0),code=1)
@@ -313,4 +348,9 @@ def retention(download, select, root, port, owner, canary, content):
     assert execute(restore)=="restored" and execute(restore)=="restored"
     assert target.read_bytes()==content and not hold.exists()
     assert (folder/"pair.MOV").read_bytes()==content
+    local=["--auto-delete","--asset-id","pair","--downloaded-name","pair.HEIC"]
+    cli(*local,"--confirm-write","other",code=1)
+    assert cli(*local,"--confirm-write","pair")=="quarantined" and not target.exists()
+    assert cli(*local,"--confirm-write","pair","--restore")=="restored" and target.read_bytes()==content
+    print("PASS bounded TSV date, size, limit, changed confirmation and local restoration")
     print("PASS HTTPS cleanup, interrupted quarantine, ownership changes and no-clobber recovery")

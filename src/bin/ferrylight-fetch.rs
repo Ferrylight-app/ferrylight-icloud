@@ -77,6 +77,7 @@ const HELP: &str =
 Choose --auth-only, --logout, --list-libraries, -l/--list-albums or -d/--directory DIR
 [--library ZONE] [-a/--album NAME]... [--size VERSION]... [--recent N] [--until-found N]
 [--live-photo-directory DIR] [--video-directory DIR] [--screenshot-directory DIR]
+[--folder-structure none] [--align-raw as-is] [--live-photo-mov-filename-policy suffix]
 [--skip-screenshots] [--xmp-sidecar] [--xmp-sidecar-only] [--temp-suffix .part]
 [--skip-videos] [--skip-photos] [--skip-live-photos] [--live-photo-size VERSION]
 [--ignore-indexing-state] [--threads-num 1] [--watch-with-interval SECONDS] [--resume] [--force-size] [--dry-run] [--only-print-filenames] [--no-progress-bar]
@@ -123,6 +124,9 @@ impl Options {
                 | "--live-photo-directory"
                 | "--screenshot-directory"
                 | "--temp-suffix"
+                | "--align-raw"
+                | "--folder-structure"
+                | "--live-photo-mov-filename-policy"
                 | "--session"
                 | "--library"
                 | "--album"
@@ -164,7 +168,14 @@ impl Options {
                 }
                 _ => return Err(()),
             };
-            if matches!(key, "--size" | "--live-photo-size" | "--username") {
+            if matches!(
+                key,
+                "--size"
+                    | "--live-photo-size"
+                    | "--username"
+                    | "--align-raw"
+                    | "--live-photo-mov-filename-policy"
+            ) {
                 value.make_ascii_lowercase()
             }
             if matches!(key, "--size" | "--live-photo-size")
@@ -267,6 +278,18 @@ impl Options {
         .iter()
         .any(|(a, b)| o.has(a) && o.has(b))
         {
+            return Err(());
+        }
+        if !matches!(
+            o.get("--folder-structure"),
+            None | Some("none" | "{:%Y}" | "{:%Y/%m}" | "{:%Y/%m/%d}")
+        ) || !matches!(
+            o.get("--align-raw"),
+            None | Some("as-is" | "alternative" | "original")
+        ) || !matches!(
+            o.get("--live-photo-mov-filename-policy"),
+            None | Some("original" | "suffix")
+        ) {
             return Err(());
         }
         if let Some(suffix) = o.get("--temp-suffix") {
@@ -568,8 +591,9 @@ fn pass(o: &Options) -> Result<(), Error> {
         let mut sizes = Vec::new();
         let mut complete = true;
         for size in &o.sizes {
+            let size = catalog.aligned(id, size, o.get("--align-raw").unwrap_or("as-is"))?;
             let version = match catalog.resource(id, size) {
-                Ok(_) => size.as_str(),
+                Ok(_) => size,
                 Err(Error::Missing) => {
                     if o.has("--force-size")
                         || matches!(catalog.resource(id, "original"), Err(Error::Missing))
@@ -596,7 +620,15 @@ fn pass(o: &Options) -> Result<(), Error> {
             }
         }
         for version in sizes {
-            let name = format!("{id}.{version}");
+            let name = match (
+                version.starts_with("live-"),
+                o.get("--live-photo-mov-filename-policy"),
+            ) {
+                (true, Some("original")) => format!("{id}.MOV"),
+                (true, Some("suffix")) if catalog.heic(id)? => format!("{id}_HEVC.MOV"),
+                (true, Some("suffix")) => format!("{id}.MOV"),
+                _ => format!("{id}.{version}"),
+            };
             if !safe(&name) {
                 return Err(Error::UnsafePath);
             }
@@ -606,10 +638,33 @@ fn pass(o: &Options) -> Result<(), Error> {
             } else {
                 primary
             };
-            let path = Path::new(root).join(&name);
-            let Some(dir) = outputs.get(root) else {
+            let Some(mut dir) = outputs.get(root) else {
                 continue;
             };
+            let mut path = Path::new(root).to_path_buf();
+            let child;
+            if let Some(style) = o.get("--folder-structure").filter(|v| *v != "none") {
+                let date = catalog.calendar(id)?.replace('-', "/");
+                let prefix = match style {
+                    "{:%Y}" => &date[..4],
+                    "{:%Y/%m}" => &date[..7],
+                    _ => &date,
+                };
+                path.push(prefix);
+                child = dir.dated(prefix, !dry)?;
+                let Some(sub) = child.as_ref() else {
+                    if print {
+                        let file = path.join(&name);
+                        let display = file.to_str().ok_or(Error::UnsafePath)?;
+                        client.check_output(display)?;
+                        println!("{display}");
+                    }
+                    complete = false;
+                    continue;
+                };
+                dir = sub;
+            }
+            path.push(&name);
             let xmp = || -> Result<(), Error> {
                 if companion || dry || !(sidecar_only || o.has("--xmp-sidecar")) {
                     return Ok(());

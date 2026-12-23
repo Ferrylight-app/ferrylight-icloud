@@ -105,6 +105,60 @@ impl Catalog {
         self.items.get(id)?["kind"].as_str()
     }
 
+    /// Only HEIC or HEIF originals receive the optional HEVC movie suffix.
+    pub fn heic(&self, id: &str) -> Result<bool, Error> {
+        let row = self.items.get(id).ok_or(Error::Missing)?;
+        let ty = row["asset"]
+            .get("resOriginalFileType")
+            .unwrap_or(&row["master"]["resOriginalFileType"]);
+        Ok(matches!(
+            ty["value"].as_str(),
+            Some("public.heic" | "public.heif")
+        ))
+    }
+
+    /// Local capture date without interpreting any host path.
+    pub fn calendar(&self, id: &str) -> Result<String, Error> {
+        crate::metadata::calendar(&self.items.get(id).ok_or(Error::Missing)?["asset"])
+    }
+
+    /// Return the physical version selected by a RAW placement policy.
+    pub fn aligned<'a>(
+        &self,
+        id: &str,
+        requested: &'a str,
+        policy: &str,
+    ) -> Result<&'a str, Error> {
+        if !matches!(policy, "as-is" | "alternative" | "original") {
+            return Err(Error::Invalid);
+        }
+        if policy == "as-is" || !matches!(requested, "original" | "alternative") {
+            return Ok(requested);
+        }
+        let row = self.items.get(id).ok_or(Error::Missing)?;
+        for version in ["original", "alternative"] {
+            match self.resource(id, version) {
+                Err(Error::Missing) => return Ok(requested),
+                Err(e) => return Err(e),
+                Ok(_) => (),
+            }
+        }
+        let source = if policy == "original" {
+            "resOriginalAltFileType"
+        } else {
+            "resOriginalFileType"
+        };
+        let ty = row["asset"].get(source).unwrap_or(&row["master"][source]);
+        if ty["value"].as_str().is_some_and(|v| v.contains("raw")) {
+            return Ok(if requested == "original" {
+                "alternative"
+            } else {
+                "original"
+            });
+        }
+        Ok(requested)
+    }
+
     /// The provider encodes the screenshot subtype as either an integer or a decimal string.
     pub fn is_screenshot(&self, id: &str) -> Result<bool, Error> {
         let subtype =

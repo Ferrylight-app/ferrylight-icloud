@@ -203,3 +203,26 @@ bounded stdin JSON without the op field. The operation comes from the command. U
 duplicate fields are rejected. A missing opt-in or invalid argument combination exits 2.
 These commands cannot target the production service. Compare the synthetic probes with
 `bash ci/keyring.sh target/debug/ferrylight-cloud` on a disposable Linux host.
+
+### Mobile command and retention checks
+
+The direct test client accepts `live-check --storage`, `live-check --people` and
+`live-check --albums` only with a profile and a pinned test CA. A bare `session login`
+returns 1 with an unavailable-interactive-session diagnostic. Check the noninteractive boundary
+with `python3 -B tests/mobile_contract.py target/debug/ferrylight-cloud`. A second argument may
+point to an independently supplied executable on an isolated offline reference host. This
+comparison checks exit status and stream presence. Exact output is reported separately.
+No reference binaries or output transcripts belong in the repository.
+
+The [fixture retention adapter](../clients/retention.py) requires a disposable vault, explicit
+`--client`, `--test-ca`, owner and private backup directory. A plan uses `--dry-run`.
+To apply it, pass its exact digest with `--confirm-write` instead. Test dates use Unix
+milliseconds. Size and date constraints participate in the approval digest. TSV entries use
+filename, size and Unix seconds or offset-aware ISO time. The tolerance is 120 seconds.
+Undated list entries require explicit opt-in. The strict profile skips undated cloud records,
+rejects duplicate names and limits input to 64 KiB and 100 entries with a default of 50.
+Only assets with a unique, visible record and verified copies of every part are eligible.
+`--delete-after-download` and `--keep-icloud-recent-days` operate on named downloads supplied
+by the host. A day starts at UTC midnight. `--auto-delete` requires one exact asset ID,
+a second confirmation and its downloaded name. It quarantines the verified original.
+Use `--restore` to reverse that operation. This is a separate manual confirmation boundary.

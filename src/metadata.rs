@@ -79,6 +79,12 @@ struct LocalTime {
     millis: i64,
 }
 
+pub(crate) fn calendar(fields: &Value) -> Result<String, Error> {
+    Ok(local_time(&extract(fields)?)?
+        .ok_or(Error::Missing)?
+        .calendar)
+}
+
 fn local_time(data: &Value) -> Result<Option<LocalTime>, Error> {
     let Some(ms) = data["localMillis"].as_i64() else {
         return Ok(None);

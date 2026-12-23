@@ -28,6 +28,13 @@ for mode in verify missing; do
 done
 echo 'PASS JVM Kotlin and direct UniFFI, disabled bridge and missing library'
 if [[ ${1:-host} == host ]]; then exit 0; fi
+if [[ $1 == scan ]]; then
+    jar="$ANDROID_HOME/platforms/android-35/android.jar"
+    mkdir -p "$out/java"
+    javac --release 11 -cp "$jar" -d "$out/java" tests/offline/*.java tests/webview/*.java
+    compile -cp "$jar:$j/kotlin-stdlib.jar:$j/jna.jar" ci/binding/Android.kt -d "$out/android.jar"
+    exit 0
+fi
 test "$1" = android
 cargo build "${opts[@]}" --release --lib --target x86_64-linux-android --target aarch64-linux-android
 export PATH="$ANDROID_HOME/build-tools/35.0.0:$PATH"

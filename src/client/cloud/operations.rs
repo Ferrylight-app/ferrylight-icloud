@@ -8,6 +8,13 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct Target {
+    size: u64,
+    millis: Option<i64>,
+}
+
 #[derive(serde::Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Request {
@@ -15,6 +22,7 @@ enum Request {
     Retention {
         before: i64,
         names: Vec<String>,
+        targets: Option<BTreeMap<String, Target>>,
         limit: usize,
         confirm: Option<String>,
     },
@@ -81,11 +89,12 @@ impl<S: Store> Cloud<S> {
                 Request::Retention {
                     before,
                     names,
+                    targets,
                     limit,
                     confirm,
                 },
                 Some(path),
-            ) => api.retention(path, before, &names, limit, confirm),
+            ) => api.retention(path, before, &names, limit, confirm, targets),
             (
                 Request::Cleanup {
                     key,
@@ -532,7 +541,16 @@ impl<S: Store> Probe<'_, S> {
         names: &[String],
         limit: usize,
         confirm: Option<String>,
+        targets: Option<BTreeMap<String, Target>>,
     ) -> Result<Value, Error> {
+        if let Some(list) = &targets {
+            if list.len() != names.len()
+                || list.len() > limit
+                || names.iter().any(|name| !list.contains_key(name))
+            {
+                return Err(Error::Invalid);
+            }
+        }
         if !(1..=100).contains(&limit)
             || names.is_empty()
             || names.len() > 100
@@ -555,6 +573,18 @@ impl<S: Store> Probe<'_, S> {
                 return Err(Error::Conflict);
             }
             let f = &row["fields"];
+            if let Some(list) = &targets {
+                let target = &list[name];
+                if f["files"]["original"]["size"].as_u64() != Some(target.size)
+                    || target.millis.is_some_and(|ts| {
+                        f["date"]
+                            .as_i64()
+                            .is_none_or(|date| date.abs_diff(ts) > 120_000)
+                    })
+                {
+                    continue;
+                }
+            }
             if visible(row)
                 && f["owners"] == 1
                 && f["date"].as_i64().is_some_and(|date| date < before)
@@ -567,7 +597,7 @@ impl<S: Store> Probe<'_, S> {
             return Err(Error::Limit);
         }
         let proof = hash(
-            json!([backup.scope, before, names, limit, batch])
+            json!([backup.scope, before, names, limit, targets, batch])
                 .to_string()
                 .as_bytes(),
         );

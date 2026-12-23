@@ -7,7 +7,7 @@ import re
 import sys
 import tomllib
 
-LANGUAGES = {"rust", "actions", "javascript", "python", "java"}
+LANGUAGES = {"rust", "actions", "javascript", "python"}
 SCANS = {"advisories", "bans", "licenses", "sources"}
 
 
@@ -35,7 +35,12 @@ def sarif(report):
     groups = [driver, *run["tool"].get("extensions", [])]
     definitions = [r for g in groups for r in g.get("rules", [])]
     require(definitions)
-    for inv in run.get("invocations", []):
+    require(run.get("invocations"))
+    for inv in run["invocations"]:
+        for item in inv.get("toolExecutionNotifications", []):
+            if item.get("level")=="error":
+                key=item.get("descriptor",{}).get("id","unknown")
+                print("Blocking diagnostic",key if re.fullmatch(r"[a-zA-Z0-9._/-]+",key) else "unknown")
         require(inv["executionSuccessful"] is True)
         require(not any(row.get("level") == "error" for row in inv.get("toolExecutionNotifications", [])))
     rules = {rule["id"]: rule for rule in definitions}
@@ -52,13 +57,15 @@ def sarif(report):
     return dict(rules=len(rules), findings=len(run["results"]))
 
 
-def collect(root):
+def collect(root, jvm=False):
     reports = {}
     for path in (root / "sarif").glob("*.sarif"):
         name = path.stem
-        require(name in LANGUAGES and name not in reports)
+        require(name in ({"java"} if jvm else LANGUAGES) and name not in reports)
         print("Checking", name)
         reports[name] = dict(sha256=sha(path), **sarif(json.loads(path.read_bytes())))
+    if jvm:
+        return dict(code=reports)
     scan = root / "leaks.json"
     leaks = json.loads(scan.read_bytes())
     require(leaks == [])
@@ -66,6 +73,15 @@ def collect(root):
     summary, = [r["fields"] for r in records if r["type"] == "summary"]
     return dict(code=reports, crates=inventory(), dependency=summary, lock=sha(Path("Cargo.lock")),
                 secrets=dict(count=len(leaks), sha256=sha(scan)), deny=sha(root / "deny.jsonl"))
+
+
+def audit_jvm(data):
+    require(set(data["code"])=={"java"})
+    row=data["code"]["java"]
+    require(type(row["rules"]) is int and row["rules"]>0)
+    require(type(row["findings"]) is int and row["findings"]>=0)
+    require(re.fullmatch("[a-f0-9]{64}",row["sha256"]))
+    return ["jvm_scan"]
 
 
 def audit(data):
@@ -84,7 +100,8 @@ def audit(data):
 
 
 if __name__ == "__main__":
-    result = collect(Path(sys.argv[1]))
+    jvm = sys.argv[3:]==["jvm"]
+    result = collect(Path(sys.argv[1]),jvm)
     print("CodeQL coverage", sorted(result["code"]))
-    audit(result)
+    (audit_jvm if jvm else audit)(result)
     Path(sys.argv[2]).write_text(json.dumps(result, sort_keys=True))

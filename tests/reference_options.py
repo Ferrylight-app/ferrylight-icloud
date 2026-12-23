@@ -1,0 +1,56 @@
+"""Measure reference parser behavior separately from client implementation coverage."""
+import argparse
+import contextlib
+import io
+from pathlib import Path
+import tempfile
+from unittest.mock import patch
+
+import icloudpd.cli as cli
+
+
+def parse(args):
+    with contextlib.redirect_stderr(io.StringIO()),contextlib.redirect_stdout(io.StringIO()), \
+         patch("socket.socket.connect",side_effect=AssertionError("network")):
+        try:
+            return cli.parse(args)
+        except (SystemExit,argparse.ArgumentError,ValueError):
+            return None
+
+
+with tempfile.TemporaryDirectory() as work:
+    stub = Path(work)/"list"
+    stub.write_text("test.jpg\t4\t1700000000\n")
+    examples=dict(size="medium",live_photo_size="thumb",recent="3",until_found="4",smtp_port="2525",
+                  folder_structure="none",live_photo_mov_filename_policy="original",align_raw="alternative",
+                  file_match_policy="name-id7",skip_created_before="2020-01-01",skip_created_after="2020-01-02",
+                  keep_icloud_recent_days="4",delete_list=str(stub),delete_list_max="2",temp_suffix=".tmp",
+                  log_level="info",threads_num="3",domain="cn",watch_with_interval="2",password_provider="webui",
+                  mfa_provider="webui",webui_host="127.0.0.1")
+    names=dict(size="sizes",album="albums",exclude_filename="exclude_filenames",
+               password_provider="password_providers",mfa_no_auto_push="mfa_auto_push")
+    initial=["-u","alice"]
+    baseline=parse(initial)
+    seen=set()
+    for line in Path("docs/options.md").read_text().splitlines()[7:]:
+        key,aliases,contract,_=line.split(" | ")
+        key=key.removeprefix("options_")
+        field=names.get(key,key)
+        assert key not in seen
+        seen.add(key)
+        for flag in aliases.split():
+            boolean="action='store_true'" in contract
+            args=[] if key=="username" else initial
+            values=[] if boolean else [examples.get(key,"synthetic")]
+            parsed=parse([*args,flag,*values])
+            assert parsed is not None,key
+            def get(result):
+                global_cfg, users=result
+                return getattr(global_cfg,field) if hasattr(global_cfg,field) else getattr(users[0],field)
+            assert get(parsed)!=get(baseline),key
+            if boolean:
+                assert parse([*args,flag+"=bad"]) is None,key
+            else:
+                assert parse([*args,flag]) is None,key
+    assert len(seen)==66
+    print("PASS 66 reference option effects, aliases and malformed inputs with no engine")
