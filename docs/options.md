@@ -30,7 +30,7 @@ options_auto_delete | --auto-delete | action='store_true' | fixture retention su
 options_prune_orphans | --prune-orphans | action='store_true' | unsupported
 options_prune_orphans_adopt_existing | --prune-orphans-adopt-existing | action='store_true' | unsupported
 options_folder_structure | --folder-structure | default='{:%Y/%m/%d}' type=validate_folder_structure | gateway subset
-options_set_exif_datetime | --set-exif-datetime | action='store_true' | unsupported
+options_set_exif_datetime | --set-exif-datetime | action='store_true' | gateway subset
 options_smtp_username | --smtp-username | default=None | fixture automation subset
 options_smtp_password | --smtp-password | default=None | fixture automation subset
 options_smtp_host | --smtp-host | default='smtp.gmail.com' | fixture automation subset

@@ -19,21 +19,27 @@ For HTTPS the CLI requires a preprovisioned Linux Secret Service item with appli
 equal to the lowercase owner alias. It uses /usr/bin/secret-tool with no file fallback. See [session isolation](cloud.md).
 Only the explicit --allow-loopback test mode accepts --session. It requires a regular file
 of at most 4096 bytes with no group or world permissions and a single hard link. It obtains an exclusive advisory
-lock. Keep it separate from downloads. The file adapter holds plaintext and is for development. Use a private,
+lock. Keep it separate from downloads. The file holds no bearer token. Use a private,
 dedicated account and library directory with trusted ancestors. Keep the host store and directory stable during use.
 The CLI reads the JSON file below. This example is for a synthetic local server only. Replace the port and expiry.
 
 ~~~json
-{"owner":"alice","origin":"http://127.0.0.1:8080","token":"synthetic-session-only","expires":1900000000}
+{"owner":"alice","origin":"http://127.0.0.1:8080","expires":1900000000}
 ~~~
+
+Pipe a JSON array of synthetic [owner, exact origin, marker] triples once per
+invocation, including for watch and multi-user runs. Limit input to 64 unique
+owners and 65536 bytes. Missing, mismatched and repeated entries fail closed.
+Old files containing token fields are rejected. Only use artificial markers.
 
 ~~~sh
 bin=target/debug/ferrylight-fetch
-"$bin" --allow-loopback --session ./private/session -u alice --list-libraries
-"$bin" --allow-loopback --session ./private/session -u alice --list-albums
-"$bin" --allow-loopback --session ./private/session -u alice -d ./private/photos --recent 5 --dry-run
-"$bin" --allow-loopback --session ./private/session -u alice -d ./private/photos --recent 5
-"$bin" --allow-loopback --session ./private/session -u alice --logout
+fixture() { printf '%s' '[["alice","http://127.0.0.1:8080","synthetic-session-only"]]'; }
+fixture | "$bin" --allow-loopback --session ./private/session -u alice --list-libraries
+fixture | "$bin" --allow-loopback --session ./private/session -u alice --list-albums
+fixture | "$bin" --allow-loopback --session ./private/session -u alice -d ./private/photos --recent 5 --dry-run
+fixture | "$bin" --allow-loopback --session ./private/session -u alice -d ./private/photos --recent 5
+fixture | "$bin" --allow-loopback --session ./private/session -u alice --logout
 ~~~
 
 Never send real credentials to loopback. This explicit mode accepts only literal 127.0.0.1 ports 1024–65535.
@@ -243,3 +249,10 @@ It descends via pinned directory handles, refuses symlinks, and uses the capture
 The default remains flat. Explicit RAW alignment changes which underlying rendition is
 requested when both are available. Live naming supports explicit original and suffix policies
 using safe IDs.
+
+For a verified gateway JPEG with no prior EXIF segment, `--set-exif-datetime`
+writes a separate `.dated.jpg` copy beside the original. The three capture date
+tags share the normalized timestamp. The original bytes remain available to
+verify subsequent downloads. A malformed header, existing EXIF segment, edited
+copy or output above 16 MiB fails closed. Non-JPEG inputs are left alone.
+This subset does not edit existing tags or match upstream in-place replacement.

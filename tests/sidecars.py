@@ -10,6 +10,9 @@ import tempfile
 from xml.etree import ElementTree as ET
 
 import piexif
+import logging
+from network import JPEG
+from icloudpd.exif_datetime import set_photo_exif
 from icloudpd.xmp_sidecar import build_metadata,generate_xml
 
 
@@ -45,6 +48,12 @@ for millis,offset in [(-1,3600),(0,-18000),(951782400010,0),(1700000000000,20700
         project(fields,"exif",root)
         exif=piexif.load((root/"item.exif").read_bytes())["Exif"]
         assert exif[piexif.ExifIFD.DateTimeOriginal].decode()==expected.CreateDate.strftime("%Y:%m:%d %H:%M:%S")
+        assert exif[36868]==exif[36867]==piexif.load((root/"item.exif").read_bytes())["0th"][306]
+        reference=root/"reference.jpg"
+        reference.write_bytes(JPEG)
+        set_photo_exif(logging.getLogger(),str(reference),expected.CreateDate.strftime("%Y:%m:%d %H:%M:%S"))
+        tags_upstream=piexif.load(str(reference))
+        assert tags_upstream["0th"][306]==tags_upstream["Exif"][36867]==tags_upstream["Exif"][36868]==exif[36867]
         assert int(exif[piexif.ExifIFD.SubSecTimeOriginal])==millis%1000
         prior=(root/"item.xmp").read_bytes()
         project(fields,"xmp",root,1)

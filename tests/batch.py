@@ -16,7 +16,7 @@ def exercise(binary, parser=None):
             directory.mkdir(mode=0o700)
         first, second = root / "session", root / "other"
         session = json.loads(first.read_text())
-        second.write_text(json.dumps(dict(session, owner="bob", token=net.second)))
+        second.write_text(json.dumps(dict(session, owner="bob")))
         second.chmod(0o600)
         shared = ["--recent", "1", "--size", "original", "--skip-videos"]
         alpha = ["-u", "ALICE", "-d", str(a)]
@@ -27,7 +27,7 @@ def exercise(binary, parser=None):
 
         def invoke(cmd, code):
             net.calls.clear()
-            proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
+            proc = subprocess.run(cmd, input=net.probes().encode(), capture_output=True, timeout=10)
             assert proc.returncode == code, (proc.returncode, code)
             assert all(key.encode() not in proc.stdout + proc.stderr for key in (net.secret, net.second))
             return proc.stdout.decode().splitlines()
@@ -60,8 +60,7 @@ def exercise(binary, parser=None):
         assert [v for p, v, _ in net.calls if p.startswith("/media?")] == [two, two]
         assert (b / "asset.original").read_bytes() == net.blob
         net.calls.clear()
-        watch = subprocess.Popen(args + ["--watch-with-interval", "1"], stdin=subprocess.DEVNULL,
-                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        watch = net.launch(args + ["--watch-with-interval", "1"])
         try:
             end = time.monotonic() + 10
             while len(net.calls) < 12 and watch.poll() is None and time.monotonic() < end:
@@ -81,9 +80,8 @@ def exercise(binary, parser=None):
         net.calls.clear()
         try:
             for profile, flags in ((first, alpha), (second, beta)):
-                workers.append(subprocess.Popen(
-                    [binary, "--allow-loopback", "--session", profile, *flags, "--watch-with-interval", "1"],
-                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE))
+                workers.append(net.launch(
+                    [binary, "--allow-loopback", "--session", profile, *flags, "--watch-with-interval", "1"]))
             def requests(token):
                 return sum(value == token for _, value, _ in net.calls)
             end = time.monotonic() + 10

@@ -1,5 +1,6 @@
 """Real sockets and subprocesses. No external service or credentials."""
 import contextlib
+import base64
 import hashlib
 import json
 import subprocess
@@ -15,8 +16,28 @@ from pathlib import Path
 secret = os.getenv("FL_FIRST", uuid.uuid4().hex)
 second = os.getenv("FL_SECOND", uuid.uuid4().hex)
 blob = bytes(range(256)) * 65
+JPEG = base64.b64decode(
+    "/9j/4AAQSkZJRgABAgAAAQABAAD//gAQTGF2YzYzLjI0LjEwMAD/2wBDAAgEBAQEBAUFBQUFBQYGBgYGBgYGBgYG"
+    "BgYHBwcICAgHBwcGBgcHCAgICAkJCQgICAgJCQoKCgwMCwsODg4RERT/xABLAAEBAAAAAAAAAAAAAAAAAAAABgEB"
+    "AAAAAAAAAAAAAAAAAAAABhABAAAAAAAAAAAAAAAAAAAAABEBAAAAAAAAAAAAAAAAAAAAAP/AABEIABAAEAMBIgAC"
+    "EQADEQD/2gAMAwEAAhEDEQA/AIsAUCX/2Q=="
+)
 calls = []
 mode = "ok"
+
+
+def probes():
+    origin=f"http://127.0.0.1:{server.server_port}"
+    return json.dumps([["alice",origin,secret],["bob",origin,second]])
+
+
+def launch(cmd):
+    # Keep the synthetic markers out of files and command-line arguments.
+    proc=subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    proc.stdin.write(probes().encode())
+    proc.stdin.close()
+    proc.stdin=None
+    return proc
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -114,7 +135,7 @@ class Handler(BaseHTTPRequestHandler):
 
 @contextlib.contextmanager
 def run(exercise=False):
-    global server, mode
+    global server, mode, blob
     mode = "ok"
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         try:
@@ -126,13 +147,13 @@ def run(exercise=False):
 
                 def provision(ttl=600):
                     session.write_text(json.dumps(dict(owner="alice", origin=f"http://127.0.0.1:{server.server_port}",
-                                                       token=secret, expires=int(time.time()) + ttl)))
+                                                       expires=int(time.time()) + ttl)))
                     session.chmod(0o600)
 
                 def cli(*args, user="alice", code=0):
                     calls.clear()
                     cmd = [sys.argv[1], "--session", str(session), "-u", user, "--allow-loopback", *args]
-                    result = subprocess.run(cmd, capture_output=True, text=True, timeout=6)
+                    result = subprocess.run(cmd, input=probes(), capture_output=True, text=True, timeout=6)
                     assert all(s not in result.stderr + result.stdout for s in (secret,second))
                     assert all(secret not in p and second not in p for p, *_ in calls)
                     expected = second if user == "bob" else secret
@@ -144,7 +165,46 @@ def run(exercise=False):
                 if not exercise:
                     yield tmp
                     return
+                assert secret not in session.read_text() and second not in session.read_text()
+                probe=json.loads(probes())[0]
+                cmd=[sys.argv[1],"--allow-loopback","-u","alice","--session",str(session),"--list-libraries"]
+                for bad in ["","[]" ,"x"*65537,json.dumps([probe,probe]),json.dumps([["alice","http://127.0.0.1:1024",secret]])]:
+                    refused=subprocess.run(cmd,input=bad,text=True,capture_output=True,timeout=6)
+                    assert refused.returncode==1 and not refused.stdout and secret not in refused.stderr and not calls
                 from xml.etree import ElementTree
+                original=blob
+                blob=JPEG
+                dates=root/"dated"
+                dates.mkdir()
+                args=["-d",str(dates),"--set-exif-datetime"]
+                cli(*args,"--xmp-sidecar-only",code=2)
+                assert not calls
+                cli(*args,"--dry-run")
+                assert not list(dates.iterdir())
+                cli(*args)
+                photo=dates/"asset.original"
+                result=dates/"asset.original.dated.jpg"
+                assert photo.read_bytes()==blob
+                dated=result.read_bytes()
+                start=dated.index(b"Exif\0\0")
+                assert dated[start-4:start-2]==b"\xff\xe1"
+                end=start-2+int.from_bytes(dated[start-2:start],"big")
+                assert dated[:start-4]+dated[end:]==blob
+                assert b"1970:01:01 00:00:00" in dated[start:end]
+                cli(*args)
+                assert not any(p.startswith("/media?") for p,*_ in calls)
+                result.write_bytes(b"edited")
+                cli(*args,code=1)
+                assert result.read_bytes()==b"edited" and photo.read_bytes()==blob
+                for i,invalid in enumerate([dated,blob[:8]+blob[-2:],blob[:-2]]):
+                    fail=root/("invalid"+str(i))
+                    fail.mkdir()
+                    blob=invalid
+                    cli("-d",str(fail),"--set-exif-datetime",code=1)
+                    assert (fail/"asset.original").read_bytes()==blob
+                    assert not (fail/"asset.original.dated.jpg").exists()
+                blob=original
+                print("PASS verified JPEG date derivative, conflicts and restart")
                 for flag, skip, state, filename in [
                     ("--live-photo-directory","--skip-live-photos","live","asset.live-original"),
                     ("--video-directory","--skip-videos","video","asset.original"),
@@ -232,7 +292,7 @@ def run(exercise=False):
                     for state in ("ok","timeout"):
                         mode=state
                         calls.clear()
-                        proc=subprocess.Popen(watch,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+                        proc=launch(watch)
                         try:
                             end=time.monotonic()+8
                             expected=6 if state=="ok" else 1
@@ -274,7 +334,7 @@ def run(exercise=False):
                 assert len(calls) == 3
                 assert not cli(*args, "--only-print-filenames")
                 session.write_text(json.dumps(dict(owner="bob", origin=f"http://127.0.0.1:{server.server_port}",
-                                                   token=second, expires=int(time.time())+600)))
+                                                   expires=int(time.time())+600)))
                 cli(*args, user="bob", code=1)
                 assert all(not path.startswith("/media") for path, *_ in calls)
                 other = root / "other"

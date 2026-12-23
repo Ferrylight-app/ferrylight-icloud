@@ -15,7 +15,18 @@ use std::{
     time::Duration,
 };
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Fixture {
+    owner: String,
+    origin: String,
+    expires: u64,
+}
+
+type Probes = BTreeMap<String, (String, String)>;
+
 struct FileStore {
+    probe: (String, String),
     path: PathBuf,
     lease: Option<File>,
 }
@@ -33,12 +44,18 @@ impl Store for FileStore {
         if (meta.dev(), meta.ino()) != (current.dev(), current.ino()) {
             return Err(Error::Conflict);
         }
-        let s: Session = serde_json::from_reader((&f).take(4097)).map_err(|_| Error::Invalid)?;
-        if owner != s.owner {
+        let s: Fixture = serde_json::from_reader((&f).take(4097)).map_err(|_| Error::Invalid)?;
+        if owner != s.owner || self.probe.0 != s.origin {
             return Err(Error::Scope);
         }
         self.lease = Some(f);
-        Ok(s)
+        Ok(Session {
+            owner: s.owner,
+            origin: s.origin,
+            token: self.probe.1.clone(),
+            expires: s.expires,
+            address: None,
+        })
     }
     fn clear(&mut self, _: &str) -> Result<(), Error> {
         use std::os::unix::fs::MetadataExt;
@@ -78,11 +95,11 @@ Choose --auth-only, --logout, --list-libraries, -l/--list-albums or -d/--directo
 [--library ZONE] [-a/--album NAME]... [--size VERSION]... [--recent N] [--until-found N]
 [--live-photo-directory DIR] [--video-directory DIR] [--screenshot-directory DIR]
 [--folder-structure none] [--align-raw as-is] [--live-photo-mov-filename-policy suffix]
-[--skip-screenshots] [--xmp-sidecar] [--xmp-sidecar-only] [--temp-suffix .part]
+[--set-exif-datetime] [--skip-screenshots] [--xmp-sidecar] [--xmp-sidecar-only] [--temp-suffix .part]
 [--skip-videos] [--skip-photos] [--skip-live-photos] [--live-photo-size VERSION]
 [--ignore-indexing-state] [--threads-num 1] [--watch-with-interval SECONDS] [--resume] [--force-size] [--dry-run] [--only-print-filenames] [--no-progress-bar]
 Repeat -u OWNER with distinct directories for a serial batch. Options before -u are defaults.
-Requires a provisioned gateway session. Never supply passwords or Apple cookies.";
+Loopback test markers must be piped on stdin. Requires a provisioned gateway session. Never supply passwords or Apple cookies.";
 #[derive(Default)]
 struct Options {
     values: BTreeMap<String, String>,
@@ -152,6 +169,7 @@ impl Options {
                 | "--list-albums"
                 | "--skip-photos"
                 | "--skip-screenshots"
+                | "--set-exif-datetime"
                 | "--xmp-sidecar"
                 | "--xmp-sidecar-only"
                 | "--skip-videos"
@@ -273,6 +291,7 @@ impl Options {
             ("--video-directory", "--skip-videos"),
             ("--screenshot-directory", "--skip-screenshots"),
             ("--xmp-sidecar-only", "--until-found"),
+            ("--xmp-sidecar-only", "--set-exif-datetime"),
             ("--xmp-sidecar-only", "--only-print-filenames"),
         ]
         .iter()
@@ -386,6 +405,49 @@ fn existing(dir: &Directory, name: &str, expected: &Resource) -> Result<bool, Er
     }
 }
 
+// Only insert a fresh APP1 before the first image scan. Never edit a verified original.
+fn dated_jpeg(bytes: &[u8], exif: &[u8]) -> Result<Vec<u8>, Error> {
+    let bad = Error::Invalid;
+    if !bytes.starts_with(&[255, 216]) || !bytes.ends_with(&[255, 217]) {
+        return Err(bad);
+    }
+    let mut i = 2;
+    let mut insert = 2;
+    let mut frame = false;
+    loop {
+        let header = bytes.get(i..i + 4).ok_or(Error::Invalid)?;
+        if header[0] != 255 || matches!(header[1], 0 | 0xd0..=0xd9 | 0xff) {
+            return Err(bad);
+        }
+        let len = u16::from_be_bytes([header[2], header[3]]) as usize;
+        if len < 2 {
+            return Err(bad);
+        }
+        let end = i + 2 + len;
+        let payload = bytes.get(i + 4..end).ok_or(Error::Invalid)?;
+        match header[1] {
+            0xe0 if i == 2 => insert = end,
+            0xe1 if payload.starts_with(b"Exif") => return Err(Error::Conflict),
+            0xc0..=0xc2 if len >= 11 => frame = true,
+            0xda if frame && len >= 8 && end + 2 < bytes.len() => break,
+            0xda => return Err(bad),
+            _ => (),
+        }
+        i = end;
+    }
+    let len = u16::try_from(exif.len() + 2).map_err(|_| Error::Limit)?;
+    if bytes.len() + exif.len() + 4 > 16 * 1024 * 1024 {
+        return Err(Error::Limit);
+    }
+    let mut out = Vec::with_capacity(bytes.len() + exif.len() + 4);
+    out.extend_from_slice(&bytes[..insert]);
+    out.extend_from_slice(&[255, 225]);
+    out.extend_from_slice(&len.to_be_bytes());
+    out.extend_from_slice(exif);
+    out.extend_from_slice(&bytes[insert..]);
+    Ok(out)
+}
+
 fn partial(dir: &Directory, name: &str, size: usize) -> Result<Vec<u8>, Error> {
     let Some(mut raw) = dir.read(name, size + 32)? else {
         return Ok(vec![]);
@@ -433,6 +495,38 @@ extern "C" fn stop(_: libc::c_int) {
 
 fn run(users: Vec<Options>) -> Result<(), Error> {
     let seconds = users[0].interval;
+    let mut probes = Probes::new();
+    if users[0].has("--allow-loopback") {
+        use std::io::IsTerminal;
+        let stdin = std::io::stdin();
+        if stdin.is_terminal() {
+            return Err(Error::Denied);
+        }
+        let mut bytes = Vec::new();
+        stdin
+            .take(65537)
+            .read_to_end(&mut bytes)
+            .map_err(|_| Error::Io)?;
+        if bytes.len() > 65536 {
+            return Err(Error::Limit);
+        }
+        let entries: Vec<(String, String, String)> =
+            serde_json::from_slice(&bytes).map_err(|_| Error::Invalid)?;
+        if entries.len() > 64 {
+            return Err(Error::Limit);
+        }
+        for (owner, origin, marker) in entries {
+            if probes.insert(owner, (origin, marker)).is_some() {
+                return Err(Error::Scope);
+            }
+        }
+        if users
+            .iter()
+            .any(|o| !probes.contains_key(o.get("--username").unwrap_or_default()))
+        {
+            return Err(Error::Scope);
+        }
+    }
     #[cfg(target_os = "linux")]
     for signal in [libc::SIGTERM, libc::SIGINT] {
         // SAFETY: this standalone CLI owns the process. The handler only sets a static atomic.
@@ -449,7 +543,7 @@ fn run(users: Vec<Options>) -> Result<(), Error> {
             if STOP.load(Ordering::Acquire) {
                 return Err(Error::Cancelled);
             }
-            pass(user)?;
+            pass(user, &probes)?;
         }
         if seconds == 0 {
             return Ok(());
@@ -469,16 +563,17 @@ fn run(users: Vec<Options>) -> Result<(), Error> {
     }
 }
 
-fn pass(o: &Options) -> Result<(), Error> {
+fn pass(o: &Options, probes: &Probes) -> Result<(), Error> {
+    let owner = o.get("--username").ok_or(Error::Invalid)?;
     let store: Box<dyn Store> = match o.get("--session") {
         Some(path) if o.has("--allow-loopback") => Box::new(FileStore {
+            probe: probes.get(owner).ok_or(Error::Scope)?.clone(),
             path: path.into(),
             lease: None,
         }),
         None => Box::new(Vault::gateway()),
         _ => return Err(Error::Denied),
     };
-    let owner = o.get("--username").ok_or(Error::Invalid)?;
     let mut client = Client::open(
         store,
         owner,
@@ -665,8 +760,33 @@ fn pass(o: &Options) -> Result<(), Error> {
                 dir = sub;
             }
             path.push(&name);
-            let xmp = || -> Result<(), Error> {
-                if companion || dry || !(sidecar_only || o.has("--xmp-sidecar")) {
+            let companions = |client: &mut Client<Box<dyn Store>>| -> Result<(), Error> {
+                if companion || dry {
+                    return Ok(());
+                }
+                if !video && o.has("--set-exif-datetime") {
+                    client.check()?;
+                    let expected = catalog.resource(id, version)?;
+                    let bytes = dir.read(&name, expected.size)?.ok_or(Error::Missing)?;
+                    if bytes.len() != expected.size
+                        || format!("{:x}", Sha256::digest(&bytes)) != expected.sha256
+                    {
+                        return Err(Error::Integrity);
+                    }
+                    if bytes.starts_with(&[255, 216]) {
+                        let data = dated_jpeg(&bytes, &catalog.sidecar(id, "exif")?)?;
+                        let key = format!("{name}.dated.jpg");
+                        let dated = Resource {
+                            size: data.len(),
+                            sha256: format!("{:x}", Sha256::digest(&data)),
+                        };
+                        client.check()?;
+                        if !existing(dir, &key, &dated)? {
+                            dir.publish(&key, &dated, &data)?;
+                        }
+                    }
+                }
+                if !(sidecar_only || o.has("--xmp-sidecar")) {
                     return Ok(());
                 }
                 if STOP.load(Ordering::Acquire) {
@@ -684,7 +804,7 @@ fn pass(o: &Options) -> Result<(), Error> {
                 Ok(())
             };
             if sidecar_only || existing(dir, &name, &catalog.resource(id, version)?)? {
-                xmp()?;
+                companions(&mut client)?;
                 continue;
             }
             complete = false;
@@ -724,7 +844,8 @@ fn pass(o: &Options) -> Result<(), Error> {
             if loaded {
                 dir.remove_checkpoint(&checkpoint)?
             }
-            xmp()?;
+            drop(bytes);
+            companions(&mut client)?;
         }
         found = if complete && (!dry || print) {
             found + 1

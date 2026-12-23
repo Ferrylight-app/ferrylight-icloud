@@ -155,15 +155,24 @@ fn exif(date: LocalTime) -> Vec<u8> {
     let long = |v: &mut Vec<u8>, n: u32| v.extend_from_slice(&n.to_le_bytes());
     short(&mut out, 42);
     long(&mut out, 8);
-    short(&mut out, 1);
+    short(&mut out, 2);
+    short(&mut out, 306);
+    short(&mut out, 2);
+    long(&mut out, 20);
+    long(&mut out, 92);
     short(&mut out, 0x8769);
     short(&mut out, 4);
     long(&mut out, 1);
-    long(&mut out, 26);
+    long(&mut out, 38);
     long(&mut out, 0);
-    short(&mut out, 3);
-    // Data begins after the TIFF header, primary IFD and three Exif entries.
-    for (tag, n, pointer) in [(0x9003, 20, 68), (0x9011, 7, 88), (0x9291, 4, 0)] {
+    short(&mut out, 4);
+    // The primary and two Exif date tags reference the same timestamp.
+    for (tag, n, pointer) in [
+        (0x9003, 20, 92),
+        (0x9004, 20, 92),
+        (0x9011, 7, 112),
+        (0x9291, 4, 0),
+    ] {
         short(&mut out, tag);
         short(&mut out, 2);
         long(&mut out, n);

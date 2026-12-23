@@ -21,7 +21,7 @@ def expected(flags):
 
 
 if __name__ == "__main__":
-    from network import run
+    from network import run, probes
     options = Path("docs/options.md").read_text().splitlines()[7:]
     declared = [line.split(" | ")[1].split() for line in options]
     actual = []
@@ -50,7 +50,7 @@ if __name__ == "__main__":
         ]:
             code = expected(flags)
             result = subprocess.run([sys.argv[1], "-u", "alice", "--session", host + "/session",
-                                     "--allow-loopback", *flags], capture_output=True, timeout=5)
+                                     "--allow-loopback", *flags], input=probes().encode(), capture_output=True, timeout=5)
             assert result.returncode == code, (flags, code, result.returncode)
             count += 1
         print(f"PASS {count} CLI statuses against icloudpd parser with engine stubbed")
