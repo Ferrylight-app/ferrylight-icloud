@@ -1,6 +1,12 @@
 package probe
 
 import android.app.Activity
+import android.app.Service
+import android.os.Binder
+import android.os.ResultReceiver
+import android.os.Process
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import android.content.Intent
 import android.widget.Button
 import android.widget.LinearLayout
@@ -85,7 +91,33 @@ class BridgeActivity : Activity() {
         val native = digest(File(applicationInfo.nativeLibraryDir, "libprojection_probe.so"))
         check(native == metadata.getString(abi))
         val revision = metadata.getString("revision")
+        val ticket = java.util.UUID.randomUUID().toString()
+        val phases = org.json.JSONArray()
+        for (phase in listOf("initial", "reopened")) {
+            val latch = CountDownLatch(1)
+            var reply: Bundle? = null
+            val receiver = object : ResultReceiver(null) {
+                override fun onReceiveResult(code: Int, data: Bundle) {
+                    if (code == 1) reply = data
+                    latch.countDown()
+                }
+            }
+            startService(Intent(this, ProbeProcess::class.java)
+                .putExtra("receiver", receiver).putExtra("ticket", ticket).putExtra("phase", phase))
+            check(latch.await(30, TimeUnit.SECONDS))
+            val response = checkNotNull(reply)
+            val lifetime = checkNotNull(response.getBinder("lifetime"))
+            repeat(100) { if (lifetime.isBinderAlive) Thread.sleep(25) }
+            check(!lifetime.isBinderAlive && response.getString("phase") == phase)
+            phases.put(JSONObject().put("phase", phase).put("result", "PASS"))
+            Thread.sleep(500)
+        }
+        val measurements = JSONObject(org.ferrylight.lab.offline.Check.benchmark(this, revision, abi))
         val run = JSONObject()
+            .put("api", android.os.Build.VERSION.SDK_INT)
+            .put("pageBytes", android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE))
+            .put("phases", phases)
+            .put("timing", measurements)
             .put("revision", revision)
             .put("abi", abi)
             .put("aar", metadata.getString("aar"))
@@ -95,12 +127,18 @@ class BridgeActivity : Activity() {
             .put("version", "0.1.0-check")
             .put("result", "PASS")
         report = run.toString()
-        Log.i("AarResult", run.toString())
+        if (abi == "x86_64" && intent.getBooleanExtra("capture", false)) {
+            val bytes = java.io.ByteArrayOutputStream()
+            java.util.zip.GZIPOutputStream(bytes).use { it.write(run.toString().toByteArray()) }
+            android.util.Base64.encodeToString(bytes.toByteArray(), android.util.Base64.NO_WRAP)
+                .chunked(2400).forEachIndexed { index, chunk -> Log.i("AarResult", "part$index=$chunk") }
+            Log.i("AarResult", "end")
+        }
         runOnUiThread {
             setContentView(LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 addView(TextView(context).apply {
-                    text = "Ferrylight AAR Check 0.1.0-check\nPASS · $abi\n$revision"
+                    text = "Ferrylight AAR Check 0.1.0-check\nAAR PASS · $abi · initial + reopened\n$revision"
                     textSize = 18f
                 })
                 addView(Button(context).apply {
@@ -131,6 +169,7 @@ class BridgeActivity : Activity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        setContentView(TextView(this).apply { text = "Checking AAR and measuring three series. Keep this screen open." })
         Thread {
             val result = runCatching {
                 val input = assets.open("pages.json").bufferedReader().use { it.readText() }
@@ -138,16 +177,6 @@ class BridgeActivity : Activity() {
                 if (assets.list("")!!.contains("local.json")) {
                     exercise()
                 } else {
-                    // This APK has no INTERNET permission and links the release AAR.
-                    val client = CloudClient(this, "isolated")
-                    var cancelled = false
-                    check(client.execute(listOf("login")) {
-                        cancelled = !JSONObject(it).getBoolean("authenticated")
-                        true
-                    } == 130 && cancelled)
-                    check(client.execute(listOf("restore")) { true } == 1)
-                    check(client.execute(listOf("account"), cancelled = { true }) { true } == 130)
-                    check(runCatching { CloudClient(this, "../outside") }.isFailure)
                     offlineResult()
                 }
             }
@@ -156,5 +185,43 @@ class BridgeActivity : Activity() {
             }
             Log.i("ProjectionProbe", result.fold({ "OK" }, { "FAILED " + it.javaClass.name }))
         }.start()
+    }
+}
+
+// Only this unexported, dedicated service process exits. The UI, memory
+// probes and Gallery never share its PID. No process ID enters the report.
+class ProbeProcess : Service() {
+    override fun onBind(intent: Intent?) = null
+    override fun onStartCommand(intent: Intent, flags: Int, startId: Int): Int {
+        val receiver = checkNotNull(intent.getParcelableExtra<ResultReceiver>("receiver"))
+        val ticket = checkNotNull(intent.getStringExtra("ticket"))
+        val phase = checkNotNull(intent.getStringExtra("phase"))
+        Thread {
+            val result = runCatching {
+                val prefs = getSharedPreferences("phase", MODE_PRIVATE)
+                if (phase == "reopened") check(prefs.getString("ticket", null) == ticket)
+                verify(assets.open("pages.json").bufferedReader().use { it.readText() }, true)
+                // This APK has no INTERNET permission and links the release AAR.
+                val client = CloudClient(this, "isolated")
+                var cancelled = false
+                check(client.execute(listOf("login")) {
+                    cancelled = !JSONObject(it).getBoolean("authenticated")
+                    true
+                } == 130 && cancelled)
+                check(client.execute(listOf("restore")) { true } == 1)
+                check(client.execute(listOf("account"), cancelled = { true }) { true } == 130)
+                check(runCatching { CloudClient(this, "../outside") }.isFailure)
+                check(prefs.edit().putString("ticket", ticket).commit())
+            }
+            val lifetime = Binder()
+            receiver.send(if (result.isSuccess) 1 else 0, Bundle().apply {
+                putBinder("lifetime", lifetime)
+                putString("phase", phase)
+            })
+            stopSelf(startId)
+            Thread.sleep(250)
+            Process.killProcess(Process.myPid())
+        }.start()
+        return START_NOT_STICKY
     }
 }

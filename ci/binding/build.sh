@@ -28,13 +28,15 @@ libcp="$jar:$j/kotlin-stdlib.jar:$j/jna.jar"
 # Compile the library once. The sample app must resolve it through the AAR.
 java -Xmx1g -cp "$j/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect \
     -cp "$libcp" -module-name ferrylight_icloud "$out/generated" clients/android/CloudClient.kt -d "$out/classes.jar"
+mkdir -p "$out/java"
+javac --release 11 -cp "$jar" -d "$out/java" tests/offline/Check.java
+jar cf "$out/timing.jar" -C "$out/java" .
 consumer() {
     java -Xmx1g -cp "$j/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect \
-        -cp "$jar:$j/kotlin-stdlib.jar:$1:$2" ci/binding/{Projection,Android}.kt -d "$out/android.jar"
+        -cp "$jar:$j/kotlin-stdlib.jar:$1:$2:$out/timing.jar" ci/binding/{Projection,Android}.kt -d "$out/android.jar"
 }
 if [[ $1 == scan ]]; then
-    mkdir -p "$out/java"
-    javac --release 11 -cp "$jar" -d "$out/java" tests/offline/*.java tests/webview/*.java
+    javac --release 11 -cp "$jar" -d "$out/java" tests/webview/*.java
     consumer "$j/jna.jar" "$out/classes.jar"
     exit 0
 fi
@@ -56,13 +58,10 @@ keytool -genkeypair -keystore "$out/test.jks" -alias bridge -keyalg RSA -validit
 # No network permission for the shipping library smoke test.
 kit="$PWD/target/aar-kit"
 mkdir "$kit"
-cp clients/android/PHONE.md "$kit/"
+cp clients/android/PHONE.md tests/offline/budget.py "$kit/"
 cp ci/binding/check_phone.py "$kit/"
 python3 -B ci/binding/check_phone.py prepare target/android/ferrylight-icloud.aar "$out/assets/build.json" "$EXPECTED_SHA"
-sed -e '/android.permission.INTERNET/d' -e 's/package="probe.bridge"/package="app.ferrylight.aarcheck" android:versionCode="1" android:versionName="0.1.0-check"/' \
-  -e 's/<application /<application android:label="Ferrylight AAR Check" /' \
-  -e 's@android:exported="true"/>@android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity>@' \
-  ci/binding/AndroidManifest.xml > "$out/AndroidManifest.xml"
+cp ci/binding/Release.xml "$out/AndroidManifest.xml"
 install_consumer() {
     rm -f "$out"/{check.apk,classes.dex,aligned.apk,probe.apk,probe.apk.idsig}
     aapt2 link -I "$jar" --manifest "$2" -A "$out/assets" -o "$out/check.apk"
@@ -70,7 +69,7 @@ install_consumer() {
     consumer "$out/jna-android.jar" "$out/consumer-api.jar"
     (
         cd "$out"
-        d8 --min-api 26 --lib "$jar" --output . android.jar consumer-api.jar jna-android.jar jvm/kotlin-stdlib.jar
+        d8 --min-api 26 --lib "$jar" --output . android.jar timing.jar consumer-api.jar jna-android.jar jvm/kotlin-stdlib.jar
         zip -q check.apk classes.dex
         zipalign -P 16 4 check.apk aligned.apk
         apksigner sign --ks test.jks --ks-pass env:SIGN_PASS --out probe.apk aligned.apk
@@ -81,8 +80,8 @@ launch() {
     local package=${2:-probe.bridge}
     adb shell am force-stop "$package"
     adb logcat -c
-    adb shell am start -W -n "$package/probe.BridgeActivity" --ez again "$1"
-    for _ in {1..90}; do
+    adb shell am start -W -n "$package/probe.BridgeActivity" --ez again "$1" --ez capture true
+    for _ in {1..150}; do
         result=$(adb logcat -d -v raw -s ProjectionProbe:I)
         if grep -qx 'OK' <<<"$result"; then return 0; fi
         if grep -q '^FAILED' <<<"$result"; then echo "$result"; exit 1; fi
@@ -92,7 +91,17 @@ launch() {
 }
 install_consumer release "$out/AndroidManifest.xml"
 launch false app.ferrylight.aarcheck
-adb logcat -d -v raw -s AarResult:I | grep '^{' > target/aar-emulator.json
+mkdir target/aar-emulator
+adb logcat -d -v raw -s AarResult:I > "$out/aar-log"
+python3 -B - "$out/aar-log" <<'PYTHON'
+import base64,gzip,sys
+from pathlib import Path
+lines=Path(sys.argv[1]).read_text().splitlines()
+parts=[s for s in lines if s.startswith("part")]
+assert lines[-1]=="end" and parts and all(s.startswith(f"part{i}=") for i,s in enumerate(parts))
+blob=base64.b64decode("".join(s.split("=",1)[1] for s in parts),validate=True)
+Path("target/aar-emulator/report.json").write_bytes(gzip.decompress(blob))
+PYTHON
 adb uninstall app.ferrylight.aarcheck
 cp "$out/probe.apk" "$kit/check.apk"
 apksigner verify "$kit/check.apk"
@@ -100,8 +109,8 @@ permissions=$(aapt2 dump permissions "$kit/check.apk")
 if grep -q 'uses-permission' <<<"$permissions"; then exit 1; fi
 cp target/android/ferrylight-icloud.aar "$kit/"
 printf '%s\n' "$EXPECTED_SHA" > "$kit/REVISION"
-python3 -B ci/binding/check_phone.py verify "$kit" target/aar-emulator.json "$EXPECTED_SHA" x86_64
-(cd "$kit"; sha256sum check.apk ferrylight-icloud.aar REVISION PHONE.md check_phone.py > SHA256SUMS)
+python3 -B "$kit/check_phone.py" verify "$kit" target/aar-emulator/report.json "$EXPECTED_SHA" x86_64
+(cd "$kit"; sha256sum check.apk ferrylight-icloud.aar REVISION PHONE.md check_phone.py budget.py > SHA256SUMS)
 rm "$out/assets/build.json"
 echo 'PASS Isolated Android consumer of release AAR without network permission'
 export FL_SRP_WHEELS="$out/testdeps"

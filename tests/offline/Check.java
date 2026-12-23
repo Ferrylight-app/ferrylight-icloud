@@ -59,7 +59,7 @@ public final class Check extends Activity {
         }
     }
 
-    private org.json.JSONObject memory(Class<?> service, java.util.Set<Integer> seen) throws Exception {
+    private static org.json.JSONObject memory(android.content.Context context, Class<?> service, java.util.Set<Integer> seen) throws Exception {
         java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
         int[] values = new int[3];
         android.os.ResultReceiver receiver = new android.os.ResultReceiver(null) {
@@ -70,7 +70,7 @@ public final class Check extends Activity {
                 latch.countDown();
             }
         };
-        startService(new android.content.Intent(this, service).putExtra("receiver", receiver));
+        context.startService(new android.content.Intent(context, service).putExtra("receiver", receiver));
         if (!latch.await(15, java.util.concurrent.TimeUnit.SECONDS) || values[0] <= 0 ||
             !seen.add(values[0]) || values[1] <= 0 || values[2] < values[1]) throw new IllegalStateException();
         return new org.json.JSONObject().put("beforeKiB", values[1]).put("peakKiB", values[2]).put("calls", 250);
@@ -97,7 +97,7 @@ public final class Check extends Activity {
         }).start();
     }
 
-    private String benchmark(String revision, String abi) throws Exception {
+    public static String benchmark(android.content.Context context, String revision, String abi) throws Exception {
         System.loadLibrary("timer_base");
         System.loadLibrary("timer_current");
         org.json.JSONArray series = new org.json.JSONArray();
@@ -121,8 +121,8 @@ public final class Check extends Activity {
         }
         java.util.Set<Integer> seen = new java.util.HashSet<>();
         seen.add(android.os.Process.myPid());
-        org.json.JSONObject memory = new org.json.JSONObject().put("A", memory(BaseMemory.class, seen))
-            .put("B", memory(CurrentMemory.class, seen));
+        org.json.JSONObject memory = new org.json.JSONObject().put("A", memory(context, BaseMemory.class, seen))
+            .put("B", memory(context, CurrentMemory.class, seen));
         return new org.json.JSONObject().put("memory", memory)
             .put("version", 2).put("revision", revision).put("abi", abi)
             .put("base", "781d0d9e6de5c9c14fc67b740839247524f35e2a")
@@ -135,7 +135,7 @@ public final class Check extends Activity {
         button.setText("Measuring three series…");
         new Thread(() -> {
             try {
-                String raw = benchmark(revision, abi);
+                String raw = benchmark(this, revision, abi);
                 if (capture) {
                     java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
                     try (java.util.zip.GZIPOutputStream gzip = new java.util.zip.GZIPOutputStream(bytes)) {

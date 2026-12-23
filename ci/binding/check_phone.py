@@ -33,6 +33,7 @@ def metadata(path, revision):
 
 
 def verify(folder, report, revision, abi):
+    import budget
     require(abi in ("arm64-v8a", "x86_64"))
     require((folder/"REVISION").read_text() == revision+"\n")
     expected = metadata(folder/"ferrylight-icloud.aar", revision)
@@ -44,11 +45,19 @@ def verify(folder, report, revision, abi):
         require(json.loads(bundle.read("assets/build.json"), object_pairs_hook=unique) == expected)
         for arch in ("arm64-v8a","x86_64"):
             require(digest(bundle.read(f"lib/{arch}/libprojection_probe.so")) == expected[arch])
-    require(report.stat().st_size <= 1024)
-    require(json.loads(report.read_bytes(), object_pairs_hook=unique) == dict(
+    require(report.stat().st_size <= 1048576)
+    result = json.loads(report.read_bytes(), object_pairs_hook=unique)
+    require(result.pop("phases")==[dict(phase=name,result="PASS") for name in ("initial","reopened")])
+    timing=budget.audit(result.pop("timing"),revision,abi)
+    print("Page budget",timing["status"])
+    api = result.pop("api")
+    require(type(api) is int and 26 <= api <= 100 and result.pop("pageBytes") in (4096,16384))
+    require(result == dict(
         revision=revision, abi=abi, apk=digest(apk.read_bytes()), native=expected[abi], aar=expected["aar"],
         version="0.1.0-check", checks="projection,cancel,empty-vault,interrupt,profile", result="PASS"))
     print("Matching offline AAR report", revision, abi)
+    if abi=="arm64-v8a" and timing["status"]!="pass":
+        sys.exit(2 if timing["status"]=="inconclusive" else 1)
 
 
 if __name__ == "__main__":

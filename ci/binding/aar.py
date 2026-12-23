@@ -89,6 +89,11 @@ def consumer(out, dest, sha, peer):
         for abi in ABIS:
             apk.writestr(f"lib/{abi}/libjnidispatch.so",jna.read(f"jni/{abi}/libjnidispatch.so"))
             apk.writestr(f"lib/{abi}/{LIB}",blobs[f"jni/{abi}/{LIB}"])
+            if peer is None:
+                with zipfile.ZipFile(out.parent/"device-kit"/"Ferrylight-Offline-Check.apk") as timers:
+                    for side in ("base","current"):
+                        path=f"lib/{abi}/libtimer_{side}.so"
+                        apk.writestr(path,timers.read(path))
 
 
 if __name__ == "__main__":
