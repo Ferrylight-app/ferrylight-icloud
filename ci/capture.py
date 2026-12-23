@@ -1,6 +1,7 @@
 """Contain both diagnostic streams and emit only a checked, fixed transcript."""
 import base64
 import os
+import re
 from pathlib import Path
 import secrets
 import subprocess
@@ -18,6 +19,18 @@ def scan(data, markers):
                 raise ValueError("synthetic credential escaped")
 
 
+def failure_site(stderr):
+    # Extract only line numbers in known scripts, never exception or source text.
+    known = ("direct", "delivery", "installed", "mobile_contract", "network",
+             "batch", "mirror", "unsupported", "cloud", "vault_pair", "option_runs", "sdk", "mcp")
+    scripts = "|".join(known)
+    sites = re.findall(r'^  File "[^"\n]*/tests/(' + scripts + r')\.py", line ([1-9][0-9]{0,3}), in ',
+                       stderr.decode("utf8", "replace"), re.MULTILINE)
+    phases = re.findall(rb'^PACKAGE_STEP ([1-9][0-9]{0,2})$', stderr, re.MULTILINE)
+    step = phases[-1].decode() if phases else "unknown"
+    return "package line " + step + ", frames " + " ".join(f"{name}:{line}" for name,line in sites[-5:])
+
+
 def capture(stage):
     table = {"reference":REFERENCE, "package":PACKAGE}[stage]
     markers = {key:secrets.token_hex(16) for key in ("FL_FIRST", "FL_SECOND", "FL_VAULT")}
@@ -27,6 +40,8 @@ def capture(stage):
     scan(result.stderr, values)
     if result.returncode:
         # Never pass arbitrary diagnostics or command escapes through to the runner.
+        if stage == "package":
+            print(failure_site(result.stderr), file=sys.stderr)
         sys.exit(f"{stage} failed with status {result.returncode}. Reproduce with bash ci/{stage}.sh")
     if stage == "reference":
         scan(Path("target/comparisons.jsonl").read_bytes(), values)

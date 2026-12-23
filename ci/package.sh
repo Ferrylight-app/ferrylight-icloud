@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Build an unpublished source preview from a clean checkout.
 set -euo pipefail
+trap 'printf "PACKAGE_STEP %d\n" "$LINENO" >&2' ERR
 test -z "$(git status --porcelain)"
 j="$PWD/target/package-jvm"
 bash ci/binding/jars.sh "$j"

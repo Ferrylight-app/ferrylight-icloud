@@ -7,7 +7,7 @@ import subprocess
 import os
 import unittest
 import gate
-from capture import scan
+from capture import scan, failure_site
 
 
 def timed_sample(row):
@@ -28,6 +28,13 @@ def timed_sample(row):
 
 
 class Evidence(unittest.TestCase):
+    def test_package_failure_keeps_only_known_frame_numbers(self):
+        message = (b'  File "/tmp/secret/tests/direct.py", line 812, in secret\n'
+                   b'  File "/tmp/tests/secrets.py", line 124, in secret\n'
+                   b'AssertionError: token\nPACKAGE_STEP 47\nPACKAGE_STEP 8::error::token\n')
+        self.assertEqual(failure_site(message), "package line 47, frames direct:812")
+        self.assertEqual(failure_site(b"secret"), "package line unknown, frames ")
+
     def setUp(self):
         self.identity = {"sha":"a"*40, "run":"42", "attempt":"1", "repository":"org/name"}
         self.payload = {"identity":self.identity, "job":"preview", "cases":["one", "two"]}

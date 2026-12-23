@@ -18,20 +18,20 @@ the entire mobile and automation contract. No production service was contacted.
 | account | Direct storage, family usage and share participant count | Shared-library management |
 | zones | Direct private and shared listing with an existing session | Other provider schemas and production mapping |
 | albums | Direct inventory and gateway membership readback | Complete mobile album behavior |
-| album_writes | Gateway create and append with token checks | Direct rename tested, creation, deletion and membership edits open |
-| people | Gateway person groups and visible covers | Direct crop associations and merge chains tested, artwork and edits open |
+| album_writes | Direct create, add and rename with readback, gateway create and append | Deletion, removal and complete post-write delta |
+| people | Direct crop associations, merge chains, pets, cover bytes and selected memories | Complete memory formats and edits |
 | crawl | Direct paged snapshot and local cache | Complete reference library shapes |
 | delta | Direct cache refresh and gateway change verification | Production checkpoint interoperability |
 | variants | Selected normalized variants and paired resources | All upstream fallback combinations |
 | metadata | Selected sidecars and metadata projection | Complete metadata round trip |
 | download | Real pinned transfer, SHA-256, range restart | Production CDN shapes and redirects |
-| upload | Gateway chunk transfer, duplicate detection and reconciliation | Direct restart, denied reservation, duplicate, broken link and uncertain commit tested. Large video timing, reconciliation and Live registration open |
+| upload | Gateway chunk transfer, duplicate detection and reconciliation | Direct restart, denied reservation, duplicate, broken link and uncertain commit tested. Large video streaming and candidate reconciliation tested, new Live registration open |
 | dedup | Gateway manifest identity and local ownership checks | Cross-provider identity reconciliation |
 | mutations | Gateway delta and direct conditional favorite readback | Direct hide, unhide, soft trash and restore confirmed by lookup and delta. Permanent erasure unsupported |
 | retention | Direct age and complete-copy checks | Product deletion approvals and remote confirmation |
 | cleanup | Direct non-destructive local and remote copy checks | End-to-end authorized cleanup against a real provider |
 | offline | Cache read and queue, replay export | Complete offline mutation synchronization |
-| mobile_cli | Diagnostic subset and fixture aliases | Installed full command execution independent of private observations |
+| mobile_cli | Direct login, read, create, add, upload and local logout subset plus fixture aliases | Installed full command execution independent of private observations |
 | options | Native subset plus Python launcher | All 66 option families executed through product paths |
 | automation | Profile metadata sync and watch | Full provider, UI and notification behavior |
 | isolation | Separate profile leases and local-only namespace | Simultaneous direct accounts across machines |
