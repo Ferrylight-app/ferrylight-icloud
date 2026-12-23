@@ -213,11 +213,11 @@ def main():
             print("Rejected", job, type(err).__name__)
             invalid.append(job)
     gaps = dict(GAPS)
-    if {"preview", "security", "jvm-scan"} <= roots.keys():
+    if {"preview", "security", "jvm-scan", "platform"} <= roots.keys() and "android_vault" in actual:
         try:
             if review.check(who, roots):
                 del gaps["security"]
-        except (ValueError, KeyError, TypeError, OSError, review.http.client.HTTPException):
+        except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError, review.http.client.HTTPException):
             print("Independent review unavailable")
     pending = []
     for group, rule in REQUIRE.items():

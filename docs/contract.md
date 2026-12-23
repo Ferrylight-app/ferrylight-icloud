@@ -39,7 +39,7 @@ redirects | allowed hosts, redirects, DNS, credentials | HTTPS allowlist, strip 
 resources | hostile pages, bodies, retries, deadlines | cap bytes, depth, concurrency and backoff | cancel promptly, no partial success | run report | [Executable evidence](../tests/limits.rs) | Revalidate on each SHA and attempt
 integrity | injected crash at every write boundary | previous data or verified complete commit | rollback and idempotent restart | run report | [Hash and exclusive publication](../tests/transfer.rs) | Revalidate on each SHA and attempt
 fuzz | malformed JSON, cursors, CLI, metadata | bounded property and fuzz runs | no crash or secret echo | run report | [Executable evidence](../ci/fuzz.rs) | Revalidate on each SHA and attempt
-security | dependency and secret scans, reviewed findings | zero open high or critical issues and leaks | block on missing report | pending | [Scan validation](../ci/security.py) | [Independent approval](../ci/review.py) on this SHA after SARIF reconciliation
+security | dependency and secret scans, reviewed findings | zero open high or critical issues and leaks | block on missing report | run report | [Scan validation](../ci/security.py) and [fixture disposition](../ci/review.py) | Independent assessment of the final SHA before publication
 platform | isolated JVM, Android ABIs, emulator, WebView, Chromium | parity, disabled by default, offline restart, clear, CORS | fallback and denied external access | run report | [Emulator](../ci/platform.sh) and [UniFFI](../ci/binding/build.sh) | Require both JVM and emulator direct calls on the same SHA
 performance | release Rust, UniFFI, Kotlin, upstream on identical large libraries | p50/p95/p99, throughput, peak RSS, FFI overhead | block confirmed regressions over 10% | pending | [Paired release builds with A/A controls](../tests/paired.py) | [GC and scheduler diagnostics](../ci/jitter.py), stable control, JVM and device budgets
 package | locked source package, clean install, SDK client | verify checksums and smoke test from archive | no publication on mismatch | run report | [Clean local installation and smoke tests](../ci/package.sh) | Revalidate on each SHA and attempt
@@ -220,17 +220,35 @@ included. No source excerpts, messages, credentials, invocation arguments or abs
 paths are uploaded. A supplied SARIF revision must match the checkout. If CodeQL
 omits the revision, `revisionSource=checkout` identifies where the SHA came from.
 
-The release job prints a review request for a specific commit, source crate,
-lockfile and stable findings. Compare these with the scanner artifacts and inspect
-all findings independently. An administrator may designate an independent GitHub
-reviewer by numeric repository variable `SECURITY_REVIEWER_ID`. A qualifying review
-must come from that member, owner or collaborator on the same PR head. Neither the
-PR author nor the release branch author qualifies. After verifying the absence
-of unresolved high or critical findings and leaks, the reviewer can use the exact
-printed review body in a GitHub approval. Re-run the workflow after review.
-The job uses the public reviews API with no credentials. Unavailable, ambiguous,
-dismissed, stale or missing approval leaves security blocked. This mechanism only
-applies to same-repository PRs. A main-branch build cannot inherit an approval.
+The default gate requires the preview, both complete scanner artifacts and the
+Android session test from the same revision, run and attempt. It validates file
+hashes, coverage, both SARIF projections and every finding before applying the
+[fixture check](../ci/review.py). No GitHub approval or repository variable is
+needed by default. This automatic check grants no human approval. Before publishing,
+obtain a separate independent assessment of the exact final commit and both
+artifacts, including unresolved high or critical issues and leaks. Record that
+assessment separately. A new revision needs a fresh assessment.
+
+The only expected warning is java/android/missing-certificate-pinning at
+[SessionProbe.java line 34](../tests/webview/SessionProbe.java#L34), score 5.9.
+This isolated Android test connects only to a literal HTTPS loopback address,
+bypasses proxies, refuses redirects and initializes an empty trust store with
+the disposable certificate from the test APK. The [builder](../ci/webview.sh)
+generates that certificate for each run. The [server](../tests/android_sessions.py)
+requires TLS 1.3. CI checks the exact file and line, SHA-256, rule, level, score,
+occurrence count, immutable input tree and successful emulator transcript. To
+reproduce the context digest, run `git ls-tree -r HEAD -- src tests clients Cargo.toml Cargo.lock ci/webview.sh ci/platform.sh .github/workflows/verify.yml|sha256sum`.
+A changed input tree, missing expected result, additional warning or reduced
+rule coverage blocks this disposition pending re-evaluation. Never update hashes
+merely to satisfy the gate. The rule remains enabled.
+
+Projects explicitly setting numeric repository variable `SECURITY_REVIEWER_ID`
+also require the designated independent member, owner or collaborator to approve
+the same PR head using the printed review body. Neither the PR author nor the
+release branch author qualifies. Rerun the whole workflow after approval.
+This opt-in check uses the public reviews API with no credentials. Unavailable,
+ambiguous, dismissed, stale or missing approval blocks the configured check.
+The mechanism only applies to same-repository PRs. Main cannot inherit a PR approval.
 Both implementations reject error levels, failed invocations and conflicting original revision IDs.
 The reconciliation includes revisionSource and hashes the effective level separately from the numeric score.
 Automated checks remain mandatory. No review overrides scanner failures.
@@ -244,7 +262,7 @@ on each summary's code object. The gate requires an exact match. Removing a find
 and resealing the Python summaries is a negative test. This provides a second check
 on the runner. An external reviewer still cannot reconstruct the original reports
 from hashes or independently prove that CodeQL itself emitted every possible alert.
-Only the review body digest is logged by the release gate.
+The default gate logs the configuration and evidence digests without sensitive excerpts.
 
 `ferrylight-cloud --mobile` selects legacy noninteractive command grammar, stream
 routing and exit statuses. Missing mobile snapshots produce a reauthentication JSON

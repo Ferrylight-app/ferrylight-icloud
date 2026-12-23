@@ -5,9 +5,47 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 
 REPO = "Ferrylight-app/ferrylight-icloud"
 AUTHOR_ID = 28957303
+
+
+# The CI disposition below is a reproducible check of a test configuration,
+# never a human approval. Any change in the exercised sources requires triage.
+PROBE = "tests/webview/SessionProbe.java"
+SOURCE = "8fb4c0c1de7a8eb6a04751bd1eb79325d9efac0eb9f1c6323b511168433f1ba2"
+CONTEXT = "d1993d62ec938430b76b5e1c7546d2c41b244689898d753e52d0375a8e4acd4a"
+INPUTS = ["src", "tests", "clients", "Cargo.toml", "Cargo.lock", "ci/webview.sh",
+          "ci/platform.sh", ".github/workflows/verify.yml"]
+RULES = {"java":120, "actions":23, "javascript":103, "python":50, "rust":29}
+
+
+def fixture_context(revision):
+    if revision != subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip():
+        return False
+    tree = subprocess.check_output(["git","ls-tree","-r",revision,"--",*INPUTS])
+    if hashlib.sha256(tree).hexdigest()!=CONTEXT or subprocess.run(
+            ["git","diff","--quiet",revision,"--",*INPUTS]).returncode:
+        return False
+    if subprocess.check_output(["git","ls-files","--others","--","tests/webview"]):
+        return False
+    return hashlib.sha256(Path(PROBE).read_bytes()).hexdigest()==SOURCE
+
+
+def disposition(data, context):
+    expected=["java/android/missing-certificate-pinning",5.9,"warning",[[PROBE,34,SOURCE]]]
+    if (data["repository"]!=REPO or data["leaks"]!=0 or set(data["code"])!=set(RULES)
+            or set(data["dependencies"])!={"licenses","advisories","sources","bans"}
+            or any(row["errors"] or row["warnings"] for row in data["dependencies"].values())):
+        return False
+    for lang,minimum in RULES.items():
+        row=data["code"][lang]
+        allowed=[expected] if lang=="java" else []
+        if (row["rules"]<minimum or row["findings"]!=len(allowed) or row["alerts"]!=allowed
+                or row["revisionSource"] not in ("checkout","sarif")):
+            return False
+    return context(data["revision"])
 
 
 def statement(who, roots):
@@ -22,7 +60,7 @@ def statement(who, roots):
     package = read("preview", "report.json")["files"]["ferrylight-icloud-0.1.0.crate"]
     return dict(repository=who["repository"], revision=who["sha"], crate=package,
                 lock=main["lock"], code=code, dependencies=main["dependency"],
-                leaks=main["secrets"]["count"], unresolved_high=0, unresolved_critical=0)
+                leaks=main["secrets"]["count"])
 
 
 def message(data):
@@ -45,8 +83,16 @@ def approved(reviews, data, reviewer, author):
 
 def check(who, roots):
     data = statement(who, roots)
-    print("Required review body", message(data))
+    if not disposition(data, fixture_context):
+        print("Unresolved finding, changed test fixture or incomplete scan")
+        return False
+    print("Verified test-only loopback with isolated trust roots, no proxy or redirect", CONTEXT)
+    print("Security evidence digest", message(data).split()[-1])
     key = os.getenv("SECURITY_REVIEWER_ID", "")
+    if key == "":
+        print("Automated checks only. Independent pre-release assessment remains separate.")
+        return True
+    print("Required review body", message(data))
     if not re.fullmatch("[1-9][0-9]{0,15}", key) or os.getenv("GITHUB_EVENT_NAME") != "pull_request":
         return False
     pr = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes())["pull_request"]

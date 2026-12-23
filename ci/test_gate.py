@@ -233,6 +233,53 @@ class Evidence(unittest.TestCase):
         with self.assertRaises(ValueError):
             security.audit(data)
 
+    def test_scanner_disposition(self):
+        import review
+        from unittest.mock import patch
+        sha=gate.security.head()
+        self.assertTrue(review.fixture_context(sha))
+        self.assertFalse(review.fixture_context("f"*40))
+        with patch.object(review,"CONTEXT","f"*64):
+            self.assertFalse(review.fixture_context(sha))
+        row=dict(rules=120,findings=0,alerts=[],revisionSource="checkout")
+        data=dict(repository=review.REPO,revision=sha,leaks=0,
+                  code={k:copy.deepcopy(row) for k in review.RULES},
+                  dependencies={k:dict(errors=0,warnings=0) for k in gate.security.SCANS})
+        known=["java/android/missing-certificate-pinning",5.9,"warning",[[review.PROBE,34,review.SOURCE]]]
+        data["code"]["java"].update(findings=1,alerts=[known])
+        self.assertTrue(review.disposition(data,review.fixture_context))
+        # Neither the optional reviewer nor a recomputed digest can override these.
+        for change in [
+            lambda d:d.update(leaks=1),lambda d:d.update(revision="f"*40),
+            lambda d:d["dependencies"]["advisories"].update(warnings=1),
+            lambda d:d["dependencies"].pop("licenses"),lambda d:d["code"].pop("actions"),
+            lambda d:d["code"]["rust"].update(rules=1),
+            lambda d:d["code"]["rust"].update(findings=1,alerts=[known]),
+            lambda d:d["code"]["java"].update(findings=0,alerts=[]),
+            lambda d:d["code"]["java"].update(findings=2,alerts=[known,known]),
+        ]:
+            bad=copy.deepcopy(data)
+            change(bad)
+            self.assertFalse(review.disposition(bad,review.fixture_context))
+        for index,value in [(0,"unknown"),(1,7.0),(1,9.8),(2,"error"),(2,"note"),
+                            (3,[[review.PROBE,33,review.SOURCE]]),(3,[[review.PROBE,34,"a"*64]]),
+                            (3,[["src/main.java",34,review.SOURCE]])]:
+            bad=copy.deepcopy(data)
+            bad["code"]["java"]["alerts"][0][index]=value
+            self.assertFalse(review.disposition(bad,review.fixture_context))
+        with patch.object(review,"statement",return_value=data), patch.dict(os.environ,{},clear=True), \
+             patch.object(review.http.client,"HTTPSConnection",side_effect=AssertionError("unexpected network")):
+            self.assertTrue(review.check({},{}))
+            os.environ["SECURITY_REVIEWER_ID"]=""
+            self.assertTrue(review.check({},{}))
+            for invalid in (" ","bad","0","123"):
+                os.environ["SECURITY_REVIEWER_ID"]=invalid
+                self.assertFalse(review.check({},{}))
+            data["leaks"]=1
+            os.environ["SECURITY_REVIEWER_ID"]=""
+            self.assertFalse(review.check({},{}))
+        self.assertIn("android_vault",gate.REQUIRE["security"].split())
+
     def test_independent_review(self):
         import review
         data = dict(repository=review.REPO, revision="a"*40, lock="a"*64, crate="b"*64)

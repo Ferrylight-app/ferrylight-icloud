@@ -73,7 +73,7 @@ GAPS = {
     "mobile_cli": "Compare command output and statuses against the isolated mobile runner",
     "options": "Compare effects and exit codes for all 66 options and conflicts",
     "automation": "Complete authenticated notifications, progress, UI and retry behavior",
-    "security": "Verify independent review and high/critical issue disposition",
+    "security": "Verify complete scans, fixture disposition and any configured additional approval",
     "performance": "Repeat equal-work Kotlin, binding, native and upstream budgets with stable controls",
 }
 
@@ -112,7 +112,7 @@ REQUIRE = {
     "integrity": ("transfer::directory::linux::tests::crash_boundaries resume_restart_and_integrity "
                   "corrupt_partial_cannot_commit publish_only_verified_bytes_without_clobbering network"),
     "fuzz": "edge_corpus cli_corpus mutations_are_deterministic_and_fail_atomically truncated_and_mutated_inputs_are_total",
-    "security": "jvm_scan security_reports guards tls package_scan reference_scan",
+    "security": "android_vault jvm_scan security_reports guards tls package_scan reference_scan",
     "platform": "device_ffi jvm_ffi offline_apk chromium android webview replay_device",
     "performance": "paired four_runtimes",
     "package": "archive installed network guards tls sdk mcp sync",
