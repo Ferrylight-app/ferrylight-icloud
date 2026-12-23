@@ -1,6 +1,6 @@
 //! Offline test transport over one bounded stdin document. Never opens URLs.
 use ferrylight_icloud::{
-    library::{libraries, Catalog, Error},
+    library::{libraries, Account, Catalog, Error},
     transfer::{download, publish, Reply},
 };
 use serde_json::{json, Value};
@@ -42,8 +42,8 @@ fn run() -> Result<Value, Error> {
         let value = match key.as_str() {
             "--list-groups" | "--metadata" | "--list-albums" | "--skip-photos"
             | "--skip-videos" | "--list-libraries" | "--dry-run" => String::new(),
-            "--collection" | "--album" | "--library" | "--size" | "--id" | "--directory"
-            | "--name" => args
+            "--storage" | "--collection" | "--album" | "--library" | "--size" | "--id"
+            | "--directory" | "--name" => args
                 .next()
                 .and_then(|s| s.into_string().ok())
                 .filter(|s| !s.is_empty() && !s.starts_with('-'))
@@ -55,10 +55,11 @@ fn run() -> Result<Value, Error> {
         }
     }
     let get = |key: &str| flags.get(key).map(String::as_str);
-    if (get("--list-groups").is_some()
-        && flags
-            .keys()
-            .any(|k| !matches!(k.as_str(), "--list-groups" | "--library")))
+    if (get("--storage").is_some() && flags.len() != 1)
+        || (get("--list-groups").is_some()
+            && flags
+                .keys()
+                .any(|k| !matches!(k.as_str(), "--list-groups" | "--library")))
         || (get("--list-libraries").is_some() && flags.len() != 1)
         || (get("--list-albums").is_some()
             && flags
@@ -93,6 +94,12 @@ fn run() -> Result<Value, Error> {
         return Err(Error::Limit);
     }
     let input: Value = serde_json::from_slice(&bytes).map_err(|_| Error::Invalid)?;
+    if let Some(owner) = get("--storage") {
+        let account = Account::read(owner, &input["account"])?;
+        return Ok(
+            json!({"used":account.used(),"capacity":account.capacity(),"available":account.available()}),
+        );
+    }
     let zones = libraries(&input)?;
     if get("--list-libraries").is_some() {
         return Ok(json!(zones.keys().collect::<Vec<_>>()));
@@ -171,6 +178,7 @@ fn run() -> Result<Value, Error> {
 const HELP: &str = r#"ferrylight-replay reads one normalized library document from stdin (4 MiB maximum).
 No login or network access. The only write requires both --directory and --name.
 
+  --storage SCOPE                 Usage in bytes for an opaque local scope
   --list-libraries
   --library ZONE                  Default PrimarySync
   --list-groups                   Visible person, pet and memory groups

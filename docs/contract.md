@@ -79,3 +79,4 @@ The following checks exercise normalized input only. These groups remain pending
   This intentionally rejects ambiguous success bodies accepted by the upstream fallback.
 * people uses tests/collections.rs for visible, preclassified person, pet and memory groups.
   Face crop retrieval and service-provided covers remain pending.
+* account uses tests/account.rs for normalized usage, scope checks, participant IDs, quota and overflow.

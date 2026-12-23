@@ -184,3 +184,16 @@ fn groups_are_read_only_and_visibility_filtered() {
     m["libraries"][1]["pages"][0]["changes"][0]["asset"]["isHidden"] = json!({"value":1});
     assert_eq!(run(&args, &m.to_string()).unwrap(), json!([]));
 }
+
+#[test]
+fn usage_does_not_emit_identifiers() {
+    let data = json!({"account":{"status":200,"owner":"one","capacity":100,"used":21,"participants":["SENTINEL"]}});
+    assert_eq!(
+        run(&["--storage", "one"], &data.to_string()).unwrap(),
+        json!({"capacity":100,"used":21,"available":79})
+    );
+    assert_eq!(
+        run(&["--storage", "other"], &data.to_string()),
+        Err("Scope".into())
+    );
+}

@@ -102,3 +102,11 @@ An item may include up to 128 `groups` entries such as `{"kind":"person","id":"p
 Kinds are person, pet and memory. `--list-groups` groups visible IDs by kind and group ID.
 The first visible item in ID order supplies a fallback cover ID. Hidden or deleted records never appear.
 The tool consumes existing classifications. It performs no face detection or network lookups.
+
+## Storage preflight
+
+`--storage one` reads a separate usage snapshot such as
+`{"account":{"status":200,"owner":"one","capacity":100,"used":21,"participants":["peer"]}}`.
+Use an opaque local scope for owner. The summary contains only counts in bytes.
+Excess usage yields zero available bytes. The library can check an original and optional companion
+against the snapshot with checked arithmetic. The service remains authoritative for actual reservations.

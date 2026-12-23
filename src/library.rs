@@ -1,4 +1,6 @@
 //! Offline replay of normalized library listings and token-bound change pages.
+mod account;
+pub use account::Account;
 pub mod groups;
 pub mod mutation;
 use crate::{
