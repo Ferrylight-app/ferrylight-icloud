@@ -494,7 +494,71 @@ def sync_catalog(args):
     return watch(a,jobs,None)
 
 
+def direct_profiles(args):
+    """Read from existing Secret Service profiles. Never interact with a browser or request a password."""
+    class DirectArgs(argparse.ArgumentParser):
+        def error(self, message):
+            self.exit(2, "Invalid direct options\n")
+    parser=DirectArgs(allow_abbrev=False,add_help=False)
+    parser.add_argument("--client",required=True)
+    parser.add_argument("--local-ca")
+    parser.add_argument("--port",type=int)
+    parser.add_argument("-u","--username",action="append",required=True)
+    parser.add_argument("--password-provider",choices=["keyring"],default="keyring")
+    parser.add_argument("--notification-script")
+    parser.add_argument("--watch-with-interval",type=int,default=0)
+    parser.add_argument("--no-progress-bar",action="store_true")
+    parser.add_argument("--log-level",choices=["debug","info","error"],default="info")
+    parser.add_argument("--library",default="PrimarySync")
+    parser.add_argument("--domain",choices=["com"])
+    group=parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--auth-only",action="store_true")
+    group.add_argument("-l","--list-albums",action="store_true")
+    a=parser.parse_args(args)
+    if (len(a.username)>8 or len(set(a.username))!=len(a.username) or
+            any(not re.fullmatch(r"[a-zA-Z0-9_]{1,48}",u) for u in a.username) or
+            a.library!="PrimarySync" or not 0<=a.watch_with_interval<=86400 or
+            (a.local_ca is None)!=(a.port is None) or a.port is not None and
+            (not 0<a.port<65536 or not a.local_ca) or
+            a.notification_script and not Path(a.notification_script).is_absolute()):
+        parser.error("")
+    peer=[] if a.port is None else ["--local-ca",a.local_ca,"--port",str(a.port)]
+    op=["restore"] if a.auth_only else ["albums",a.library]
+    while True:
+        failed=False
+        for index,user in enumerate(a.username,1):
+            # Wait for the previous child to stop before advancing to another vault.
+            with subprocess.Popen([a.client,"direct",*peer,user,*op],stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.PIPE,stderr=subprocess.DEVNULL) as child:
+                try:
+                    output=child.communicate(timeout=180)[0]
+                except (KeyboardInterrupt,subprocess.TimeoutExpired):
+                    child.kill()
+                    child.wait()
+                    raise
+            if child.returncode==130:
+                return 130
+            result=json.loads(output,object_pairs_hook=unique)
+            ok=child.returncode==0 and result["ok"] and result["authenticated"] and result["stage"]==op[0]
+            line=dict(index=index,ok=bool(ok))
+            if ok and a.list_albums:
+                line["albums"]=result["albums"]
+                line["collections"]=result["collections"]
+            if not ok:
+                failed=True
+                if result.get("reauthRequired") is True and a.notification_script:
+                    line["notified"]=hook(a.notification_script)
+            print(json.dumps(line,separators=(",",":")),flush=True)
+            if not a.no_progress_bar and a.log_level!="error":
+                print(f"{index}/{len(a.username)} profiles checked",file=sys.stderr,flush=True)
+        if failed or not a.watch_with_interval:
+            return int(failed)
+        time.sleep(a.watch_with_interval)
+
+
 def run():
+    if sys.argv[1:2]==["--direct-profiles"]:
+        return direct_profiles(sys.argv[2:])
     if sys.argv[1:2]==["--sync-catalog"]:
         return sync_catalog(sys.argv[2:])
     a=parse()

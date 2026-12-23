@@ -143,9 +143,14 @@ cannot tell synthetic secrets from real ones.
   No permanent removal, batch policy or concurrent writers are supported.
 * upload PrimarySync JOB_UUID INPUT SHA256 sends one JPEG, MOV or MP4 up
   to a 16 GiB input bound. Use an exclusively controlled regular file. It
-  validates before and after transmission, reserves via createUploadUrl,
+  validates before and after transmission, requires quota and a FINISHED
+  CheckIndexingState response, reserves via createUploadUrl,
   posts raw bytes without cookies, registers the receipt via putAsset and
-  rereads the linked master and asset. A transport I/O failure before
+  rereads the linked master and asset around a fresh streaming SHA-256
+  verification of the full signed original, including on duplicate responses.
+  The protected queue retains acknowledged IDs even if indexing delays
+  lookup. Repeating the job verifies those IDs without sending the file again.
+  A transport I/O failure before
   registration allows one automatic restart from byte zero with a fresh
   reservation. The protected queue retains the UUID, name, digest and
   phase across restarts. Rerun the same command after a process exit.
@@ -176,7 +181,15 @@ A bare live-check reads the primary delta. The album and people views project
 distinct fields without committing a shared cursor. People are provider
 labels and memory links. The client does no face recognition.
 For live-check writes use --write FILE JOB_UUID SHA256, --album-create FOLDER JOB
-or --album-add ALBUM ASSET, then --confirm-write before --profile. Use synthetic
+or --folder-create JOB with the title on stdin, or --album-add ALBUM ASSET
+followed by up to 63 more distinct asset IDs. Append --confirm-write before
+--profile. Batch membership reports the verified prefix as completed. After
+a partial failure retry the whole list to recheck existing links and add missing
+ones. The batch is not atomic. The --write DIR and contract-check --session
+PROFILE --upload DIR forms require a private relative directory containing
+exactly one JPEG or MP4. The client derives a stable job from its name and
+digest and rejects symlinks, extra files and unconfirmed writes. The session
+subcommands also work without --mobile with an explicit --profile. Use synthetic
 inputs only. A terminal prompts without echo. Never put secrets in arguments.
 This adapter does not implement every legacy fixture command or its text output.
 For pipes, specify the profile explicitly to select Direct. The separate
@@ -212,3 +225,19 @@ The required protocol prehash is a blocking CodeQL finding pending resolution.
 The synthetic verifier checks both protocols and watches request bodies,
 the protected session and output for password, digest and derived key bytes.
 The Rust and Python positive controls use isolated databases. No alert is waived.
+
+## Installed Direct profiles on Linux
+
+Use `ferrylight-download direct --help` for the supported subset. With a
+provisioned Secret Service profile, select --auth-only or --list-albums.
+The launcher uses system Python and the installed Rust client. Supply up to
+eight distinct -u names. Only PrimarySync, domain com and keyring are
+accepted. The launcher writes one JSON line per profile with a one-based
+index. Missing profiles do not prevent checking subsequent ones. No credentials
+are accepted. --watch-with-interval takes 0 to 86400 seconds and exits on a
+failed cycle. --no-progress-bar or --log-level error suppresses progress.
+An optional --notification-script must point to a trusted, owner-only
+executable with an absolute path. It runs with no arguments, no vault
+environment and a two-second timeout only after a validation HTTP 401.
+No SMTP or web UI is configured by this mode. For an isolated peer supply
+both --local-ca and --port. Omitting both selects provider routing.

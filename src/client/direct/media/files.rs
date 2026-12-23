@@ -162,6 +162,9 @@ impl Library<'_, '_> {
         self.session.stage("commit-uncertain");
         let mut job = self.session.state["imports"][group].clone();
         check(job["pending"] == true && job.get("phase").is_none() && job["scope"] == self.key)?;
+        if !job["master"].is_null() || !job["asset"].is_null() {
+            check(job["master"] == master && job["asset"] == asset)?;
+        }
         self.verify_registration(master, asset, text(&job["digest"])?, job["movie"].as_str())?;
         job["master"] = json!(master);
         job["asset"] = json!(asset);
@@ -317,6 +320,20 @@ impl Library<'_, '_> {
         if s.state["imports"][group]["phase"] == "transfer" {
             s.quota(&[])?;
             check(number(&s.result["total"])? - number(&s.result["used"])? >= total)?;
+            if movie.is_none() {
+                let (_, index) = s.call(
+                    "indexing",
+                    &s.cloud.clone(),
+                    &format!("{DB}/private/records/query?dsid={}", s.owner),
+                    "POST",
+                    json!({"zoneID":self.z,"query":{"recordType":"CheckIndexingState"}}),
+                    &[200],
+                )?;
+                valid(&index, &self.z)?;
+                let record = one(&index["records"])?;
+                valid(record, &self.z)?;
+                check(record["deleted"] != true && field(record, "state") == "FINISHED")?;
+            }
             let mut files = vec![still.send(s, &host)?];
             if let Some(other) = clip.as_mut() {
                 files.push(other.send(s, &host)?);
@@ -338,17 +355,20 @@ impl Library<'_, '_> {
 
             let master = id(text(&row["cplMaster"])?)?;
             let asset = id(text(&row["cplAsset"])?)?;
-            if movie.is_some() || status == 409 || row["response"]["status"] == 409 {
+            // Keep the acknowledgement across a restart. No registration
+            // retry is safe while CloudKit is indexing the returned IDs.
+            if movie.is_some() {
                 self.verify_registration(master, asset, digest, movie.map(|p| p.2))?;
             }
-            identity["pending"] = json!(false);
+            identity["pending"] = json!(movie.is_none());
+            identity["duplicate"] = json!(status == 409 || row["response"]["status"] == 409);
             identity["master"] = json!(master);
             identity["asset"] = json!(asset);
             self.session.state["imports"][group] = identity;
             self.session.save()?;
         }
         let job = self.session.state["imports"][group].clone();
-        if job["pending"] != false {
+        if job["pending"] != false && (movie.is_some() || job["master"].is_null()) {
             self.session.stage("commit-uncertain");
             return Err(Failure);
         }
@@ -360,15 +380,12 @@ impl Library<'_, '_> {
                 Some(checksum),
             )?;
         } else {
-            let rows = self.lookup(&[text(&job["master"])?, text(&job["asset"])?])?;
-            check(
-                rows[0]["recordType"] == "CPLMaster"
-                    && rows[1]["recordType"] == "CPLAsset"
-                    && !flag(&rows[1], "isDeleted")?
-                    && !flag(&rows[1], "isExpunged")?
-                    && field(&rows[1], "masterRef")["recordName"] == job["master"]
-                    && field(&rows[0], "resOriginalRes")["size"] == size,
-            )?;
+            self.verify_registration(text(&job["master"])?, text(&job["asset"])?, digest, None)?;
+            if job["pending"] == true {
+                self.session.state["imports"][group]["pending"] = json!(false);
+                self.session.save()?;
+            }
+            self.session.result["duplicate"] = json!(job["duplicate"] == true);
         }
         self.session.stage("readback");
         for k in ["master", "asset"] {

@@ -256,6 +256,9 @@ impl<'a> Direct<'a> {
         });
         let r = self.send(b, &bytes)?;
         let status = r.status().as_u16();
+        if host == SETUP && stage == "validate" && status == 401 {
+            self.result["reauthRequired"] = json!(true);
+        }
         check(allowed.contains(&status))?;
         if matches!(host, AUTH | SETUP) {
             for key in [

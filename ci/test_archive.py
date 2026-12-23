@@ -33,6 +33,18 @@ def test(source, sha):
                 dict(direct,edited=direct["motion"]),
                 dict(direct,writes=[w for w in direct["writes"] if w[0]!=next(c[0] for c in direct["cases"] if c[1]=="gap-apply")]),
                 dict(direct,server=[e for e in direct["server"] if e[0]!=next(c[0] for c in direct["cases"] if c[1]=="gap-retry")]),
+                dict(direct,launcher=direct["program"]),dict(direct,options=direct["options"][1:]),
+                dict(direct,profiles=direct["profiles"][::-1]),
+                dict(direct,profiles=[[*v[:-1],0] for v in direct["profiles"]]),
+                dict(direct,indexChecks=direct["indexChecks"][1:]),
+                dict(direct,indexChecks=[[case,True] for case,_ in direct["indexChecks"]]),
+                dict(direct,registrations=direct["registrations"]+[direct["registrations"][0]]),
+                dict(direct,registrations=[[name,direct["registrations"][0][1],linked,digest]
+                                           for name,_,linked,digest in direct["registrations"]]),
+                dict(direct,readbacks=direct["readbacks"][:-1]),
+                dict(direct,readbacks=[[*direct["readbacks"][0][:2],direct["clip"]],*direct["readbacks"][1:]]),
+                dict(direct,readbacks=[[name,linked,direct["original"] if i==3 else h]
+                                       for i,(name,linked,h) in enumerate(direct["readbacks"])]),
                 dict(direct,safety=direct["safety"][:-1]),dict(direct,paired=direct["paired"][1:]),
                 dict(direct,paired=[[*direct["paired"][0][:2],direct["motion"]],*direct["paired"][1:]]),
                 dict(direct,edits=[]),dict(direct,streamed=[]),

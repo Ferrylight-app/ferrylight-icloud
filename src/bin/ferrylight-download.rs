@@ -7,7 +7,7 @@ fn main() {
     let bin = exe.parent().expect("Missing installation directory");
     let args: Vec<_> = env::args_os().skip(1).collect();
     if args.is_empty() || (args.len() == 1 && (args[0] == "--help" || args[0] == "-h")) {
-        println!("ferrylight-download gateway|cloud|sync|automation|retention|mirror [OPTIONS]\nUse gateway, cloud or sync with a provisioned session. Automation and retention are fixture tools. Mirror uses local data. Backend help describes the compatibility target.");
+        println!("ferrylight-download gateway|cloud|direct|sync|automation|retention|mirror [OPTIONS]\nUse gateway, cloud, direct or sync with a provisioned session. Automation and retention are fixture tools. Mirror uses local data. Backend help describes the compatibility target.");
         return;
     }
     if args.len() == 1 && args[0] == "--version" {

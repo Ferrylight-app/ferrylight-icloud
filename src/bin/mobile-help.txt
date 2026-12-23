@@ -5,7 +5,10 @@ Never pass credentials as arguments. Linux Direct reads prompts from stdin.
   login PROFILE | live-check [--relogin | --storage | --albums | --people]
   contract-check --session PROFILE [--upload FILE JOB SHA256 --confirm-write]
   live-check --album-create FOLDER JOB --confirm-write   (title on stdin)
-  live-check --album-add ALBUM ASSET --confirm-write
+  live-check --folder-create JOB --confirm-write   (title on stdin)
+  live-check --album-add ALBUM ASSET [ASSET ...] --confirm-write
+  live-check --write DIR --confirm-write   (private relative directory, one JPEG or MP4)
+  contract-check --session PROFILE --upload DIR --confirm-write
   live-check --write FILE JOB SHA256 --confirm-write
   live-check --write-live JOB JPG SHA256 SLOT MOV SHA256 --confirm-write (loopback only)
   live-check --recover-upload JOB MASTER ASSET --confirm-write

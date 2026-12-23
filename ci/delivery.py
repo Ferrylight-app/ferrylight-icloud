@@ -1,5 +1,6 @@
 """Audit installed operations independently of reference comparisons and model tests."""
 import hashlib
+import json
 from pathlib import Path
 import re
 
@@ -40,19 +41,64 @@ def gateway(row, revision, archive):
     return {"gateway."+k for k in "login challenge restore renewal logout account people upload albums mutation delta".split()}
 
 
+def single_file_upload(row):
+    """Match individual register calls and subsequent GETs to the same linked records."""
+    names={c[1]:c[0] for c in row["cases"]}
+    checks="mobile-probe-write mobile-directory index-busy upload-pending private-slot quota-full duplicate lost-commit cancel-stream mobile-auto-upload large".split()
+    require(row["indexChecks"]==[[names[name],name!="index-busy"] for name in checks])
+    groups=(
+        ("mobile-probe-write","original","mobile-probe-write"),
+        ("mobile-directory","original","mobile-directory mobile-repeat-directory"),
+        ("upload-pending","original","index-corrupt upload repeat-upload"),
+        ("duplicate","original","duplicate relinked"),
+        ("lost-commit","original","bad-original moved reconcile after-recovery missing-motion bad-motion verify-live"),
+        ("mobile-auto-upload","clip","mobile-auto-upload linked-upload"),
+        ("large","big","large"),
+    )
+    require(len(row["registrations"])==len(groups))
+    jobs=set()
+    expected=[]
+    bad=None
+    for (label,kind,reads),(invocation,job,linked,received) in zip(groups,row["registrations"],strict=True):
+        require(invocation==names[label] and job not in jobs and received==row[kind])
+        require(all(re.fullmatch("[0-9a-f]{64}",v) for v in (job,linked,received)))
+        jobs.add(job)
+        for key in reads.split():
+            digest=received
+            if key in ("index-corrupt","bad-original"):
+                digest=row["readbacks"][len(expected)][2]
+                require(re.fullmatch("[0-9a-f]{64}",digest) and digest!=received and (bad is None or bad==digest))
+                bad=digest
+            expected.append([names[key],linked,digest])
+    require(row["readbacks"]==expected)
+    return {"direct.upload"}
+
+
 def direct(row, revision, archive):
     """Check each observed operation against the installed product, never a gateway trace."""
     import os
-    require(set(row) == set("revision run attempt archive program cases server files source original uploaded writes ranges motion edited prefix cursors chain vectors outcomes clip clipPrefix interrupted streamed big edits collections paired safety".split()))
+    require(set(row) == set("revision run attempt archive program launcher options profiles registrations readbacks indexChecks cases server files source original uploaded writes ranges motion edited prefix cursors chain vectors outcomes clip clipPrefix interrupted streamed big edits collections paired safety".split()))
     require(row["revision"] == revision and row["run"] == os.environ["GITHUB_RUN_ID"]
             and row["attempt"] == os.environ["GITHUB_RUN_ATTEMPT"])
     require(row["archive"] == hashlib.sha256(archive.read_bytes()).hexdigest())
     program = (archive.parent/"cloud.bin").read_bytes()
     require(program.startswith(b"\x7fELF") and row["program"] == hashlib.sha256(program).hexdigest())
     require(all(re.fullmatch("[0-9a-f]{64}",row[k]) for k in ("source","original")))
-    require(row["uploaded"] == [row["original"]]*4+[row["clip"]] and row["source"] != row["original"])
+    require(row["uploaded"] == [row["original"]]*5+[row["clip"]] and row["source"] != row["original"])
+    launcher=(archive.parent/"download.bin").read_bytes()
+    require(launcher.startswith(b"\x7fELF") and row["launcher"]==hashlib.sha256(launcher).hexdigest() and launcher!=program)
+    digest=lambda text: hashlib.sha256(text.encode()).hexdigest()
+    schema=json.loads(Path("clients/options.json").read_text())
+    expected_options=[]
+    for group in schema.values():
+        for item in group:
+            canonical=next(flag for flag in item["flags"] if flag.startswith("--"))
+            error=("ignored explicit argument '<redacted>'" if item.get("action")=="store_true" else "expected one argument")
+            expected_options.append([canonical,2,digest("argument "+"/".join(item["flags"])+": "+error+"\n"),digest("")])
+    require(len(expected_options)==66 and [v[1:] for v in row["options"]]==expected_options)
     records, network, snapshots = [], [], []
-    ids = set()
+    ids = {v[0] for v in row["options"]}
+    require(len(ids)==66 and all(re.fullmatch("[0-9a-f]{32}",x) for x in ids))
     outcomes=[]
     expected_files = [row["original"]]
     auth, setup = "idmsa.apple.com", "setup.icloud.com"
@@ -181,29 +227,40 @@ def direct(row, revision, archive):
         expect("upload-digest",1,"source",[validate],authenticated=True)
         upload="p99-photosupload.icloud.com"
         contract=[c("records/query"),c("records/query"),lookup,lookup,["GET",cdn,"/thumb",200]]
-        expect("mobile-probe-write",0,"readback",[validate]+contract+quota[1:]+[["POST",upload,"/photosupload/createUploadUrl",200],
-            ["POST",cdn,"/upload",200],["POST",upload,"/photosupload/putAsset",200],lookup],authenticated=True)
-        expect("upload",0,"readback",quota+[["POST",upload,"/photosupload/createUploadUrl",200],
-            ["POST",cdn,"/upload",200],["POST",upload,"/photosupload/putAsset",200],lookup],authenticated=True)
-        expect("repeat-upload",0,"readback",read,authenticated=True)
+        ready=quota+[c("records/query")]
         reserve=["POST",upload,"/photosupload/createUploadUrl",200]
         commit=["POST",upload,"/photosupload/putAsset"]
-        transfer=quota+[reserve,["POST",cdn,"/upload",200]]
-        expect("no-room",1,"quota",quota,authenticated=True)
-        expect("private-slot",1,"reserve",quota+[reserve],authenticated=True)
-        expect("quota-full",1,"reserve",quota+[reserve[:-1]+[403]],authenticated=True)
+        transfer=ready+[reserve,["POST",cdn,"/upload",200]]
         original=["GET",cdn,"/readback",200]
         motion=["GET",cdn,"/companion",200]
-        expect("duplicate",0,"readback",transfer+[commit+[409],lookup,original,lookup,lookup],authenticated=True)
+        verified=[lookup,original,lookup]
+        registered=transfer+[commit+[200]]+verified
+        expect("mobile-probe-write",0,"readback",[validate]+contract+registered[1:],authenticated=True)
+        expect("mobile-directory-link",2,"directory")
+        expected_files.append(row["original"])
+        expect("mobile-directory-extra",2,"directory")
+        expected_files.pop()
+        expect("mobile-directory",0,"readback",registered,authenticated=True)
+        expect("mobile-repeat-directory",0,"readback",[validate]+contract+verified,authenticated=True)
+        expect("index-busy",1,"indexing",ready,authenticated=True)
+        expect("upload-pending",1,"records/lookup",transfer+[commit+[200],lookup],authenticated=True)
+        expect("wrong-candidate",1,"commit-uncertain",[validate],authenticated=True)
+        expect("index-corrupt",1,"verify-original",read+[original],authenticated=True)
+        expect("upload",0,"readback",[validate]+verified,authenticated=True)
+        expect("repeat-upload",0,"readback",[validate]+verified,authenticated=True)
+        expect("no-room",1,"quota",quota,authenticated=True)
+        expect("private-slot",1,"reserve",ready+[reserve],authenticated=True)
+        expect("quota-full",1,"reserve",ready+[reserve[:-1]+[403]],authenticated=True)
+        expect("duplicate",0,"readback",transfer+[commit+[409]]+verified,authenticated=True)
         expect("broken-link",1,"records/lookup",read,authenticated=True)
-        expect("relinked",0,"readback",read,authenticated=True)
+        expect("relinked",0,"readback",[validate]+verified,authenticated=True)
         expect("lost-commit",1,"commit",transfer+[commit+[None]],authenticated=True)
         expect("uncertain",1,"commit-uncertain",[validate],authenticated=True)
         expect("bad-original",1,"verify-original",read+[original],authenticated=True)
         expect("moved",1,"records/lookup",read+[original,lookup],authenticated=True)
         expect("reconcile",0,"reconciled",read+[original,lookup],authenticated=True)
         expect("already-linked",1,"commit-uncertain",[validate],authenticated=True)
-        expect("after-recovery",0,"readback",read,authenticated=True)
+        expect("after-recovery",0,"readback",[validate]+verified,authenticated=True)
         expect("missing-motion",1,"verify-original",read+[original],authenticated=True)
         expect("bad-motion",1,"verify-original",read+[original,motion],authenticated=True)
         expect("verify-live",0,"verified",read+[original,motion,lookup],authenticated=True)
@@ -231,15 +288,15 @@ def direct(row, revision, archive):
                 seen.extend([[index[key],"lookup",marker]]*count)
         require(row["paired"]==seen)
         expected_files.append(row["clip"])
-        expect("cancel-stream",-15,None,quota+[reserve,["POST",cdn,"/upload",None]],None,None)
+        expect("cancel-stream",-15,None,ready+[reserve,["POST",cdn,"/upload",None]],None,None)
         expect("mobile-unconfirmed",2,None,[],None,None)
-        expect("mobile-auto-upload",0,"readback",quota+[reserve,["POST",cdn,"/upload",None],reserve,
-               ["POST",cdn,"/upload",200],["POST",upload,"/photosupload/putAsset",200],lookup],authenticated=True)
+        expect("mobile-auto-upload",0,"readback",ready+[reserve,["POST",cdn,"/upload",None],reserve,
+               ["POST",cdn,"/upload",200],commit+[200]]+verified,authenticated=True)
         require(row["interrupted"]==[[records[-1],32768,row["clipPrefix"]]])
-        expect("linked-upload",0,"readback",read,authenticated=True)
+        expect("linked-upload",0,"readback",[validate]+verified,authenticated=True)
         expected_files.pop()
         expected_files.append(row["big"])
-        expect("large",0,"readback",transfer+[commit+[200],lookup],authenticated=True)
+        expect("large",0,"readback",registered,authenticated=True)
         require(row["streamed"]==[[records[-1],(1<<31)+65537,row["big"]]])
         expected_files.pop()
         expect("closed-output",1,None,[validate,delta,lookup],None,None)
@@ -281,7 +338,7 @@ def direct(row, revision, archive):
         expect("recover",0,"delta",read+[modify,lookup,delta,lookup],authenticated=True)
         expect("again",1,"records/lookup",read,authenticated=True)
         by_name = {r[1]:r[0] for r in row["cases"]}
-        proofs=[(k,k) for k in ("mobile-albums","mobile-people","mobile-contract","mobile-probe-write")]
+        proofs=[(k,k) for k in ("mobile-albums","installed-albums","mobile-people","mobile-contract","mobile-probe-write")]
         proofs+=[("catalog","membership"),("catalog","crops"),("catalog","hierarchy"),
                 ("labels","persons"),("labels","memories"),("album-feed","invalidated"),("album-expired","reset")]
         proofs.extend((k,k) for k in queries)
@@ -345,11 +402,40 @@ def direct(row, revision, archive):
     def mobile():
         expect("mobile-login",0,"login",proof+[trust,account],True,True)
         expect("mobile-status",0,"restore",[validate],authenticated=True)
+        expect("session-alias",0,"restore",[validate],authenticated=True)
         expect("mobile-refresh",0,"renew",[account],authenticated=True)
         expect("mobile-relogin",0,"relogin",proof+[trust,account],True,True)
         expect("mobile-storage",0,"quota",[validate,s("storageUsageInfo")],authenticated=True)
+        progress="1/1 profiles checked\n"
+        invalid="Invalid direct options\n"
+        success='{"index":1,"ok":true}\n'
+        profiles=[]
+        for label,status,stdout,stderr,steps in (
+            ("check",0,success,progress,[validate]),
+            ("profiles",1,'{"index":1,"ok":false}\n{"index":2,"ok":true}\n',"",[validate]),
+            ("duplicate",2,"",invalid,[]),("conflict",2,"",invalid,[]),
+            ("watch",130,success*2,"",[validate,validate]),("restart",0,success,progress,[validate]),
+            ("two-profiles",0,success+'{"index":2,"ok":true}\n',"",[validate,validate]),
+            ("owner-mismatch",1,'{"index":1,"ok":false}\n',progress,[validate]),
+            ("notify",1,'{"index":1,"ok":false,"notified":true}\n',progress,[s("validate",401)])):
+            if label=="two-profiles":
+                expect("mobile-second",0,"login",[init,a("signin/complete"),account],authenticated=True)
+            expect(label,status,"profiles",steps)
+            if label=="two-profiles":
+                profiles.append([records[-1],label,status,digest(stdout),digest(stderr),0])
+                expect("mobile-forget-second",0,"local-logout")
+                continue
+            profiles.append([records[-1],label,status,digest(stdout),digest(stderr),int(label=="notify")])
         for label in ("albums","people"):
             expect("mobile-"+label,0,label,[validate,c("changes/zone"),c("changes/zone")],authenticated=True)
+            if label=="albums":
+                expect("installed-albums",0,"profiles",[validate,c("changes/zone"),c("changes/zone")])
+                summary=row["profiles"][-1][3]
+                require(re.fullmatch("[a-f0-9]{64}",summary))
+                expected=digest(json.dumps([records[-1],"installed-albums",summary],separators=(",",":")))
+                require(row["collections"][1][2:]==[expected,expected])
+                profiles.append([records[-1],"installed-albums",0,summary,digest(progress),0])
+        require(row["profiles"]==profiles)
         lookup,modify=c("records/lookup"),c("records/modify")
         snapshot=[validate,c("records/query"),c("records/query"),lookup,lookup]
         thumb=["GET",cdn,"/thumb",200]
@@ -360,8 +446,19 @@ def direct(row, revision, archive):
         created=records[-1]
         expect("mobile-repeat-create",0,"collection",[validate,lookup,lookup],authenticated=True)
         expect("mobile-attach",0,"membership",[validate,lookup,lookup,c("records/query"),modify,lookup],authenticated=True)
-        require(row["edits"]==[[created,"CPLAlbum"],[records[-1],"CPLContainerRelation"]])
+        attached=records[-1]
         expect("mobile-repeat-attach",0,"membership",[validate,lookup,lookup,lookup],authenticated=True)
+        expect("mobile-folder",0,"collection",[validate,modify,lookup],authenticated=True)
+        folder=records[-1]
+        expect("mobile-repeat-folder",0,"collection",[validate,lookup],authenticated=True)
+        exists=[lookup]*3
+        add=[lookup,lookup,c("records/query"),modify,lookup]
+        expect("mobile-partial",1,"records/lookup",[validate]+exists+add+[lookup[:-1]+[503]],authenticated=True)
+        partial=records[-1]
+        expect("mobile-resume-batch",0,"membership",[validate]+exists*2+add,authenticated=True)
+        require(row["edits"]==[[created,"CPLAlbum"],[attached,"CPLContainerRelation"],[folder,"CPLAlbum"],
+                               [partial,"CPLContainerRelation"],[records[-1],"CPLContainerRelation"]])
+        expect("mobile-repeat-batch",0,"membership",[validate]+exists*3,authenticated=True)
         expect("mobile-logout",0,"local-logout")
         expect("mobile-empty",1,"vault")
 
@@ -378,7 +475,7 @@ def direct(row, revision, archive):
     require(len(records)==len(row["cases"]) and row["server"]==network and row["files"]==snapshots)
     # These are installed read paths. Destructive edits and Live registration
     # are not inferred from linked records or two independent transfers.
-    return {"direct.login","direct.challenge","direct.restore","direct.renewal",
+    return single_file_upload(row) | {"direct.login","direct.challenge","direct.restore","direct.renewal",
             "direct.logout","direct.account","direct.delta","direct.mutation","direct.restore_deleted","direct.trash","direct.albums","direct.people","direct.retention","direct.cleanup"}
 
 

@@ -80,16 +80,19 @@ def validate(args):
 
 def main(args):
     if args in (["--help"],["-h"]):
-        print("downloader.py BIN_DIRECTORY gateway|cloud|sync|automation|retention|mirror [OPTIONS]")
+        print("downloader.py BIN_DIRECTORY gateway|cloud|direct|sync|automation|retention|mirror [OPTIONS]")
         print("Backend --help describes the icloudpd compatibility target. See docs/options.md for supported combinations.\nUse a trusted absolute installation directory.")
         return 0
     if len(args)<3 or len(args)>1024:
         raise ValueError()
     directory,mode,*flags=args
     root=Path(directory)
-    if not root.is_absolute() or mode not in ("gateway","cloud","sync","automation","retention","mirror"):
+    if not root.is_absolute() or mode not in ("gateway","cloud","direct","sync","automation","retention","mirror"):
         raise ValueError()
     if flags in (["--help"],["-h"]):
+        if mode=="direct":
+            print("direct -u PROFILE [-u PROFILE ...] (--auth-only | --list-albums) [--password-provider keyring] [--watch-with-interval SECONDS] [--notification-script ABSOLUTE_PATH] [--no-progress-bar] [--log-level LEVEL] [--library PrimarySync] [--domain com]")
+            return 0
         if mode=="sync":
             print("sync -u PROFILE -d PRIVATE_CACHE [-u PROFILE -d PRIVATE_CACHE ...] [--watch-with-interval SECONDS] [--no-progress-bar]")
             return 0
@@ -106,7 +109,12 @@ def main(args):
                 package=tomllib.load(stream)["package"]
         print(f'{package["name"]} {package["version"]} (compatibility target icloudpd 1.36.2)')
         return 0
-    reason=validate(flags)
+    direct=mode=="direct"
+    if direct and any(x.partition("=")[0]=="--client" for x in flags):
+        raise ValueError()
+    if direct:
+        mode="automation"
+    reason=None if direct else validate(flags)
     if reason:
         print(reason)
         return 2
@@ -129,6 +137,8 @@ def main(args):
         else:
             script=Path(__file__).resolve().with_name(mode+".py")
             cmd=[sys.executable,"-I",str(script)]
+        if direct:
+            cmd.append("--direct-profiles")
         if sync:
             cmd.append("--sync-catalog")
         if mode!="mirror":

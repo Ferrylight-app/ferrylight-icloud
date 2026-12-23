@@ -52,13 +52,16 @@ big_size=(1<<31)+65537
 started=threading.Event()
 release=threading.Event()
 streamed=[]
+registrations=[]
+index_checks=[]
+readbacks=[]
 def file_sha(path):
     with path.open("rb") as file:
         h=hashlib.sha256()
         while chunk:=file.read(262144):
             h.update(chunk)
         return h.hexdigest()
-created=rnd()
+created,subfolder,second,third=[rnd() for _ in range(4)]
 relation=record+"-IN-"+created
 links={}
 edits=[]
@@ -241,6 +244,21 @@ class Peer(BaseHTTPRequestHandler):
                 return self.send(200,thumb_bytes if mode!="probe-bad" else bytes(len(thumb_bytes)))
             if path=="/readback":
                 assert self.path=="/readback?sig="+flow
+                if not mode.startswith("dual-"):
+                    readbacks.append([case,sha((master+asset).encode()),big_hash if mode=="big" else sha(jpeg[::-1] if mode=="bad-original" else jpeg)])
+                if mode=="big":
+                    events.append([case,"GET",cdn,path,200])
+                    self.send_response(200)
+                    self.send_header("Content-Length",str(big_size))
+                    self.end_headers()
+                    self.wfile.write(big_head)
+                    remaining=big_size-len(big_head)-len(big_tail)
+                    while remaining:
+                        n=min(262144,remaining)
+                        self.wfile.write(bytes(n))
+                        remaining-=n
+                    self.wfile.write(big_tail)
+                    return
                 return self.send(200,jpeg[::-1] if mode=="bad-original" else jpeg)
             if path=="/companion":
                 assert self.path=="/companion?sig="+flow
@@ -298,6 +316,7 @@ class Peer(BaseHTTPRequestHandler):
                     return self.send(403)
                 return self.send(200,{"uploadUrls":{new:"https://"+cdn+"/upload?sig="+flow}})
             assert path.endswith("/putAsset") and data["importGroup"]==new and not committed
+            registrations.append([case,sha(new.encode()),sha((master+asset).encode()),big_hash if mode=="big" else received[-1]])
             file, = data["files"]
             assert file["fileName"]==source_name and file["singleFileUploadRequest"]["receipt"]==flow
             committed.update({master:entry(master,"CPLMaster",resOriginalRes={"size":big_size if mode=="big" else len(jpeg),"downloadURL":"https://"+cdn+"/readback?sig="+flow}),
@@ -316,6 +335,10 @@ class Peer(BaseHTTPRequestHandler):
                 participants=[dict(userIdentity=dict(userRecordName=k)) for k in (rnd(),rnd())]
                 return self.send(200,dict(records=[dict(zoneID=data["zoneID"],recordName="cloudkit.zoneshare",
                                                         participants=participants if mode!="no-identity" else [])]))
+            if path.endswith("/query") and data["query"]["recordType"]=="CheckIndexingState":
+                assert data=={"zoneID":scope,"query":{"recordType":"CheckIndexingState"}}
+                index_checks.append([case,mode!="index-busy"])
+                return self.send(200,dict(records=[entry(rnd(),"CheckIndexingState",state="RUNNING" if mode=="index-busy" else "FINISHED")]))
             if mode.startswith("probe-") and path.endswith("/lookup"):
                 assert data["zoneID"]==scope
                 names=[r["recordName"] for r in data["records"]]
@@ -359,28 +382,38 @@ class Peer(BaseHTTPRequestHandler):
                 if mode=="safe-stale" and events[-1][3]=="/companion":
                     original["recordChangeTag"]=rnd()
                 return self.send(200,dict(records=[original,photo]))
-            if mode=="album-write":
+            if mode in ("album-write","album-partial"):
                 assert data["zoneID"]==scope
                 if path.endswith("/lookup"):
-                    lookup={folder:entry(folder,"CPLAlbum",albumType=3),record:entry(record,"CPLAsset"),**links}
+                    if mode=="album-partial" and any(r["recordName"]==third for r in data["records"]):
+                        return self.send(503)
+                    lookup={second:entry(second,"CPLAsset"),third:entry(third,"CPLAsset"),folder:entry(folder,"CPLAlbum",albumType=3),record:entry(record,"CPLAsset"),**links}
                     return self.send(200,dict(records=[lookup.get(r["recordName"],dict(recordName=r["recordName"],serverErrorCode="NOT_FOUND")) for r in data["records"]]))
                 if path.endswith("/query"):
                     assert data["query"]["recordType"]=="CPLContainerRelationLiveByPosition"
                     assert next(x for x in data["query"]["filterBy"] if x["fieldName"]=="parentId")["fieldValue"]["value"]==created
-                    return self.send(200,dict(records=[entry(rnd(),"CPLContainerRelation",containerId=created,position=100)]))
+                    members=[x for x in links.values() if x["recordType"]=="CPLContainerRelation"]
+                    return self.send(200,dict(records=members or [entry(rnd(),"CPLContainerRelation",containerId=created,position=100)]))
                 assert path.endswith("/modify") and data["atomic"]
                 op,=data["operations"]
                 assert op["operationType"]=="create"
                 item=op["record"]
                 fields={key:f["value"] for key,f in item["fields"].items()}
                 if item["recordType"]=="CPLAlbum":
-                    assert fields["albumType"]==0 and fields["parentId"]==folder and fields["albumNameEnc"]==encode(label)
+                    assert fields["albumNameEnc"]==encode(label)
+                    if fields["albumType"]==3:
+                        assert "parentId" not in fields
+                        name=subfolder
+                    else:
+                        assert fields["albumType"]==0 and fields["parentId"]==folder
+                        name=created
                     assert "recordName" not in item
-                    name=created
                 else:
-                    assert item["recordType"]=="CPLContainerRelation" and item["recordName"]==relation
-                    assert fields==dict(itemId=record,containerId=created,position=1124)
-                    name=relation
+                    n=len([x for x in links.values() if x["recordType"]=="CPLContainerRelation"])
+                    target=[record,second,third][n]
+                    name=target+"-IN-"+created
+                    assert item["recordType"]=="CPLContainerRelation" and item["recordName"]==name
+                    assert fields==dict(itemId=target,containerId=created,position=100+(n+1)*1024)
                 assert name not in links
                 links[name]=entry(name,item["recordType"],**fields)
                 edits.append([case,item["recordType"]])
@@ -500,6 +533,9 @@ class Peer(BaseHTTPRequestHandler):
                 assert len(committed)==2
                 live_events.append([case,"lookup",sha((master+asset).encode())])
                 return self.send(200,{"records":list(committed.values())})
+            if mode=="await-index":
+                assert [r["recordName"] for r in data["records"]]==[master,asset] and len(committed)==2
+                return self.send(200,dict(records=[]))
             if mode in ("big","upload","interrupted-upload","duplicate","broken-link","bad-original","reconcile","moved","pair"):
                 assert path.endswith("/lookup") and [r["recordName"] for r in data["records"]]==[master,asset]
                 if mode=="moved" and events[-1][3]=="/readback":
@@ -589,6 +625,14 @@ class Peer(BaseHTTPRequestHandler):
             if path.endswith("/validate") and cookie is None:
                 assert self.headers["Cookie"]=="X-APPLE-WEBAUTH-TOKEN="+revoked[0]
                 return self.send(401)
+            if mode=="two-profiles" and path.endswith("/validate"):
+                expected=((cookie,owner),(second_cookie,other))[sum(e[0]==case for e in events)]
+                assert self.headers["Cookie"]=="X-APPLE-WEBAUTH-TOKEN="+expected[0]
+                return self.send(200,dict(dsInfo={"dsid":expected[1],"hsaVersion":2},hsaTrustedBrowser=True,hsaChallengeRequired=False,isADPEnabled=False,
+                    webservices={"ckdatabasews":{"url":"https://"+cloud},"photosupload":{"url":"https://"+photos}}))
+            if mode=="profile-expired" and path.endswith("/validate"):
+                assert good
+                return self.send(401)
             if mode == "invalidated":
                 assert not good and self.headers.get("Cookie") == "X-APPLE-WEBAUTH-TOKEN="+previous
                 return self.send(401)
@@ -615,7 +659,7 @@ class Peer(BaseHTTPRequestHandler):
                     return self.send(200,dict(storageUsageInfo=dict(totalStorageInBytes=used,usedStorageInBytes=used)))
                 if mode=="dual-quota":
                     return self.send(200,dict(storageUsageInfo=dict(totalStorageInBytes=len(jpeg)+len(video)-1,usedStorageInBytes=0)))
-                if mode in ("probe-write","probe-bad") or mode.startswith("dual-") or mode in ("upload","interrupted-upload","duplicate","quota-full","lost-commit","big","abort","private-slot"):
+                if mode in ("probe-write","probe-bad","await-index","index-busy") or mode.startswith("dual-") or mode in ("upload","interrupted-upload","duplicate","quota-full","lost-commit","big","abort","private-slot"):
                     return self.send(200,dict(storageUsageInfo=dict(totalStorageInBytes=1<<34,usedStorageInBytes=used)))
                 if mode=="invalid-quota":
                     return self.send(200,{"storageUsageInfo":{"usedStorageInBytes":used},"familyStorageUsageInfo":{"familyMembers":[{"fullName":user,"usageInBytes":used}]}})
@@ -704,12 +748,14 @@ with tempfile.TemporaryDirectory() as tmp:
             command=[exe,"--mobile","--local-ca",ca,"--port",str(server.server_port),"live-check","--write-live",*args[2:],"--confirm-write","--profile",account]
         if name.startswith("mobile-"):
             command=[exe,"--mobile","--local-ca",ca,"--port",str(server.server_port),*args,"--profile",account]
+        if name=="session-alias":
+            command=[exe,"--local-ca",ca,"--port",str(server.server_port),*args,"--profile",account]
         if name=="mobile-unconfirmed":
             p=subprocess.run(command,env=env,cwd=root,stdin=subprocess.DEVNULL,capture_output=True,timeout=10)
             assert p.returncode==2 and not p.stdout and p.stderr.startswith(b"Usage:") and not errors
             confidential(p.stderr)
             cases.append([case,name,p.returncode,None,None,None])
-            files.append([case, sorted(file_sha(x) for x in root.iterdir() if x not in (ca,key))])
+            files.append([case, sorted(file_sha(x) for x in root.rglob("*") if x not in (ca,key) and not x.is_dir())])
             return
         if name=="cancel-stream":
             with subprocess.Popen([exe,"direct","--local-ca",ca,"--port",str(server.server_port),account,*args],
@@ -724,7 +770,7 @@ with tempfile.TemporaryDirectory() as tmp:
                         p.kill()
             assert not committed and not received
             cases.append([case,name,p.returncode,None,None,None])
-            files.append([case, sorted(file_sha(x) for x in root.iterdir() if x not in (ca,key))])
+            files.append([case, sorted(file_sha(x) for x in root.rglob("*") if x not in (ca,key) and not x.is_dir())])
             return
         if name=="closed-output":
             r,w=os.pipe()
@@ -734,7 +780,7 @@ with tempfile.TemporaryDirectory() as tmp:
                     env=env,cwd=root,stdin=subprocess.DEVNULL,stdout=stream,stderr=subprocess.PIPE,timeout=20)
             assert not errors and not p.stderr and p.returncode==1
             cases.append([case,name,p.returncode,None,None,None])
-            files.append([case, sorted(file_sha(x) for x in root.iterdir() if x not in (ca,key))])
+            files.append([case, sorted(file_sha(x) for x in root.rglob("*") if x not in (ca,key) and not x.is_dir())])
             return
         if name=="mobile-login":
             terminal,slave=pty.openpty()
@@ -772,20 +818,104 @@ with tempfile.TemporaryDirectory() as tmp:
             confidential(stored.stdout+stored.stderr)
             assert json.loads(stored.stdout)["owner"]==owner and json.dumps(code).encode() not in stored.stdout
         assert (p.returncode,reply["stage"],reply["codeAccepted"],reply["ok"]) == (expected,stage,accepted,not expected), (name,p.returncode,reply["stage"])
-        assert reply["authenticated"] == (not expected and stage not in ("logout","local-logout") or stage in ("thumbnail","selection","approval","local-copy","verify-original","face","records/query","copy","reserve","commit","commit-uncertain","write-uncertain","source","download","records/lookup","quota","participants","changes/zone","records/modify") and bool(expected))
+        assert reply["authenticated"] == (not expected and stage not in ("logout","local-logout") or stage in ("indexing","thumbnail","selection","approval","local-copy","verify-original","face","records/query","copy","reserve","commit","commit-uncertain","write-uncertain","source","download","records/lookup","quota","participants","changes/zone","records/modify") and bool(expected))
         cases.append([case,name,p.returncode,reply["stage"],reply["codeAccepted"],reply["authenticated"]])
-        files.append([case, sorted(file_sha(x) for x in root.iterdir() if x not in (ca,key))])
+        files.append([case, sorted(file_sha(x) for x in root.rglob("*") if x not in (ca,key) and not x.is_dir())])
         return reply
 
     run("mobile-login",["session","login"],0,"login",accepted=True)
     run("mobile-status",["session","status"],0,"restore")
+    run("session-alias",["session","status"],0,"restore")
     run("mobile-refresh",["session","refresh"],0,"renew")
     run("mobile-relogin",["live-check","--relogin"],0,"relogin",login,accepted=True)
     assert run("mobile-storage",["live-check","--storage"],0,"quota")["used"]==used
+    # Observe the installed launcher independently of the compatibility harness.
+    launcher=exe.with_name("ferrylight-download")
+    options=[]
+    profile_runs=[]
+    def invocation(args,watch=False):
+        env=os.environ.copy()
+        env["PATH"]="/nonexistent"
+        with subprocess.Popen([launcher,*args],cwd=root,env=env,stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE,stderr=subprocess.PIPE) as proc:
+            try:
+                if watch:
+                    assert select.select([proc.stdout],[],[],15)[0]
+                    before=proc.stdout.readline()
+                    assert before and proc.poll() is None
+                    assert select.select([proc.stdout],[],[],15)[0]
+                    before+=proc.stdout.readline()
+                    assert proc.poll() is None
+                    proc.terminate()
+                    out,err=proc.communicate(timeout=10)
+                    out=before+out
+                else:
+                    out,err=proc.communicate(timeout=25)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+        confidential(out+err)
+        assert all(x.encode() not in out+err for x in (user,password,profile,cookie,label))
+        return proc.returncode,out,err
+
+    def profiles(name,flags,expected,rows,stderr=b"",behavior="",watch=False,notice=None):
+        global case,mode
+        case,mode=rnd(),behavior
+        status,out,err=invocation(["direct","--local-ca",ca,"--port",str(server.server_port),*flags],watch)
+        actual=[json.loads(line) for line in out.splitlines()]
+        assert (status,actual,err)==(expected,rows,stderr),name
+        count=notice.read_bytes().count(b"event\n") if notice and notice.exists() else 0
+        assert count==int(name=="notify")
+        profile_runs.append([case,name,status,sha(out),sha(err),count])
+        cases.append([case,name,status,"profiles",False,False])
+        files.append([case,sorted(file_sha(x) for x in root.iterdir() if x not in (ca,key))])
+
+    start_events=len(events)
+    for group in json.loads(Path("clients/options.json").read_text()).values():
+        for item in group:
+            case=rnd()
+            flag=next(f for f in item["flags"] if f.startswith("--"))
+            switch=item.get("action")=="store_true"
+            arg=flag+"="+rnd() if switch else flag
+            status,out,err=invocation(["gateway",arg])
+            message="ignored explicit argument '<redacted>'" if switch else "expected one argument"
+            assert (status,out,err)==(2,("argument "+"/".join(item["flags"])+": "+message+"\n").encode(),b""),flag
+            options.append([case,flag,status,sha(out),sha(err)])
+    assert len(events)==start_events and len(options)==66
+    session_options=["-u",profile,"--auth-only"]
+    first={"index":1,"ok":True}
+    progress=b"1/1 profiles checked\n"
+    profiles("check",[*session_options,"--password-provider","keyring","--domain","com"],0,[first],progress)
+    profiles("profiles",["--username",rnd(),*session_options,"--log-level","error"],1,[{"index":1,"ok":False},{"index":2,"ok":True}])
+    profiles("duplicate",[*session_options,"-u",profile],2,[],b"Invalid direct options\n")
+    profiles("conflict",[*session_options,"--list-albums"],2,[],b"Invalid direct options\n")
+    profiles("watch",[*session_options,"--no-progress-bar","--watch-with-interval","1"],130,[first,first],watch=True)
+    profiles("restart",session_options,0,[first],progress)
+    first_session=(owner,user,password,token,cookie,flow,trust)
+    second_profile=rnd()
+    owner,user,password=other,rnd()+"@example.invalid",rnd()
+    run("mobile-second",["session","login"],0,"login",user+"\n"+password+"\n","trusted",account=second_profile)
+    second_cookie=cookie
+    owner,user,password,token,cookie,flow,trust=first_session
+    assert second_cookie!=cookie
+    profiles("two-profiles",[*session_options,"-u",second_profile,"--no-progress-bar"],0,[first,{"index":2,"ok":True}],behavior="two-profiles")
+    run("mobile-forget-second",["session","logout"],0,"local-logout",account=second_profile)
+    with tempfile.TemporaryDirectory() as work:
+        script=Path(work)/"notice"
+        marker=Path(work)/"seen"
+        import shlex
+        script.write_text("#!/bin/sh\n[ \"$#\" = 0 ] && [ -z \"$DBUS_SESSION_BUS_ADDRESS\" ] || exit 1\necho event >> "+shlex.quote(str(marker))+"\n")
+        script.chmod(0o700)
+        opted=[*session_options,"--notification-script",str(script)]
+        profiles("owner-mismatch",opted,1,[{"index":1,"ok":False}],progress,"switch",notice=marker)
+        profiles("notify",opted,1,[{"index":1,"ok":False,"notified":True}],progress,"profile-expired",notice=marker)
+        assert marker.read_bytes()==b"event\n"
     common={"codeAccepted","authenticated","ok","stage"}
     report=run("mobile-albums",["live-check","--albums"],0,"albums")
     witness("mobile-albums",sorted(common|{"albums","collections","reset"}),sorted(report))
     assert set(report)==common|{"albums","collections","reset"} and report["albums"][album]==[subject,record]
+    profiles("installed-albums",["--list-albums","--library",zone,"-u",profile],0,[dict(first,albums=report["albums"],collections=report["collections"])],progress)
+    witness("installed-albums",profile_runs[-1][3],sha((json.dumps(dict(first,albums=report["albums"],collections=report["collections"]),separators=(",",":"))+"\n").encode()))
     report=run("mobile-people",["live-check","--people"],0,"people")
     witness("mobile-people",sorted(common|{"persons","people","memories","reset"}),sorted(report))
     assert set(report)==common|{"persons","people","memories","reset"} and report["people"][person]==sorted([face,extra])
@@ -805,6 +935,16 @@ with tempfile.TemporaryDirectory() as tmp:
     for phase in ("attach","repeat-attach"):
         run("mobile-"+phase,add,0,"membership",behavior="album-write")
     assert set(links)=={created,relation} and len(edits)==2
+    create_folder=["live-check","--folder-create",rnd(),"--confirm-write"]
+    for phase in ("folder","repeat-folder"):
+        assert run("mobile-"+phase,create_folder,0,"collection",label+"\n","album-write")["id"]==subfolder
+    batch=["live-check","--album-add",created,record,second,third,"--confirm-write"]
+    partial=run("mobile-partial",batch,1,"records/lookup",behavior="album-partial")
+    assert partial["completed"]==2 and len(links)==4
+    for phase in ("resume-batch","repeat-batch"):
+        result=run("mobile-"+phase,batch,0,"membership",behavior="album-write")
+        assert result["completed"]==3 and len(links)==5
+        assert set(links)=={created,subfolder,*(k+"-IN-"+created for k in (record,second,third))}
     run("mobile-logout",["session","logout"],0,"local-logout")
     run("mobile-empty",["session","status"],1,"vault")
     run("empty",["restore"],1,"vault")
@@ -913,11 +1053,42 @@ with tempfile.TemporaryDirectory() as tmp:
     assert uploaded["thumbnail"]==dict(bytes=len(photo),sha256=sha(photo)) and uploaded["master"]==master and uploaded["asset"]==asset
     assert received==[sha(jpeg)] and len(committed)==2
     probe_received=received.copy()
+    # User-selected private directory, no explicit job or expected hash argument.
+    folder_path=root/"import"
+    folder_path.mkdir(mode=0o700)
+    (root/"new.jpg").rename(folder_path/"new.jpg")
+    received,committed=[],{}
+    bad_dir=["live-check","--write","import","--confirm-write"]
+    (root/"alias").symlink_to("import")
+    run("mobile-directory-link",["live-check","--write","alias","--confirm-write"],2,"directory")
+    (root/"alias").unlink()
+    (folder_path/"extra.jpg").write_bytes(jpeg)
+    run("mobile-directory-extra",bad_dir,2,"directory")
+    (folder_path/"extra.jpg").unlink()
+    assert not received and not committed
+    original_job=sha(("mobile-v1/new.jpg/"+sha(jpeg)).encode())
+    new=f"{original_job[:8]}-{original_job[8:12]}-8{original_job[13:16]}-a{original_job[17:20]}-{original_job[20:32]}"
+    master,asset=rnd(),rnd()
+    for step_name,args in (("directory",["live-check","--write","import","--confirm-write"]),
+                     ("repeat-directory",probe+["--upload","import","--confirm-write"])):
+        reply=run("mobile-"+step_name,args,0,"readback",behavior="probe-write")
+        assert reply["asset"]==asset and reply["master"]==master
+        assert received==[sha(jpeg)] and len(committed)==2
+    probe_received.extend(received)
+    (folder_path/"new.jpg").rename(root/"new.jpg")
+    folder_path.rmdir()
     new,received,committed=str(uuid.uuid4()),[],{}
     master,asset=rnd(),rnd()
+    pending=["upload",zone,new,"new.jpg",sha(jpeg)]
+    run("index-busy",pending,1,"indexing",behavior="index-busy")
+    assert not received and not committed
+    run("upload-pending",pending,1,"records/lookup",behavior="await-index")
+    run("wrong-candidate",["recover-upload",zone,new,rnd(),asset],1,"commit-uncertain",behavior="await-index")
+    run("index-corrupt",pending,1,"verify-original",behavior="bad-original")
+    assert received==[sha(jpeg)] and len(committed)==2
     for step in ("upload","repeat-upload"):
         answer=run(step,["upload",zone,new,"new.jpg",sha(jpeg)],0,"readback",behavior="upload")
-        assert answer["master"]==master and answer["asset"]==asset
+        assert answer["master"]==master and answer["asset"]==asset and answer["duplicate"] is False
     assert received == [sha(jpeg)] and len(committed)==2
     original=sha(jpeg)
     new,committed=str(uuid.uuid4()),{}
@@ -926,7 +1097,7 @@ with tempfile.TemporaryDirectory() as tmp:
     run("private-slot",request,1,"reserve",behavior="private-slot")
     run("quota-full",request,1,"reserve",behavior="quota-full")
     assert received==[original] and not committed
-    run("duplicate",request,0,"readback",behavior="duplicate")
+    assert run("duplicate",request,0,"readback",behavior="duplicate")["duplicate"] is True
     run("broken-link",request,1,"records/lookup",behavior="broken-link")
     run("relinked",request,0,"readback",behavior="duplicate")
     assert received==[original]*2
@@ -976,7 +1147,7 @@ with tempfile.TemporaryDirectory() as tmp:
     for step in ("mobile-auto-upload","linked-upload"):
         args=mobile_write+["--confirm-write"] if step.startswith("mobile-") else ["upload",zone,new,source_name,sha(jpeg)]
         answer=run(step,args,0,"readback",behavior="interrupted-upload")
-        assert answer["master"]==master and answer["asset"]==asset
+        assert answer["master"]==master and answer["asset"]==asset and answer["duplicate"] is False
     assert received==[sha(jpeg)] and len(committed)==2 and len(interrupted)==1
     clip=sha(jpeg)
     clip_prefix=sha(jpeg[:32768])
@@ -985,9 +1156,11 @@ with tempfile.TemporaryDirectory() as tmp:
     master,asset=rnd(),rnd()
     source_name="large.mp4"
     with (root/source_name).open("xb") as file:
-        file.write(b"\x00\x00\x00\x14ftypmp42"+secrets.token_bytes(64))
+        big_head=b"\x00\x00\x00\x14ftypmp42"+secrets.token_bytes(64)
+        big_tail=secrets.token_bytes(64)
+        file.write(big_head)
         file.seek(big_size-64)
-        file.write(secrets.token_bytes(64))
+        file.write(big_tail)
     big_hash=file_sha(root/source_name)
     big=run("large",["upload",zone,new,source_name,big_hash],0,"readback",behavior="big")
     assert big["bytes"]==big_size and len(committed)==2 and len(streamed)==1
@@ -1106,7 +1279,7 @@ with tempfile.TemporaryDirectory() as tmp:
     if "FL_DIRECT" in os.environ:
         report = dict(revision=os.environ["EXPECTED_SHA"],run=os.environ["GITHUB_RUN_ID"],
             attempt=os.environ["GITHUB_RUN_ATTEMPT"], archive=sha(Path(os.environ["FL_ARCHIVE"]).read_bytes()),
-            program=sha(exe.read_bytes()), cases=cases, server=events, files=files, source=sha(payload), uploaded=probe_received+first_upload+received, original=original, clip=clip,clipPrefix=clip_prefix,interrupted=interrupted,
+            registrations=registrations,readbacks=readbacks,indexChecks=index_checks,program=sha(exe.read_bytes()),launcher=sha(launcher.read_bytes()),options=options,profiles=profile_runs, cases=cases, server=events, files=files, source=sha(payload), uploaded=probe_received+first_upload+received, original=original, clip=clip,clipPrefix=clip_prefix,interrupted=interrupted,
             safety=safety,paired=live_events,collections=collections,edits=edits,streamed=streamed,big=big_hash,outcomes=outcomes,vectors=vectors,writes=writes,ranges=ranges,motion=sha(video),edited=sha(video[::-1]),prefix=sha(video[:65536]),cursors=observed,chain=[sha(x.encode()) for x in tokens])
         Path(os.environ["FL_DIRECT"]).write_text(json.dumps(report))
 print("PASS installed direct SRP, device and SMS challenges, session rotation, download and conditional favorite")

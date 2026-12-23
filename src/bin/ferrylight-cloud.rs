@@ -19,11 +19,11 @@ const HELP: &str =
 [--library NAME] [--refresh] [--ignore-indexing-state] [--recent N]
 [--exclude-filename PATTERN]... [--skip-screenshots] [--skip-photos | --skip-videos] [--skip-live-photos]
 [--skip-created-before ISO_DATE_OR_TIMESTAMP] [--skip-created-after ISO_DATE_OR_TIMESTAMP]
-Use --mobile for legacy diagnostics or disposable HTTPS fixtures.
+Use --mobile --help for Direct session, collection and transfer commands.
 Fixture alias: session login|status|refresh|logout -u fixture-login --test-ca PATH
 Fixture read aliases: live-check --albums|--storage|--people -u PROFILE --test-ca PATH
 Fixture aliases: storage | people | upload --confirm-write | edit --confirm-write (require --test-ca)
-Reads a preprovisioned Secret Service profile. Only synthetic sign-in. Test CA mode accepts localhost only.";
+Cloud reads a preprovisioned Secret Service profile. Direct can sign in. Test CA mode accepts localhost only.";
 
 #[path = "shared/filter.rs"]
 mod filter;
@@ -788,14 +788,27 @@ fn mobile_direct(args: &[String]) -> Option<ExitCode> {
             profile = p;
             vec!["contract", "PrimarySync"]
         }
+        ["live-check", "--write", dir, "--confirm-write"] => vec!["write-directory", dir],
+        ["contract-check", "--session", p, "--upload", dir, "--confirm-write"]
+            if named == Some(*p) =>
+        {
+            vec!["probe-directory", dir]
+        }
         ["live-check", "--write", file, job, hash, "--confirm-write"] => {
             vec!["upload", "PrimarySync", job, file, hash]
         }
         ["live-check", "--album-create", folder, job, "--confirm-write"] => {
             vec!["create-album", "PrimarySync", job, folder]
         }
-        ["live-check", "--album-add", album, asset, "--confirm-write"] => {
-            vec!["add-member", "PrimarySync", album, asset]
+        ["live-check", "--folder-create", job, "--confirm-write"] => {
+            vec!["create-folder", "PrimarySync", job]
+        }
+        ["live-check", "--album-add", album, items @ .., "--confirm-write"]
+            if (1..=64).contains(&items.len()) =>
+        {
+            let mut add = vec!["add-member", "PrimarySync", album];
+            add.extend_from_slice(items);
+            add
         }
         _ => return None,
     };
@@ -865,6 +878,96 @@ fn mobile(args: &[String]) -> ExitCode {
 }
 
 #[cfg(target_os = "linux")]
+fn directory_job(dir: &str, probe: bool) -> Option<Vec<String>> {
+    use sha2::{Digest, Sha256};
+    use std::{
+        fs::{self, OpenOptions},
+        io::Read,
+        os::{
+            fd::AsRawFd,
+            unix::fs::{MetadataExt, OpenOptionsExt},
+        },
+    };
+    // This single-use CLI pins the chosen directory for every subsequent
+    // relative open. The library never changes its caller's working directory.
+    let mut opener = OpenOptions::new();
+    opener
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY);
+    let mut folder = opener.open(".").ok()?;
+    for component in std::path::Path::new(dir).components() {
+        let std::path::Component::Normal(part) = component else {
+            return None;
+        };
+        folder = opener
+            .open(
+                std::path::PathBuf::from(format!("/proc/self/fd/{}", folder.as_raw_fd()))
+                    .join(part),
+            )
+            .ok()?;
+    }
+    let meta = folder.metadata().ok()?;
+    // SAFETY: geteuid has no preconditions and the directory FD is held above.
+    if dir.is_empty()
+        || meta.mode() & 0o077 != 0
+        || unsafe { meta.uid() != libc::geteuid() || libc::fchdir(folder.as_raw_fd()) != 0 }
+    {
+        return None;
+    }
+    let mut entries = fs::read_dir(".").ok()?;
+    let name = entries.next()?.ok()?.file_name().into_string().ok()?;
+    if entries.next().is_some()
+        || !matches!(
+            name.to_ascii_lowercase().rsplit('.').next(),
+            Some("jpg" | "jpeg" | "mp4")
+        )
+    {
+        return None;
+    }
+    let f = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(&name)
+        .ok()?;
+    let m = f.metadata().ok()?;
+    if !m.is_file() || m.nlink() != 1 || !(8..=1 << 34).contains(&m.len()) {
+        return None;
+    }
+    let mut h = Sha256::new();
+    let mut input = f.take(m.len() + 1);
+    let mut buf = [0; 65536];
+    let mut count = 0u64;
+    loop {
+        let n = input.read(&mut buf).ok()?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+        count += n as u64;
+    }
+    if count != m.len() {
+        return None;
+    }
+    let digest = ferrylight_icloud::hex(&h.finalize());
+    let hex = ferrylight_icloud::hex(&Sha256::digest(format!("mobile-v1/{name}/{digest}")));
+    let job = format!(
+        "{}-{}-8{}-a{}-{}",
+        &hex[..8],
+        &hex[8..12],
+        &hex[13..16],
+        &hex[17..20],
+        &hex[20..32]
+    );
+    Some(vec![
+        if probe { "contract" } else { "upload" }.into(),
+        "PrimarySync".into(),
+        job,
+        name,
+        digest,
+    ])
+}
+
+#[cfg(target_os = "linux")]
 fn direct(args: &[String]) -> Option<u8> {
     use ferrylight_icloud::client::direct::{scope, secret::SecretService, Direct};
     use std::io::{self, BufRead, IsTerminal, Read, Write};
@@ -882,6 +985,24 @@ fn direct(args: &[String]) -> Option<u8> {
     let (profile, ops) = args.split_first()?;
     let host = SecretService::open(&scope(local), profile).ok()?;
     let client = Direct::new(&host, profile, local).ok()?;
+    let planned;
+    let ops = if let [action, path] = ops {
+        if matches!(action.as_str(), "write-directory" | "probe-directory") {
+            let Some(job) = directory_job(path, action == "probe-directory") else {
+                println!(
+                    "{}",
+                    serde_json::json!({"stage":"directory","ok":false,"codeAccepted":false,"authenticated":false})
+                );
+                return Some(2);
+            };
+            planned = job;
+            planned.as_slice()
+        } else {
+            ops
+        }
+    } else {
+        ops
+    };
     let mut ask = |label: &str| {
         let read = || {
             let mut line = String::new();
@@ -940,6 +1061,10 @@ fn main() -> ExitCode {
         if let Some(status) = mobile_direct(&args[1..]) {
             return status;
         }
+        if args.iter().any(|a| a == "--profile" || a == "--local-ca") {
+            eprintln!("Usage: ferrylight-cloud --mobile --help");
+            return ExitCode::from(2);
+        }
         return mobile(&args[1..]);
     }
     if args.len() == 1 {
@@ -955,9 +1080,18 @@ fn main() -> ExitCode {
             _ => (),
         }
     }
-    if args == ["session", "login"] {
-        eprintln!("Interactive sign-in unavailable");
-        return ExitCode::FAILURE;
+    #[cfg(target_os = "linux")]
+    if !args.iter().any(|a| a == "--test-ca")
+        && (args.first().is_some_and(|s| s == "session")
+            || (args.first().is_some_and(|s| s == "--local-ca")
+                && args.get(4).is_some_and(|s| s == "session")))
+    {
+        return mobile_direct(&args).unwrap_or_else(|| {
+            eprintln!(
+                "Usage: ferrylight-cloud session login|status|refresh|logout --profile PROFILE"
+            );
+            ExitCode::from(2)
+        });
     }
     let session_notice = if legacy {
         match args.get(1).map(String::as_str) {

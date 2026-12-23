@@ -26,6 +26,7 @@ export FL_SRP_WHEELS="$temp/testdeps"
 python3 -m pip download --only-binary=:all: --require-hashes --no-deps -r tests/direct.lock -d "$FL_SRP_WHEELS"
 # Independent pre-execution copies for hash validation, never executed by the consumer.
 cp "$bin/ferrylight-cloud" "$out/cloud.bin"
+cp "$bin/ferrylight-download" "$out/download.bin"
 cp "$bin/ferrylight-fetch" "$out/fetch.bin"
 chmod 600 "$out/"*.bin
 export FL_DIRECT="$out/direct.json"

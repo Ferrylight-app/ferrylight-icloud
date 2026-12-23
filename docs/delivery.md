@@ -25,15 +25,15 @@ the entire mobile and automation contract. No production service was contacted.
 | variants | Selected normalized variants and paired resources | All upstream fallback combinations |
 | metadata | Selected sidecars and metadata projection | Complete metadata round trip |
 | download | Real pinned transfer, SHA-256, range restart | Production CDN shapes and redirects |
-| upload | Gateway chunk transfer, duplicate detection and reconciliation | Direct restart, denied reservation, duplicate, broken link and uncertain commit tested. Large video streaming and candidate reconciliation tested, two-receipt Live registration is loopback-only |
+| upload | Gateway chunk transfer and Direct single-file index checks, quota, restart, duplicate, full readback and reconciliation | Live pair creation excluded and unverified |
 | dedup | Gateway manifest identity and local ownership checks | Cross-provider identity reconciliation |
 | mutations | Gateway delta and direct conditional favorite readback | Direct hide, unhide, soft trash and restore confirmed by lookup and delta. Permanent erasure unsupported |
 | retention | Installed per-asset approval, full traversal, conditional trash and readback | Provider behavior outside synthetic tests |
 | cleanup | Installed quarantine and restoration with dual-copy verification | Linux only, no permanent removal |
 | offline | Cache read and queue, replay export | Complete offline mutation synchronization |
 | mobile_cli | Direct login, separate views, snapshot, thumbnail, create, add, upload and local logout subset plus fixture aliases | Installed full command execution independent of private observations |
-| options | Native subset plus Python launcher | All 66 option families executed through product paths |
-| automation | Profile metadata sync and watch | Full provider, UI and notification behavior |
+| options | Installed argument rejection for all 66 families and selected successful operations | Complete behavior including side effects and combinations |
+| automation | Direct profile checks, watch, cancellation and local expiry hook | Full provider, UI and SMTP behavior |
 | isolation | Separate profile leases and local-only namespace | Simultaneous direct accounts across machines |
 | redaction | Fixed diagnostics, disabled TTY echo, process and response canaries | Review every new route |
 | paths | Private directories and no-follow opens | Unsupported filesystems and platforms |
@@ -77,12 +77,23 @@ restart on a complete response and exact range continuation on partial
 responses. Album and people read evidence binds synthetic expectations and observed
 output by invocation, including the hierarchy, eleven smart queries, memory
 links, crop bytes, invalidation and reset. The server verifies create, add and
-rename separately. A verified existing Live pair does not demonstrate paired
-registration. Upload therefore stays open, including after a successful
-large stream. The installed mobile subset does not certify full CLI parity.
-For paired uploads the peer additionally observes both component hashes,
-one registration and recovery after a lost reply. The two-receipt request
-shape lacks independent upstream confirmation. Retention and cleanup require
+rename separately. Single-file delivery requires a finished index, a quota
+check, one reservation per transfer attempt, a streamed body and verified
+record links. The validator matches registration IDs to the original data
+read back after retries. Missing records, a corrupt original, changed versions
+and a lost registration response must never trigger blind re-registration.
+The peer separately exercises both components of an existing Live Photo.
+A two-receipt creation experiment runs only on loopback. Its model does not
+establish service support and earns no upload credit.
+
+The installed downloader and cloud binaries are bound to separate digests.
+The 66 malformed invocations check status, both streams and no peer calls.
+They cannot demonstrate successful execution of 66 option families.
+The Direct profile tests independently check two accounts, duplicate and
+missing profiles, interval cancellation, restart, list output and an opt-in
+local hook for HTTP 401. No external notifications are sent.
+
+Retention and cleanup require
 the installed approval, write, readback and filesystem observations in addition
 to both preflights. The peer uses synthetic data and a temporary directory.
 The release Android consumer and separate loopback consumer run on x86_64.

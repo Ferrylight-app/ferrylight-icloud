@@ -124,6 +124,21 @@ impl Direct<'_> {
                 lib.create_collection(job, Some(parent), false, label.trim())
             }
             ("add-member", [album, asset]) => lib.add_member(album, id(asset)?),
+            ("add-member", [album, assets @ ..]) if (2..=64).contains(&assets.len()) => {
+                let mut unique = HashSet::new();
+                for asset in assets {
+                    check(id(asset)? != album && unique.insert(asset))?;
+                    id(&format!("{asset}-IN-{album}"))?;
+                }
+                // Validate the entire input before writing. A retry rereads
+                // every relation, including ones from an interrupted batch.
+                lib.session.result["completed"] = json!(0);
+                for (i, asset) in assets.iter().enumerate() {
+                    lib.add_member(album, asset)?;
+                    lib.session.result["completed"] = json!(i + 1);
+                }
+                Ok(())
+            }
             ("albums" | "people", []) => {
                 lib.collection_pages(true, false, false)?;
                 let fields = if op == "albums" {

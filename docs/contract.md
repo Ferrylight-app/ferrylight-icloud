@@ -13,6 +13,10 @@ readback and conditional write exercise. Its local-only logout must leave the
 profile unusable without sending a request. Remote revocation remains a
 gateway requirement. Direct upload restarts from zero before registration,
 while the gateway must also prove byte-offset continuation.
+The pinned mobile contract covers creation of single photos and videos.
+The downloader covers both components of an existing Live Photo. Creating
+a new Live Photo is a separate, unverified loopback experiment. Its regression
+tests remain mandatory and cannot supply single-file delivery evidence.
 Full installed mobile, options and automation coverage also remains outstanding.
 A failed or skipped delivery job blocks release even with all 532 comparisons.
 Adding a capability requires an installed exercise and a validator for its
@@ -38,7 +42,7 @@ delta | token, cursor, changes, tombstones | atomic checkpoint and replay | expi
 variants | original, adjusted, alternative, RAW, JPEG, HEIC, thumbnails, video, Live pairs | select resources and signed URLs singly and in batches | missing variant, refresh expired link | regression report | [Executable evidence](../tests/media_wire.py) | Revalidate on each SHA and attempt
 metadata | EXIF, XMP, GPS, time zones, captions, favorites | preserve timestamps, optional sidecars | invalid dates, XML controls, missing fields | regression report | [Executable evidence](../tests/sidecars.py) | Revalidate on each SHA and attempt
 download | selected variants, Range, partial file | bounded stream, verify size and digest, atomic rename | 416, short read, changed entity, disk full | regression report | [Executable evidence](../tests/media_wire.py) | Revalidate on each SHA and attempt
-upload | image, video, paired assets, original evidence | reserve, stream, commit once, reconcile | duplicate, expired slot, quota, uncertain commit | regression report | [Stateful loopback HTTPS and installed CLI](../tests/operations.py) | Revalidate the synthetic protocol on each SHA and attempt
+upload | single photo or video, original evidence | check indexing, reserve, stream, commit once, verify bytes and reconcile | duplicate, expired slot, quota, uncertain commit | regression report | [Stateful loopback HTTPS and installed CLI](../tests/operations.py) | Revalidate the synthetic protocol on each SHA and attempt
 dedup | IDs, filename, size, hash, collision | deterministic suffixes, distinct copies | ambiguous evidence prevents deletion | regression report | [Executable evidence](../tests/media_wire.py) | Revalidate on each SHA and attempt
 mutations | hide, unhide, trash, restore, expunge | explicit scoped confirmation and reconciliation | permission, stale change tag, partial failure | regression report | [Stateful loopback HTTPS and installed CLI](../tests/operations.py) | Revalidate the synthetic protocol on each SHA and attempt
 retention | age, delete list, downloaded variants | dry run, unique matches, limits, require complete copies | missing Live companion or date keeps asset | regression report | [Stateful loopback HTTPS and installed CLI](../tests/operations.py) | Revalidate the synthetic protocol on each SHA and attempt
