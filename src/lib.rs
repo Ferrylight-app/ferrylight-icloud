@@ -1,4 +1,5 @@
 //! Offline MAIN-phase page projection. No client, cookie jar, filesystem or runtime.
+pub mod scan;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 

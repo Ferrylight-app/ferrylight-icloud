@@ -70,3 +70,22 @@ Only send data you intend to return to the caller, including IDs, zone and conti
 This preview implements a subset of the [release contract](docs/contract.md).
 It cannot authenticate, synchronize, download, upload, delete or restore photos.
 No release is approved while any acceptance evidence is missing.
+
+## Incremental consumption of an initial listing
+
+Use `scan::Scan` to validate cursor continuity across normalized pages, detect cycles and
+deduplicate visible IDs within one zone. It counts skipped rows for pagination.
+Tombstones in this initial listing do not remove previously observed photos.
+Conflicting Live flags for one ID reject the entire page. The scan stops at 64 MiB of
+committed input or 10,000 pages. A rejected or cancelled page leaves the snapshot unchanged.
+The account key is an opaque caller-supplied scope. It provides no authentication.
+Bind each scan to one trusted source and drop it on logout. The MCP process retains no scan state.
+
+~~~rust
+use ferrylight_icloud::scan::Scan;
+
+let mut scan = Scan::new("local-profile", "mine").unwrap();
+let page = r#"{"status":200,"zone":"mine","records":[]}"#;
+assert_eq!(scan.apply("local-profile", page, || false), Ok(None));
+assert!(scan.snapshot("local-profile").unwrap().is_empty());
+~~~
