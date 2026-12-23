@@ -142,3 +142,13 @@ leave a private .fl-*.tmp file. Such files never count as a checkpoint or a comp
 Inspect them only with the client stopped. Writers require Linux procfs and link support.
 Other platforms reject publication. A malicious process with the same UID and write privileges
 inside the private directory is outside this boundary.
+
+### Fixed repetition protocol
+
+Starting with the successor of 31231cc, run **three complete series** per runner, each with the same six
+A/A, six A/B and six confirmation pairs. Keep the 500 warmup and 5000 timed inputs per process.
+Swap the starting side of the middle series. Record all 540000 durations, context switches, process CPU
+time and elapsed time. The same 10% limit applies independently in every series. Run all series even
+when an earlier one is noisy or regresses. No trimming, retries until pass, pooling away a noisy batch
+or substituting results from another SHA. Any inconclusive series blocks admission. Confirmed loss in a
+series also blocks admission. Scheduling statistics are diagnostic only. They never excuse an outlier.

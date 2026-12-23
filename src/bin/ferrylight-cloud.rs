@@ -1,12 +1,17 @@
 //! Direct read-only CloudKit listing via an existing Secret Service profile.
 use ferrylight_icloud::{
-    client::{cloud::Cloud, Cancellation},
+    client::{
+        cloud::{CacheMode, Cloud},
+        Cancellation,
+    },
     library::Error,
 };
 use std::{collections::BTreeMap, process::ExitCode};
 
 const HELP: &str =
     "ferrylight-cloud -u PROFILE [--test-ca PATH] [--list-libraries | --auth-only | --logout]
+[--inspect-libraries | --crawl | --list-albums | --album PATH ...]
+[--cache DIR [--offline | --queue-refresh | --refresh]]
 [--test-favorite ID with --test-ca only]
 [--library NAME] [--refresh] [--ignore-indexing-state] [--recent N]
 [--exclude-filename PATTERN]... [--skip-screenshots] [--skip-photos | --skip-videos] [--skip-live-photos]
@@ -113,6 +118,7 @@ struct Options {
     values: BTreeMap<String, String>,
     recent: usize,
     excludes: Vec<String>,
+    albums: Vec<String>,
     after: i64,
     before: i64,
 }
@@ -121,10 +127,13 @@ fn parse(args: Vec<String>) -> Result<Options, ()> {
     let mut args = args.into_iter();
     let mut values = BTreeMap::new();
     let mut excludes = Vec::new();
+    let mut albums = Vec::new();
     while let Some(k) = args.next() {
         let key = if k == "-u" { "--username" } else { &k };
         let val = match key {
             "--test-ca"
+            | "--cache"
+            | "--album"
             | "--test-favorite"
             | "--username"
             | "--library"
@@ -145,12 +154,24 @@ fn parse(args: Vec<String>) -> Result<Options, ()> {
             | "--skip-screenshots"
             | "--skip-live-photos"
             | "--refresh"
+            | "--offline"
+            | "--queue-refresh"
+            | "--list-albums"
+            | "--crawl"
+            | "--inspect-libraries"
             | "--list-libraries"
             | "--auth-only"
             | "--logout"
             | "--ignore-indexing-state" => String::new(),
             _ => return Err(()),
         };
+        if key == "--album" {
+            if albums.len() >= 32 {
+                return Err(());
+            }
+            albums.push(val);
+            continue;
+        }
         if key == "--exclude-filename" {
             if excludes.len() >= 32
                 || val.len() > 128
@@ -166,7 +187,53 @@ fn parse(args: Vec<String>) -> Result<Options, ()> {
             return Err(());
         }
     }
-    let modes = ["--auth-only", "--logout", "--list-libraries"];
+    if values.contains_key("--cache") {
+        if !albums.is_empty()
+            || !excludes.is_empty()
+            || values.keys().any(|k| {
+                !matches!(
+                    k.as_str(),
+                    "--username"
+                        | "--test-ca"
+                        | "--library"
+                        | "--cache"
+                        | "--refresh"
+                        | "--offline"
+                        | "--queue-refresh"
+                )
+            })
+            || ["--refresh", "--offline", "--queue-refresh"]
+                .iter()
+                .filter(|k| values.contains_key(**k))
+                .count()
+                > 1
+        {
+            return Err(());
+        }
+    } else if values.contains_key("--offline") || values.contains_key("--queue-refresh") {
+        return Err(());
+    }
+    let modes = [
+        "--auth-only",
+        "--logout",
+        "--list-libraries",
+        "--inspect-libraries",
+    ];
+    let collection = usize::from(!albums.is_empty())
+        + usize::from(values.contains_key("--list-albums"))
+        + usize::from(values.contains_key("--crawl"));
+    if collection > 1
+        || (collection == 1
+            && (!excludes.is_empty()
+                || values.keys().any(|k| {
+                    !matches!(
+                        k.as_str(),
+                        "--username" | "--test-ca" | "--library" | "--crawl" | "--list-albums"
+                    )
+                })))
+    {
+        return Err(());
+    }
     if values.contains_key("--test-favorite")
         && (!values.contains_key("--test-ca") || values.len() != 3 || !excludes.is_empty())
     {
@@ -201,6 +268,7 @@ fn parse(args: Vec<String>) -> Result<Options, ()> {
         .unwrap_or(usize::MAX);
     Ok(Options {
         excludes,
+        albums,
         values,
         recent,
         before,
@@ -246,7 +314,37 @@ fn run(o: Options) -> Result<(), Error> {
     if has("--logout") {
         return cloud.logout();
     }
+    if let Some(root) = o.values.get("--cache") {
+        let mode = if has("--offline") {
+            CacheMode::Offline
+        } else if has("--queue-refresh") {
+            CacheMode::QueueRefresh
+        } else if has("--refresh") {
+            CacheMode::Refresh
+        } else {
+            CacheMode::Read
+        };
+        let snapshot = cloud.cached(
+            std::path::Path::new(root),
+            o.values
+                .get("--library")
+                .map(String::as_str)
+                .unwrap_or("PrimarySync"),
+            mode,
+        )?;
+        let mut rows: Vec<_> = snapshot
+            .items()
+            .filter(|a| !a.hidden && !a.deleted)
+            .collect();
+        rows.sort_by_key(|a| std::cmp::Reverse(a.date));
+        println!("{}", serde_json::json!(rows));
+        return Ok(());
+    }
     let zones = cloud.libraries()?;
+    if has("--inspect-libraries") {
+        println!("{}", serde_json::json!(cloud.inspect(&zones)?));
+        return Ok(());
+    }
     if has("--auth-only") {
         return Ok(());
     }
@@ -270,6 +368,21 @@ fn run(o: Options) -> Result<(), Error> {
     let zone = matches.next().ok_or(Error::Missing)?;
     if matches.next().is_some() {
         return Err(Error::Conflict);
+    }
+    if has("--list-albums") {
+        println!("{}", cloud.album_names(zone)?);
+        return Ok(());
+    }
+    if has("--crawl") {
+        println!("{}", cloud.crawl(zone)?);
+        return Ok(());
+    }
+    if !o.albums.is_empty() {
+        println!(
+            "{}",
+            serde_json::json!(cloud.album_members(zone, &o.albums)?)
+        );
+        return Ok(());
     }
     let mut snapshot = cloud.snapshot(zone, has("--ignore-indexing-state"))?;
     if let Some(id) = o.values.get("--test-favorite") {

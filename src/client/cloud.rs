@@ -12,6 +12,11 @@ use std::{
     time::Duration,
 };
 
+mod cache;
+pub use cache::CacheMode;
+mod collections;
+type PageSet = (BTreeMap<String, Asset>, Vec<String>, Option<String>);
+
 #[derive(Clone)]
 pub struct Zone {
     scope: std::sync::Arc<()>,
@@ -27,7 +32,7 @@ impl Zone {
     }
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, serde::Deserialize, PartialEq)]
 pub struct Asset {
     pub id: String,
     #[serde(skip)]
@@ -249,6 +254,7 @@ impl<S: Store> Cloud<S> {
 
     pub fn libraries(&mut self) -> Result<Vec<Zone>, Error> {
         let mut zones = Vec::new();
+        let mut names = HashSet::new();
         for database in ["private", "shared"] {
             let reply = self.post(database, "zones/list", json!({}))?;
             for z in reply["zones"].as_array().ok_or(Error::Invalid)? {
@@ -262,6 +268,9 @@ impl<S: Store> Cloud<S> {
                     id["ownerRecordName"] = json!(text(owner)?);
                 } else if database == "shared" {
                     return Err(Error::Scope);
+                }
+                if !names.insert(text(&raw["zoneName"])?.to_owned()) {
+                    return Err(Error::Conflict);
                 }
                 zones.push(Zone {
                     scope: self.scope.clone(),
@@ -334,6 +343,21 @@ impl<S: Store> Cloud<S> {
                 return Err(Error::Indexing);
             }
         }
+        let (items, _, token) = self.pages(z, collections::VISIBLE, None)?;
+        Ok(Snapshot {
+            items,
+            zone: z.clone(),
+            token: token.ok_or(Error::Stale)?,
+        })
+    }
+
+    fn pages(
+        &mut self,
+        z: &Zone,
+        kind: &str,
+        extra_filter: Option<Value>,
+    ) -> Result<PageSet, Error> {
+        let mut order = Vec::new();
         let mut rank = 0usize;
         let mut marker = None::<String>;
         let mut seen = HashSet::new();
@@ -341,9 +365,15 @@ impl<S: Store> Cloud<S> {
         let mut token = None;
         loop {
             let mut query = json!({"zoneID":z.id,"resultsLimit":200,"query":{
-                "recordType":"CPLAssetAndMasterByAssetDateWithoutHiddenOrDeleted",
+                "recordType":kind,
                 "filterBy":[{"fieldName":"direction","fieldValue":{"type":"STRING","value":"ASCENDING"},"comparator":"EQUALS"},
                             {"fieldName":"startRank","fieldValue":{"type":"INT64","value":rank},"comparator":"EQUALS"}]}});
+            if let Some(f) = &extra_filter {
+                query["query"]["filterBy"]
+                    .as_array_mut()
+                    .ok_or(Error::Invalid)?
+                    .push(f.clone());
+            }
             if let Some(m) = marker.take() {
                 query["continuationMarker"] = json!(m)
             }
@@ -391,7 +421,14 @@ impl<S: Store> Cloud<S> {
                         .or_else(|| extra.get(id))
                         .ok_or(Error::Missing)?,
                 )?;
-                items.insert(item.id.clone(), item);
+                if let Some(prev) = items.get(&item.id) {
+                    if prev != &item {
+                        return Err(Error::Conflict);
+                    }
+                } else {
+                    order.push(item.id.clone());
+                    items.insert(item.id.clone(), item);
+                }
             }
             if let Some(m) = reply
                 .get("continuationMarker")
@@ -406,11 +443,7 @@ impl<S: Store> Cloud<S> {
                 break;
             }
         }
-        Ok(Snapshot {
-            items,
-            zone: z.clone(),
-            token: token.ok_or(Error::Stale)?,
-        })
+        Ok((items, order, token))
     }
 
     /// Exercise a conditional edit only against the pinned loopback test service.
@@ -492,6 +525,9 @@ impl<S: Store> Cloud<S> {
                 return Err(Error::Scope);
             };
             verify_zone(answer, z)?;
+            if answer["zoneID"] != z.id {
+                return Err(Error::Scope);
+            }
             token = text(&answer["syncToken"])?.into();
             let more = answer["moreComing"].as_bool().ok_or(Error::Invalid)?;
             if !seen.insert(token.clone())

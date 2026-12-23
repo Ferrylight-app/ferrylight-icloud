@@ -6,6 +6,8 @@ import os
 import platform
 import re
 import statistics
+import resource
+import time
 import subprocess
 import sys
 from pathlib import Path
@@ -18,7 +20,12 @@ ROUNDS = ("control", "candidate", "repeat")
 
 
 def measure(executable):
+    start = time.monotonic_ns()
+    before = resource.getrusage(resource.RUSAGE_CHILDREN)
     result = json.loads(subprocess.check_output([executable, "--paired"], timeout=120))
+    after = resource.getrusage(resource.RUSAGE_CHILDREN)
+    result["elapsed_ns"] = time.monotonic_ns() - start
+    result["cpu_ns"] = int(1e9*(after.ru_utime+after.ru_stime-before.ru_utime-before.ru_stime))
     return validate(result)
 
 
@@ -74,7 +81,7 @@ def assess(summary):
     return (1, regressions) if regressions else (0, [])
 
 
-def audit(report):
+def audit_series(report, index):
     if (report["template"] != TEMPLATE or report["expected"] != EXPECTED
             or report["samples"] != 5000 or report["warmup"] != 500
             or report["arch"] != "x86_64" or not report["rust"].startswith("rustc 1.91.1 ")
@@ -86,16 +93,31 @@ def audit(report):
     for key in ROUNDS:
         rows = report["rounds"][key]
         for i, row in enumerate(rows):
-            if row["order"] != (["right", "left"] if i % 2 else ["left", "right"]):
+            if row["order"] != (["right", "left"] if (i+index) % 2 else ["left", "right"]):
                 raise ValueError("missing alternation")
             for side in ("left", "right"):
                 validate(row[side])
+                if any(type(row[side][k]) is not int or row[side][k] <= 0 for k in ("elapsed_ns", "cpu_ns")):
+                    raise ValueError("missing process counters")
         summary[key] = summarize(rows)
-    if summary != report["summary"] or assess(summary) != (0, []) or report["outcome"] != "pass" or report["reasons"] != []:
+    status, reasons = assess(summary)
+    if summary != report["summary"] or report["outcome"] != ["pass", "regression", "inconclusive"][status] or report["reasons"] != reasons:
         raise ValueError("unverified performance budget")
 
 
-def run(base, candidate, output):
+    return status
+
+
+def audit(bundle):
+    series = bundle["series"]
+    if len(series) != 3 or len({(tuple(r["binaries"]),r["cpu"],r["rust"]) for r in series}) != 1:
+        raise ValueError("wrong repetition count or changed environment")
+    statuses = [audit_series(report, index) for index, report in enumerate(series)]
+    if statuses != [0]*3 or bundle["statuses"] != statuses:
+        raise ValueError("blocked series")
+
+
+def run(base, candidate, index):
     cpu = max(os.sched_getaffinity(0))
     os.sched_setaffinity(0, {cpu})
     if os.sched_getaffinity(0) != {cpu}:
@@ -109,17 +131,27 @@ def run(base, candidate, output):
         for j in range(len(ROUNDS)):
             key = ROUNDS[(i+j) % len(ROUNDS)]
             pair = dict(left=base, right=base if key == "control" else candidate)
-            order = list(pair) if i % 2 == 0 else list(reversed(pair))
+            order = list(pair) if (i+index) % 2 == 0 else list(reversed(pair))
             row = {side: measure(pair[side]) for side in order}
             row["order"] = order
             report["rounds"][key].append(row)
     report["summary"] = {key: summarize(rows) for key, rows in report["rounds"].items()}
     status, reasons = assess(report["summary"])
     report.update(outcome=["pass", "regression", "inconclusive"][status], reasons=reasons)
-    Path(output).write_text(json.dumps(report))
+
     print(report["outcome"], reasons)
-    return status
+    return status, report
+
+
+def suite(base, candidate, output):
+    bundle = dict(series=[], statuses=[])
+    for index in range(3):
+        status, report = run(base, candidate, index)
+        bundle["series"].append(report)
+        bundle["statuses"].append(status)
+        Path(output).write_text(json.dumps(bundle))
+    return max(bundle["statuses"])
 
 
 if __name__ == "__main__":
-    sys.exit(run(*sys.argv[1:]))
+    sys.exit(suite(*sys.argv[1:]))

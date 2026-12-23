@@ -11,6 +11,12 @@ pub struct Directory {
 
 #[cfg(not(target_os = "linux"))]
 impl Directory {
+    pub(crate) fn private(_: &Path) -> Result<Self, Error> {
+        Err(Error::UnsafePath)
+    }
+    pub(crate) fn replace_state(&self, _: &[u8]) -> Result<(), Error> {
+        Err(Error::UnsafePath)
+    }
     pub fn open(_: &Path) -> Result<Self, Error> {
         Err(Error::UnsafePath)
     }
@@ -55,8 +61,34 @@ mod linux {
         path: Option<PathBuf>,
     }
     impl Staging {
-        fn new(dir: &File) -> Result<Self, Error> {
+        fn named(root: &Path) -> Result<Self, Error> {
             static SEQ: AtomicU64 = AtomicU64::new(0);
+            let mut opts = OpenOptions::new();
+            opts.read(true).write(true).mode(0o600);
+            for _ in 0..64 {
+                let path = root.join(format!(
+                    ".fl-{}-{}.tmp",
+                    std::process::id(),
+                    SEQ.fetch_add(1, Ordering::Relaxed)
+                ));
+                match opts
+                    .custom_flags(libc::O_NOFOLLOW)
+                    .create_new(true)
+                    .open(&path)
+                {
+                    Ok(file) => {
+                        return Ok(Self {
+                            file,
+                            path: Some(path),
+                        })
+                    }
+                    Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+                    Err(e) => return Err(io(e)),
+                }
+            }
+            Err(Error::Conflict)
+        }
+        fn new(dir: &File) -> Result<Self, Error> {
             let mut opts = OpenOptions::new();
             opts.read(true).write(true).mode(0o600);
             let root = pinned(dir);
@@ -68,28 +100,7 @@ mod linux {
                         Some(libc::EOPNOTSUPP | libc::EINVAL | libc::EISDIR)
                     ) =>
                 {
-                    for _ in 0..64 {
-                        let path = root.join(format!(
-                            ".fl-{}-{}.tmp",
-                            std::process::id(),
-                            SEQ.fetch_add(1, Ordering::Relaxed)
-                        ));
-                        match opts
-                            .custom_flags(libc::O_NOFOLLOW)
-                            .create_new(true)
-                            .open(&path)
-                        {
-                            Ok(file) => {
-                                return Ok(Self {
-                                    file,
-                                    path: Some(path),
-                                })
-                            }
-                            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
-                            Err(e) => return Err(io(e)),
-                        }
-                    }
-                    Err(Error::Conflict)
+                    Self::named(&root)
                 }
                 Err(e) => Err(io(e)),
             }
@@ -128,6 +139,46 @@ mod linux {
             Ok(Self { dir })
         }
 
+        pub(crate) fn private(root: &Path) -> Result<Self, Error> {
+            let handle = Self::open(root)?;
+            let info = handle.dir.metadata().map_err(io)?;
+            // SAFETY: geteuid takes no arguments and has no failure path.
+            if info.mode() & 0o077 != 0 || info.uid() != unsafe { libc::geteuid() } {
+                return Err(Error::Denied);
+            }
+            handle.dir.try_lock().map_err(|_| Error::Conflict)?;
+            Ok(handle)
+        }
+
+        pub(crate) fn replace_state(&self, bytes: &[u8]) -> Result<(), Error> {
+            self.replace(bytes, |_| {})
+        }
+
+        fn replace(&self, bytes: &[u8], mut at: impl FnMut(&str)) -> Result<(), Error> {
+            if bytes.len() > 16 * 1024 * 1024 {
+                return Err(Error::Limit);
+            }
+            let root = pinned(&self.dir);
+            let mut stage = Staging::named(&root)?;
+            let path = stage.path.as_ref().ok_or(Error::Io)?;
+            let (left, right) = bytes.split_at(bytes.len() / 2);
+            stage.file.write_all(left).map_err(io)?;
+            at("half");
+            stage.file.write_all(right).map_err(io)?;
+            stage.file.sync_all().map_err(io)?;
+            at("synced");
+            let info = path.symlink_metadata().map_err(io)?;
+            let opened = stage.file.metadata().map_err(io)?;
+            if info.ino() != opened.ino() || info.dev() != opened.dev() || info.nlink() != 1 {
+                return Err(Error::Conflict);
+            }
+            fs::rename(path, root.join("ferrylight.state")).map_err(io)?;
+            stage.path = None;
+            at("renamed");
+            self.dir.sync_all().map_err(io)?;
+            at("durable");
+            Ok(())
+        }
         pub fn read(&self, name: &str, max: usize) -> Result<Option<Vec<u8>>, Error> {
             checked(name)?;
             if max > 16 * 1024 * 1024 + 32 {
@@ -236,6 +287,53 @@ mod linux {
             assert_eq!(fs::read(root.join("old/item")).unwrap(), b"abc");
             assert!(!root.join("outside/item").exists());
             fs::remove_dir_all(root).unwrap();
+        }
+
+        #[test]
+        fn state_replacement_crashes() {
+            if let Ok(stage) = std::env::var("FL_STATE_STAGE") {
+                let dir = Directory::private(Path::new(".")).unwrap();
+                dir.replace(b"new-snapshot+new-token", |s| {
+                    if s == stage {
+                        std::process::exit(86)
+                    }
+                })
+                .unwrap();
+                panic!("boundary not reached")
+            }
+            use std::os::unix::fs::DirBuilderExt;
+            for stage in ["half", "synced", "renamed", "durable"] {
+                let root =
+                    std::env::temp_dir().join(format!("state-{}-{stage}", std::process::id()));
+                fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+                Directory::private(&root)
+                    .unwrap()
+                    .replace_state(b"previous")
+                    .unwrap();
+                let result = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args([
+                        "--exact",
+                        "transfer::directory::linux::tests::state_replacement_crashes",
+                    ])
+                    .current_dir(&root)
+                    .env("FL_STATE_STAGE", stage)
+                    .output()
+                    .unwrap();
+                assert_eq!(result.status.code(), Some(86));
+                let dir = Directory::private(&root).unwrap();
+                let data = dir.read("ferrylight.state", 128).unwrap().unwrap();
+                assert_eq!(
+                    data,
+                    if matches!(stage, "half" | "synced") {
+                        b"previous".to_vec()
+                    } else {
+                        b"new-snapshot+new-token".to_vec()
+                    }
+                );
+                assert!(matches!(Directory::private(&root), Err(Error::Conflict)));
+                dir.replace_state(b"new-snapshot+new-token").unwrap();
+                fs::remove_dir_all(root).unwrap();
+            }
         }
 
         #[test]

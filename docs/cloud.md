@@ -60,7 +60,7 @@ Run ferrylight-cloud --help to inspect options. With a provisioned synthetic pro
   assets and masters through records/lookup. Honor tombstones, expunged records and explicit missing asset replies.
   Missing rows, expired checkpoints and foreign zones fail before committing staged data.
 * A client allows 1024 requests, 1 MiB per reply, 32 MiB aggregate replies, eight seconds per attempt and a
-  five-minute lifetime. There is no persistent index. This preview queries visible assets and returns a JSON array
+  five-minute lifetime. The default scan uses memory only. This preview queries visible assets and returns a JSON array
   of IDs and selected metadata. Hidden and deleted entries stay out of CLI output. Treat the output as sensitive.
 * --recent selects newest items before filtering. --skip-created-before and --skip-created-after accept YYYY-MM-DD
   at UTC midnight or YYYY-MM-DDTHH:MM:SS with optional 1–3 fractional digits and a required Z or ±HH:MM offset. Equal endpoints select that instant. Undated records fail active date filters. --skip-screenshots uses assetSubtypeV2 equal to 3.
@@ -76,3 +76,30 @@ The CLI checks visibility, obtains the current change tag, sends one conditional
 checks the zone, record identity and changed tag, then refreshes the snapshot and verifies the
 favorite flag. A missing or ambiguous response fails without retry. Rescan before any further edit.
 The production profile remains read-only. No credentials or test CA are bundled.
+
+## Inventory and cache
+
+Use --inspect-libraries for per-zone visible counts and indexing status. An unindexed zone has
+a null count. Private endpoints can include an owned shared library. An invited library is
+served by the shared endpoint and needs an owner ID. A revoked invitation disappears on
+rediscovery. This client never accepts an invitation on a user's behalf.
+
+--crawl returns ordered visible, hidden, deleted and video IDs. --list-albums returns smart
+names and user paths. Repeat --album PATH for independent membership lists in argument order.
+Component names containing slashes, ambiguous names, cycles and stale pages fail closed.
+Every strict listing checks the index count before and after paging and validates distinct
+IDs, master joins and visibility. Listing explicitly includes sensitive IDs.
+
+Use a separate empty mode 0700 Linux directory per account and library for --cache DIR.
+The first read fetches the visible projection. Subsequent reads use the durable copy.
+--offline forbids network requests. --queue-refresh records a single coalescing read intent
+without network access. The next ordinary invocation with that directory drains it.
+--refresh forces a feed read. Offline use still requires a valid local Secret Service profile.
+An invalid state, missing zone, failed lookup or stale cursor stops the operation. For a full
+rescan select a new empty directory. Reconcile or remove stale directories separately.
+
+The local state contains IDs, flags, dates and the opaque change cursor in plaintext, mode 0600.
+No cookie or signed media URL is saved. The checksum detects damage, not deliberate edits by
+the same UID. Locking, file sync, atomic replacement and directory sync bind the cursor, queue bit
+and snapshot together. A killed writer can leave an unused private staging file. The 16 MiB
+state limit and 32 MiB request budget apply. Only read refreshes can be queued.

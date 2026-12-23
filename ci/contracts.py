@@ -4,13 +4,18 @@ TLS = "direct queries, lookup, deltas, TLS trust and hostname rejection, redirec
 NETWORK = "network CLI, restart, ranges, integrity, isolation, redaction, expiry, logout and limits"
 GUARDS = "network isolation, redirect policy, diagnostic and disk sentinels"
 WRITE = "loopback conditional favorite, reconciliation and uncertain write refusal"
+WIRE = "HTTPS library inventory, folder cursors and complete phase validation"
+CACHE = "scoped offline queue, killed delta recovery and exact cursor replay"
 PACKAGE = {
+    "wire": WIRE, "cache": CACHE,
     "sdk": "MCP SDK lifecycle and inline pages",
     "mcp": "initialize, tools/list, tools/call, input restrictions, ping",
     "tls": TLS, "network": NETWORK, "guards": GUARDS, "sync": WRITE,
     "installed": "installed archive CLI and SDK checks complete",
 }
 REFERENCE = {
+    "wire_reference": WIRE, "cache_reference": CACHE,
+    "provider": "zone, hierarchy, counts and ordered phase IDs against pinned PhotosService and PhotoAlbum",
     "versions": "54 version selections against PhotoAsset.versions",
     "metadata": "24 normalized metadata projections against build_metadata",
     "transfers": "12 binary transfers against download_response_to_path with explicit append policy",
@@ -27,12 +32,8 @@ GAPS = {
     "challenge": "Compare resend cooldown, rejected code and device trust transcripts",
     "sessions": "Exercise refresh, OS vault denial and remote revocation across hosts",
     "account": "Compare participant changes and quota responses on the wire",
-    "zones": "Check invitation acceptance and private/shared counts after membership changes",
-    "albums": "Page two smart albums concurrently through the provider adapter",
     "album_writes": "Reconcile a stale membership tag after concurrent edits",
     "people": "Check missing covers and denied face crops against provider fixtures",
-    "crawl": "Compare hidden and deleted phase counts under interrupted indexing",
-    "delta": "Kill and restart between durable feed and cursor commits",
     "variants": "Retry expired signed variants after a partial batch lookup",
     "metadata": "Compare EXIF and XMP sidecar contents and timestamps",
     "download": "Resume a large streamed video across CDN expiry and crash",
@@ -41,7 +42,6 @@ GAPS = {
     "mutations": "Reconcile uncertain delete and restore acknowledgements on the feed",
     "retention": "Compare dry-run and applied delete lists including near matches",
     "cleanup": "Interrupt quarantine and recover after an ownership change",
-    "offline": "Persist queue and replay reconnect after process loss",
     "mobile_cli": "Compare command output and statuses against the isolated mobile runner",
     "options": "Compare effects and exit codes for all 66 options and conflicts",
     "automation": "Exercise watch interruption, worker shutdown, notifications and hooks",
@@ -59,12 +59,12 @@ REQUIRE = {
     "challenge": "sms_code_result_is_scoped_to_the_active_challenge",
     "sessions": "tls logout_is_terminal_even_on_store_failure",
     "account": "usage_accounts_for_quota_and_owner",
-    "zones": "tls scoped_pagination_delta_and_version_priority",
-    "albums": "album_hierarchy_and_tombstones_are_atomic",
+    "zones": "wire wire_reference provider tls scoped_pagination_delta_and_version_priority",
+    "albums": "wire wire_reference provider album_hierarchy_and_tombstones_are_atomic",
     "album_writes": "album_edit_conflicts_leave_members_and_token_unchanged",
     "people": "groups_keep_only_visible_assets_and_separate_kinds",
-    "crawl": "tls follows_markers_preserving_duplicates_and_counting_tombstones",
-    "delta": "tls refresh_uses_checkpoint_and_rolls_back_a_failed_transaction",
+    "crawl": "wire wire_reference provider tls follows_markers_preserving_duplicates_and_counting_tombstones",
+    "delta": "cache cache_reference transfer::directory::linux::tests::state_replacement_crashes tls refresh_uses_checkpoint_and_rolls_back_a_failed_transaction",
     "variants": "versions scoped_pagination_delta_and_version_priority",
     "metadata": "metadata visibility_metadata_and_smart_filters",
     "download": "transfers network reconnect_preserves_only_valid_ranges",
@@ -73,7 +73,7 @@ REQUIRE = {
     "mutations": "sync reference_sync explicit_changes_are_scoped_and_atomic",
     "retention": "retention_only_plans_complete_old_items",
     "cleanup": "no_cleanup_without_two_complete_scans_and_unchanged_unique_copy",
-    "offline": "paired_upload_resume_and_uncertain_commit",
+    "offline": "cache cache_reference transfer::directory::linux::tests::state_replacement_crashes paired_upload_resume_and_uncertain_commit",
     "mobile_cli": "cli_list_read_verify_and_reject",
     "options": "flags parser predicates reference_tls tests::offset_boundaries",
     "automation": "cancellation_reaps_a_stalled_request_without_revoking_the_session",

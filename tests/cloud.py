@@ -1,5 +1,6 @@
 """Loopback CloudKit fixtures. Requires a disposable D-Bus and keyring from tests/vault.sh."""
 import json
+import wire
 import os
 from pathlib import Path
 import ssl
@@ -13,6 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 if os.environ.get("FERRYLIGHT_TEST_VAULT") != "disposable":
     sys.exit("run with tests/vault.sh")
 calls = []
+waiting, release = threading.Event(), threading.Event()
 mode = "ok"
 owner = "alice"
 canary = os.getenv("FL_VAULT", "synthetic-secret")
@@ -49,7 +51,15 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Location", "/leak")
             self.end_headers()
             return
-        if mode == "echo":
+        if mode=="zone-timeout":
+            self.close_connection=True
+            return
+        if mode in ("wire","partial-index","bad-count","duplicate-zone","missing-owner","revoked","repeat-asset","repeat-folder","stale-folder","orphan","no-master"):
+            if op=="records/lookup":
+                out={"records":[]}
+            else:
+                out=wire.answer(db,op,data,mode)
+        elif mode == "echo":
             out = {"zones":[{"zoneID":{"zoneName":canary + "-" + owner}}]}
         elif op == "records/modify":
             assert db == "private" and data["zoneID"] == zone and data["atomic"] is True
@@ -75,11 +85,22 @@ class Handler(BaseHTTPRequestHandler):
             assert request["zoneID"] == zone and request["reverse"] is False
             token = request["syncToken"]
             first = token == "t0"
-            assert token in ("t0", "t1")
+            assert token in ("t0", "t1", "t2")
+            if token=="t1" and mode=="stall":
+                waiting.set()
+                release.wait(12)
+                return
+            if token=="t1" and mode=="feed-failure":
+                self.close_connection=True
+                return
             changes = [dict(recordType="CPLAsset", recordName="new")] if first else [dict(recordName="a", deleted=True)]
             if mode == "write" and first:
                 changes[0]["recordName"] = "b"
             answer = dict(zoneID=zone, records=changes, moreComing=first, syncToken="t1" if first else "t2")
+            if token=="t2":
+                answer["records"]=[]
+            if mode=="missing-zone":
+                del answer["zoneID"]
             if mode == "stale" and not first:
                 answer = dict(serverErrorCode="CHANGE_TOKEN_EXPIRED")
             if mode == "cycle":
@@ -189,6 +210,69 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         run("--refresh", code=1)
         if mode == "redirect":
             assert len(calls) == 1
+    mode = "ok"
+    cache=root/"cache"
+    cache.mkdir(mode=0o700)
+    opts=("--cache",str(cache))
+    run(*opts,"--offline",code=1)
+    assert not calls
+    original=run(*opts)
+    assert [a["id"] for a in json.loads(original)]==["a","b"]
+    assert run(*opts,"--offline")==original and not calls
+    assert run(*opts,"--queue-refresh")==original and not calls
+    state=cache/"ferrylight.state"
+    pending=state.read_bytes()
+    assert canary.encode() not in pending and state.stat().st_mode & 0o077==0
+    assert run(*opts,"--queue-refresh")==original and state.read_bytes()==pending
+    for mode in ("missing","wrong-zone","cycle","stale","missing-zone","feed-failure"):
+        run(*opts,code=1)
+        assert state.read_bytes()==pending
+        assert run(*opts,"--offline")==original and not calls
+    owner="bob"
+    run(*opts,"--offline",code=1)
+    assert not calls and state.read_bytes()==pending
+    owner="alice"
+    mode="stall"
+    waiting.clear()
+    child=subprocess.Popen([sys.argv[1],"-u",owner,"--test-ca",str(root/"ca"),*opts],stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+    try:
+        assert waiting.wait(10)
+    finally:
+        child.kill()
+        assert child.communicate(timeout=5)==(b"",b"")
+        release.set()
+    assert state.read_bytes()==pending
+    mode="ok"
+    updated=run(*opts)
+    assert [a["id"] for a in json.loads(updated)]==["b","new"]
+    assert [data["zones"][0]["syncToken"] for op,data in calls if op.endswith("changes/zone")]==["t0","t1"]
+    assert run(*opts)==updated and not calls
+    committed=state.read_bytes()
+    assert run(*opts,"--refresh")==updated
+    assert [data["zones"][0]["syncToken"] for op,data in calls if op.endswith("changes/zone")]==["t2"]
+    assert state.read_bytes()==committed
+    state.write_bytes(committed[:-1])
+    run(*opts,"--offline",code=1)
+    assert not calls
+    state.write_bytes(committed)
+    run(*opts,"--library","SharedSync","--offline",code=1)
+    assert not calls
+    print("PASS scoped offline queue, killed delta recovery and exact cursor replay")
+    mode="wire"
+    wire.compare(run)
+    run("--library","not-here","--crawl",code=1)
+    mode="zone-timeout"
+    run("--inspect-libraries",code=1)
+    mode="revoked"
+    assert len(json.loads(run("--inspect-libraries")))==2
+    mode="partial-index"
+    assert all(not z["indexed"] and z["count"] is None for z in json.loads(run("--inspect-libraries")))
+    run("--crawl",code=1)
+    for mode in ("bad-count","duplicate-zone","missing-owner","repeat-asset","no-master"):
+        run("--crawl",code=1)
+    for mode in ("repeat-folder","stale-folder","orphan"):
+        run("--list-albums",code=1)
+    print("PASS HTTPS library inventory, folder cursors and complete phase validation")
     mode = "echo"
     run("--list-libraries", code=1)
     for mode in ("write","conflict","foreign","partial","disconnect","mismatch","unconfirmed"):
