@@ -469,6 +469,9 @@ impl Library<'_, '_> {
                 .iter()
                 .any(|(key, v)| key.starts_with("location") && !v["value"].is_null())
             {
+                self.session.state["audits"][group] = json!({"asset":asset,"confirmed":true});
+                self.session.save()?;
+                self.session.result["captureTimeMs"] = json!(date);
                 self.session.result["locationPolls"] = json!(poll);
                 self.session.result["hasLocation"] = json!(true);
                 self.session.stage("location-observed");

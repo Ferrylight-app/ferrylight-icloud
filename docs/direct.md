@@ -332,14 +332,39 @@ remain fresh. No raw session data or transcripts are shipped. Every deployment
 run must supply mobile-installed.json bound to the archive, installed binary,
 revision and attempt. The consumer checks each stream separately, the two
 storage hosts, ordered HTTP observations, content hashes and unchanged files.
-These ten candidate observations alone cannot pass commands.mobile_cli.
+Ten primary cases and two additional probes (HTTP truncation and delayed MP4
+metadata) are mandatory. Their input hashes are pinned together with the
+reference source revision and local JAR digest. The public job checks the
+installed client against these reviewed synthetic expectations. That job
+alone cannot pass commands.mobile_cli.
 A comparison also requires a separately sourced reference run with the same
 case input. No private reference executable is included or run in public CI.
 
 The storage diagnostic checks setup.icloud.com and p00-setup.icloud.com.
 A discrepancy in the projected totals, category amounts, family amounts or
 flags fails the check. Catalog diagnostics report only known field names and
-types. Index statistics count repeated records across main, hidden and
+types. The mobile --albums and --people commands enumerate both private and
+shared databases before reading PrimarySync. They expose zone counts and
+distinguish JSON representation, declared wire types and reference targets.
+The album check reads one sample outside the index. Only an explicit
+NOT_FOUND for that ID counts as missing. A denied, empty, ambiguous or
+foreign response fails. This sample does not classify every unindexed item.
+No additional zones are crawled. Diagnostic counters exclude deleted records.
+Person links use provider metadata and perform no recognition.
+
+The installed probe requires one canonical JSON line for each operational
+command and checks each exit and stream. Terminal prompts go to stderr.
+Human help and the pre-network pipeline rejection have separate exact byte
+checks. The public report contains digests and sanitized route observations.
+Wire hosts, session prompts and JSON formatting are checked independently
+of content effects. The fixed HTTP 200 probe advertises 15 bytes and sends
+14. Both clients must fail at the index, with network status 5. The MP4
+probe uses the packaged pattern, one registration, a later change with the
+same ID and date, and an external synthetic tombstone. The JVM adapter uses
+a response stream ending in EOF and the installed client uses a loopback TLS
+socket. Only the latter tests the network stack.
+
+Index statistics count repeated records across main, hidden and
 deleted pages. Contract and operational queries retain strict ID checks.
 
 A private directory with exactly capture-epoch and one ferrylight-live-*.jpg

@@ -781,7 +781,7 @@ fn mobile_direct(args: &[String]) -> Option<ExitCode> {
         ["live-check", "--storage"] => vec!["storage-check"],
         ["live-check", "--relogin"] => vec!["relogin"],
         ["live-check", "--albums"] => vec!["album-check", "PrimarySync"],
-        ["live-check", "--people"] => vec!["people", "PrimarySync"],
+        ["live-check", "--people"] => vec!["people-check", "PrimarySync"],
         ["live-check", "--write-live", job, jpg, still, slot, mov, movie, "--confirm-write"] => {
             vec![
                 "upload-live",

@@ -171,7 +171,7 @@ impl Direct<'_> {
             first_cursor: None,
             diagnostic: match op {
                 "albums" | "album-check" => Some("albums"),
-                "people" => Some("people"),
+                "people" | "people-check" => Some("people"),
                 _ => None,
             },
         };
@@ -208,7 +208,26 @@ impl Direct<'_> {
                 }
                 Ok(())
             }
-            ("albums" | "album-check" | "people", []) => {
+            ("albums" | "album-check" | "people" | "people-check", []) => {
+                if matches!(op, "album-check" | "people-check") {
+                    lib.session.libraries()?;
+                    let listed = lib
+                        .session
+                        .result
+                        .as_object_mut()
+                        .ok_or(Failure)?
+                        .remove("libraries")
+                        .ok_or(Failure)?;
+                    let zones = array(&listed)?;
+                    check(
+                        zones
+                            .iter()
+                            .any(|z| z["database"] == "private" && z["name"] == zone.as_str()),
+                    )?;
+                    let private = zones.iter().filter(|z| z["database"] == "private").count();
+                    lib.session.result["zones"] =
+                        json!({"private":private,"shared":zones.len()-private});
+                }
                 lib.collection_pages(true, false, false)?;
                 if op == "album-check" {
                     lib.smart("ALL")?;
@@ -224,20 +243,29 @@ impl Direct<'_> {
                         .map(text)
                         .collect::<Result<HashSet<_>>>()?;
                     let mut counts = json!({});
+                    let mut sample = None;
                     for (album, members) in
                         lib.session.result["albums"].as_object().ok_or(Failure)?
                     {
                         let members = array(members)?;
                         let mut indexed = 0usize;
                         for item in members {
-                            indexed += usize::from(visible.contains(text(item)?));
+                            let name = text(item)?;
+                            if visible.contains(name) {
+                                indexed += 1;
+                            } else if sample.is_none() {
+                                sample = Some(name.to_owned());
+                            }
                         }
                         counts[album] =
                             json!({"indexed":indexed,"outsideIndex":members.len()-indexed});
                     }
+                    if let Some(name) = sample {
+                        lib.outside_index(&name)?;
+                    }
                     lib.session.result["visibility"] = counts;
                 }
-                let fields = if op != "people" {
+                let fields = if !matches!(op, "people" | "people-check") {
                     &["persons", "people", "memories"][..]
                 } else {
                     &["albums", "collections"][..]
@@ -247,8 +275,11 @@ impl Direct<'_> {
                     report.remove(*key);
                 }
                 lib.session.pending = false;
-                lib.session
-                    .stage(if op == "album-check" { "albums" } else { op });
+                lib.session.stage(match op {
+                    "album-check" => "albums",
+                    "people-check" => "people",
+                    _ => op,
+                });
                 Ok(())
             }
             ("live-check", []) => {
@@ -388,6 +419,30 @@ impl Library<'_, '_> {
         check(v["serverErrorCode"].is_null())?;
         Ok(v)
     }
+    // A diagnostic sample must never convert denied or incomplete reads into absence.
+    fn outside_index(&mut self, name: &str) -> Result<()> {
+        let v = self.post(
+            "records/lookup",
+            json!({"zoneID":self.z,"records":[{"recordName":name}]}),
+        )?;
+        let r = one(&v["records"])?;
+        check(r["recordName"] == name && (r.get("zoneID").is_none() || r["zoneID"] == self.z))?;
+        let state = if r["serverErrorCode"] == "NOT_FOUND" {
+            check(r.get("fields").is_none() && r.get("recordType").is_none())?;
+            "missing"
+        } else {
+            valid(r, &self.z)?;
+            check(r["recordType"] == "CPLAsset" && r["zoneID"] == self.z)?;
+            if r["deleted"] == true || flag(r, "isDeleted")? || flag(r, "isExpunged")? {
+                "deleted"
+            } else {
+                id(text(&field(r, "masterRef")["recordName"])?)?;
+                "present"
+            }
+        };
+        self.session.result["outsideIndexSample"] = json!(state);
+        Ok(())
+    }
     fn lookup(&mut self, names: &[&str]) -> Result<Vec<V>> {
         let req: Vec<_> = names.iter().map(|n| json!({"recordName":n})).collect();
         let v = self.post("records/lookup", json!({"zoneID":self.z,"records":req}))?;
@@ -412,6 +467,16 @@ impl Library<'_, '_> {
         } else {
             json!({"desiredRecordTypes":["CPLAsset"],"desiredKeys":["isExpunged"]})
         };
+        if catalog && self.diagnostic.is_some() {
+            req["desiredRecordTypes"]
+                .as_array_mut()
+                .ok_or(Failure)?
+                .extend(["CPLAsset", "CPLMaster"].map(V::from));
+            req["desiredKeys"]
+                .as_array_mut()
+                .ok_or(Failure)?
+                .extend(["masterRef", "assetDate"].map(V::from));
+        }
         if labels {
             req["desiredKeys"]
                 .as_array_mut()
@@ -486,15 +551,19 @@ impl Library<'_, '_> {
                             let mut types = BTreeMap::<String, usize>::new();
                             for row in rows.values() {
                                 let t = text(&row["recordType"])?;
+                                *types.entry(format!("records.{t}")).or_default() += 1;
                                 if !matches!(
                                     (kind, t),
-                                    ("albums", "CPLAlbum" | "CPLContainerRelation")
+                                    (_, "CPLAsset")
+                                        | ("albums", "CPLAlbum" | "CPLContainerRelation")
                                         | ("people", "CPLPerson" | "CPLFaceCrop" | "CPLMemory")
                                 ) {
                                     continue;
                                 }
                                 *types.entry(t.into()).or_default() += 1;
                                 for key in [
+                                    "masterRef",
+                                    "assetDate",
                                     "albumType",
                                     "containerId",
                                     "itemId",
@@ -515,6 +584,26 @@ impl Library<'_, '_> {
                                         V::Null => continue,
                                     };
                                     *types.entry(format!("{t}.{key}.{form}")).or_default() += 1;
+                                    let declared = match row["fields"][key]["type"].as_str() {
+                                        Some(
+                                            v @ ("REFERENCE" | "STRING" | "BYTES" | "INT64"
+                                            | "DOUBLE" | "TIMESTAMP" | "ASSETID"),
+                                        ) => v,
+                                        None => "unspecified",
+                                        _ => "other",
+                                    };
+                                    *types
+                                        .entry(format!("{t}.{key}.wire.{declared}"))
+                                        .or_default() += 1;
+                                    if let Some(target) = field(row, key)["recordName"].as_str() {
+                                        let ty = rows
+                                            .get(target)
+                                            .and_then(|r| r["recordType"].as_str())
+                                            .unwrap_or("unresolved");
+                                        *types
+                                            .entry(format!("{t}.{key}.target.{ty}"))
+                                            .or_default() += 1;
+                                    }
                                 }
                             }
                             self.session.result["fieldTypes"] = json!(types);

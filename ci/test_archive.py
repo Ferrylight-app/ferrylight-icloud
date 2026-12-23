@@ -28,6 +28,12 @@ def test(source, sha):
     paired=gate.decode((source/"mobile-installed.json").read_bytes())
     rows=mobile_evidence.validate(paired,direct)
     for name,evidence in rows.items():
+        try:
+            mobile_evidence.validate(dict(paired,cases={k:v for k,v in rows.items() if k!=name}),direct)
+        except ValueError:
+            pass
+        else:
+            raise RuntimeError("installed case omission accepted "+name)
         for key in ("code","stdout","stderr","server","files","input","effects","id"):
             fake={**evidence,key:dict(code=7,server=evidence["server"][:-1] or [["unexpected"]],id="bad").get(key,"a"*64)}
             try:

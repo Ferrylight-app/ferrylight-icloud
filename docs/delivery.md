@@ -179,7 +179,7 @@ recipient. The underlying expired profile still exits 1 after successful mail.
 These observations alone cannot establish reference parity. The reference
 uses another vault and interactive text output, while Direct uses Linux
 Secret Service and JSON. Do not copy reference fixtures into the supplemental
-reports or count the ten candidate checks as ten paired passes.
+reports or count the candidate checks as ten paired passes.
 
 With console reauthentication, --webui-api adds one loopback approval
 before the terminal exchange. Origin, Host and CSRF must match. The browser
@@ -210,7 +210,7 @@ Their in-memory unit controls cannot contribute to the installed count.
 ### Paired evidence limits
 
 See [Direct diagnostics](direct.md#deterministic-mobile-diagnostics) for the
-installed observer. The ten generated cases require a fresh mobile-installed.json
+installed observer. The ten primary cases and two fault and timing probes require a fresh mobile-installed.json
 even when the private comparison job is unavailable. The public workflow
 checks raw candidate stream hashes, the file manifest, exact service trace
 and simulated server state. Identical inputs alone are insufficient.

@@ -5,10 +5,30 @@ from delivery import require
 
 # SHA-256 of exact public CLI stdout, independently checked against the
 # synthetic fields by the producer. No serialized results are replayed.
+SOURCE="6cc05a48c0224d1d80d6fbcc3aee131a13fba2af"
+REFERENCE_SHA256="184e3809ce69ebdcb13653c81006c86ed8845ae87f9dfb9d97d96dab45672dee"
+# The local adapter ran these exact inputs. This pin cannot prove a JVM run in CI.
+INPUTS = {
+    "storage": "088b50d80088c3f6b5fae335f16f6bc39894166595f7f87befe8197bb30c757a",
+    "albums": "0c07f2a68adebf1d1fca6f8e5c5dc47e66c4f25b351329b025e491c1a2dde9ce",
+    "people": "e72badb2863f22e9f434255bbb90cad7621b605faf547c46aecd04bd4308eade",
+    "summary": "6101e8d47b4edb66aa1fd5d470668e5d5fd00344321fbda03a6455fe2e7ee58e",
+    "shape": "9ae76fa1f2bde827fd0cca65f248b1006bfe3de388cdab4a945b2f86a9e4b76c",
+    "cut": "8f8d510e3cce8ac2dea3b484c81903dc3363c2d4918cb30d9043b5e9bf478fa0",
+    "late-video": "2209c154d6ae7458a9a76b2f6c0dec03a0f314387487a0bb22e2e811724851c9",
+    "transport": "1ed9ff0270821f258d330323625ba53945e2f191967022080ce31936bb93f8a6",
+    "write-metadata": "150e7ba8accca535605749cbc8955d0ee2717ecefe2464b8c1366e40391c02eb",
+    "help": "de61b9f403b4a78111416d86c5771cc4bbacdd6543ba211628a848660f6fd226",
+    "terminal": "4522147fc85f34e5151cf75ada4870bc713907e38c09a55f2c01e3b4d09eaeb0",
+    "pipeline": "10516fd98ae72f49e0ff0493122f7d250538e289aab27ae4cf447aacce8928b1"
+}
+
 OUTPUT = {
+    "cut": "4e9e3854db7f9651ce07722a4baf8058ec9079fa793a974c597953d13cf9dee6",
+    "late-video": "cf7e096052243d682b9a0576329185faa81844009355267bbdb3533643014d05",
     "storage": "bb77b609b3e3009aa869d80b40756dde655d6f6a12f1d896d072c80df7c63f79",
-    "albums": "62a1573c7b9ece64a85bee57c51a5e27377be4fb439d9aada96eeb3fd851733f",
-    "people": "c77100cf80d3fd9ebe303454e63b3c0ca35437cd7b0b1ba5a0281a58c7239177",
+    "albums": "63272e35fef85e4fec702ba3596649ddc944f25900670169462b1380c8d6cdb7",
+    "people": "f0d2d46592457c9d37471f00f3023b4ae3f925d0eeccc678fa382993fe8f2a7a",
     "summary": "217b8b48698b23ee87e09ccc6d273aa0c850afdb7916c9e4f4fa62f11897e89a",
     "shape": "d727421fe1a8d7b7dbf2698ac535b866a31961cc4ebb443e41e0c54c5f35d68e",
     "transport": "bac42ea1fd5e26609bfcfd117af216bed0e3ca363faaf68d4b9eab0d93e0d3e0",
@@ -35,9 +55,13 @@ def routes():
     query,lookup,delta=data("records/query"),data("records/lookup"),data("changes/zone")
     transfer=[quota,query,put("createUploadUrl"),["POST","p99-icloud.icloud-content.com","/blob",200]]
     check=[lookup,media(200),lookup]
+    zones=[validate,data("zones/list"),["POST",cloud,db.replace("/private/","/shared/")+"zones/list",200]]
     return {
+        "cut":[validate,query],
+        "late-video":[validate]+transfer+[put("putAsset"),lookup,["GET","p99-icloud.icloud-content.com","/movie",200],lookup,
+                                        validate]+[delta,lookup,lookup]*2+[validate,delta,lookup],
         "storage":[validate,quota,call("storageUsageInfo",host="p00-setup.icloud.com")],
-        "albums":[validate,delta,query,query],"people":[validate,delta],
+        "albums":zones+[delta,query,query,lookup],"people":zones+[delta],
         "summary":[validate,data("zones/list"),["POST",cloud,db.replace("/private/","/shared/")+"zones/list",200]]
                   +[query]*6+[lookup,lookup,media(206),media(200),delta,delta],
         "shape":[validate,query],"transport":[validate,data("records/query",503)],
@@ -50,23 +74,32 @@ def routes():
 
 
 def validate(report,direct):
-    from mobile_dataset import FILE, EPOCH, CASES, dataset, digest, picture, sha
+    from mobile_dataset import media, EPOCH, CASES, dataset, digest, sha
     metadata={k:direct[k] for k in ("revision","run","attempt","archive","program")}
     rows=report["cases"]
     require(report==dict(metadata,cases=rows) and set(rows)==set(CASES)==set(OUTPUT))
     require(OUTPUT["help"]==sha(Path("src/bin/mobile-help.txt").read_bytes()))
     ids=set()
     server=routes()
-    media=sha(picture())
-    files=digest({"media/"+FILE:media,"media/capture-epoch":sha(str(EPOCH).encode())})
+    require(set(INPUTS)==set(rows))
+    require(digest([SOURCE,REFERENCE_SHA256,INPUTS])=="afaa3bc3d071ce61d63aa1ec8d0349e04c004d845de70d84cf88f83d4e1ebedb")
     for name,row in rows.items():
         key=row["id"]
         require(re.fullmatch("[a-f0-9]{32}",key) and key not in ids)
         ids.add(key)
-        effect=dict(transfers=[media,media],commits=2,removed=True) if name=="write-metadata" else {}
+        filename,payload=media(name)
+        h=sha(payload)
+        files=digest({"media/"+filename:h,"media/capture-epoch":sha(str(EPOCH).encode())})
+        require(INPUTS[name]==digest(dataset(name)))
+        effect={
+            "write-metadata":dict(transfers=[h,h],commits=2,removed=True),
+            "albums":dict(missing=1),
+            "late-video":dict(transfers=[h],commits=1,located=True,removed=True),
+            "cut":dict(body=sha(b'{"records":[]}'),sent=14,declared=15),
+        }.get(name,{})
         err={"pipeline":b"An interactive terminal is required for hidden password and 2FA input.\n",
              "terminal":b"Apple ID: \nPassword: \n"}.get(name,b"")
-        code={"shape":3,"transport":5,"pipeline":2}.get(name,0)
+        code={"cut":5,"shape":3,"transport":5,"pipeline":2}.get(name,0)
         expected=dict(id=key,input=digest(dataset(name)),code=code,stdout=OUTPUT[name],stderr=sha(err),
                       server=server[name],files=files,effects=digest(effect))
         if digest(row)!=digest(expected):

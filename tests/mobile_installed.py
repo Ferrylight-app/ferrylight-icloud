@@ -7,8 +7,9 @@ import select
 import subprocess
 import tempfile
 import termios
+import time
 from pathlib import Path
-from mobile_dataset import CASES, FILE, EPOCH, dataset, digest, picture, sha
+from mobile_dataset import CASES, media, EPOCH, dataset, digest, picture, sha
 
 
 def probe(exe, ca, port, user, password, start, observe, confidential):
@@ -22,8 +23,9 @@ def probe(exe, ca, port, user, password, start, observe, confidential):
             root=Path(tmp)
             folder=root/"media"
             folder.mkdir(mode=0o700)
-            source=folder/FILE
-            source.write_bytes(picture())
+            filename,payload=media(name)
+            source=folder/filename
+            source.write_bytes(payload)
             (folder/"capture-epoch").write_text(str(EPOCH))
             for path in folder.iterdir():
                 os.utime(path,(EPOCH,EPOCH))
@@ -40,6 +42,14 @@ def probe(exe, ca, port, user, password, start, observe, confidential):
                 before=invoke(["session","login"],(user+"\n"+password+"\n").encode())
                 assert before.returncode==0 and not before.stderr and json.loads(before.stdout)["authenticated"]
                 confidential(before.stdout)
+            if name in ("albums","people"):
+                for fault in (["absent","denied","foreign","wrong-id","ambiguous"] if name=="albums" else ["absent"]):
+                    start(dict(model,fault=fault),{})
+                    bad=invoke(args)
+                    confidential(bad.stdout+bad.stderr)
+                    assert bad.returncode==1 and not bad.stderr and not json.loads(bad.stdout)["ok"]
+                    assert observe()[-1][2].endswith("/zones/list" if fault=="absent" else "/records/lookup")
+                    assert files()==initial
             start(model,state)
             if not active:
                 p=subprocess.run([exe,"--mobile",*args],env=env,input=b"WRITE\n" if name=="pipeline" else b"",
@@ -70,6 +80,24 @@ def probe(exe, ca, port, user, password, start, observe, confidential):
                     os.close(slave)
                 restored=invoke(["session","status"])
                 assert not restored.returncode and not restored.stderr and json.loads(restored.stdout)["authenticated"]
+            elif name=="late-video":
+                job="af529923-3683-8124-a38e-b823ee037231"
+                sent=invoke(["live-check","--write",filename,job,sha(payload),"--confirm-write"],cwd=folder)
+                assert sent.returncode==0 and not sent.stderr
+                confidential(sent.stdout)
+                uploaded=json.loads(sent.stdout)
+                assert uploaded["asset"]=="up" and uploaded["master"]=="um" and not uploaded["duplicate"]
+                assert uploaded["bytes"]==len(payload) and state==dict(transfers=[sha(payload)],commits=1)
+                began=time.monotonic()
+                p=invoke(["live-check","--observe-location",job])
+                assert p.returncode==0 and time.monotonic()-began>=10
+                late=json.loads(p.stdout)
+                assert late["locationPolls"]==1 and late["hasLocation"] and late["captureTimeMs"]==1000*EPOCH
+                clean=invoke(["live-check","--observe-cleanup",job])
+                assert clean.returncode==0 and not clean.stderr and json.loads(clean.stdout)["stage"]=="cleanup-observed"
+                confidential(clean.stdout)
+                assert state==dict(transfers=[sha(payload)],commits=1,located=True,removed=True)
+                p.stdout=sent.stdout+p.stdout+clean.stdout
             elif name=="write-metadata":
                 marker=folder/"capture-epoch"
                 marker.write_text(str(EPOCH+1))
@@ -86,26 +114,42 @@ def probe(exe, ca, port, user, password, start, observe, confidential):
                 assert clean.returncode==0 and not clean.stderr and json.loads(clean.stdout)["stage"]=="cleanup-observed"
                 assert state==dict(transfers=[sha(picture())]*2,commits=2,removed=True)
             else:
-                p=invoke(["contract-check","--session",profile] if name in ("shape","transport") else args)
+                p=invoke(["contract-check","--session",profile] if name in ("shape","transport","cut") else args)
             confidential(p.stdout+p.stderr)
             assert all(x.encode() not in p.stdout+p.stderr for x in (user,password,profile))
             assert files()==initial
-            assert p.returncode=={"shape":3,"transport":5,"pipeline":2}.get(name,0),(name,p.returncode)
+            assert p.returncode=={"shape":3,"cut":5,"transport":5,"pipeline":2}.get(name,0),(name,p.returncode)
             if active:
-                result=json.loads(p.stdout)
+                lines=p.stdout.splitlines(keepends=True)
+                assert len(lines)==(3 if name=="late-video" else 1)
+                for line in lines:
+                    assert line==(json.dumps(json.loads(line),separators=(",",":"),sort_keys=True)+"\n").encode()
+                result=json.loads(lines[0])
+                if name in ("albums","people"):
+                    assert result["zones"]==dict(private=1,shared=0)
+                    assert result["fieldTypes"]["CPLAsset.masterRef.target.CPLMaster"]==1
+                    assert result["fieldTypes"]["records.CPLMaster"]==1
                 if name=="storage":
                     assert result["verifiedEndpoints"]==2 and result["used"]==42 and result["familyBytes"]==[42]
                 elif name=="albums":
+                    assert state==dict(missing=1) and result["outsideIndexSample"]=="missing"
                     assert result["albums"]=={"album":["first","missing"]}
                     assert result["visibility"]=={"album":dict(indexed=1,outsideIndex=1)}
                     assert result["fieldTypes"]["CPLContainerRelation.itemId.string"]==2
                 elif name=="people":
+                    assert result["fieldTypes"]["CPLPerson.manualSortOrder.wire.INT64"]==1
+                    assert result["fieldTypes"]["CPLFaceCrop.personRef.wire.REFERENCE"]==1
+                    assert result["fieldTypes"]["CPLFaceCrop.personRef.target.CPLPerson"]==1
                     assert result["people"]=={"person":["crop"]}
                     assert result["fieldTypes"]["CPLFaceCrop.personRef.object"]==1
                 elif name=="summary":
                     assert result["snapshot"]==3 and result["indexSummary"]["duplicateIds"]==2 and result["thumbnail"]["sha256"]==sha(picture())
-                elif name in ("shape","transport"):
-                    assert result["exitCode"]==p.returncode
+                elif name in ("shape","transport","cut"):
+                    assert result["exitCode"]==p.returncode and result["step"]=="index"
+                    assert result["status"]==("contract_broken" if name=="shape" else "network")
+                    assert result["reason"]=={"shape":"CloudKit records are missing","transport":"CloudKit (HTTP 503)",
+                                              "cut":"transport unavailable"}[name]
+                    assert isinstance(result["shape"],list)
                 if name!="terminal":
                     assert not p.stderr
             trace=observe()

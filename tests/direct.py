@@ -137,7 +137,7 @@ class Peer(BaseHTTPRequestHandler):
         self.send_response(status)
         for key, val in headers.items():
             self.send_header(key, val)
-        cut=mode=="probe-cut" and self.path.split("?")[0].endswith("/query")
+        cut=(mode=="probe-cut" or mobile_model is not None and mobile_model["case"]=="cut") and self.path.split("?")[0].endswith("/query")
         self.send_header("Content-Length", str(len(raw)+int(cut)))
         if cut:
             self.close_connection=True
@@ -1240,14 +1240,14 @@ with tempfile.TemporaryDirectory() as tmp:
     assert flags==dict(isHidden=0,isDeleted=0)
     common={"codeAccepted","authenticated","ok","stage"}
     report=run("mobile-albums",["live-check","--albums"],0,"albums")
-    witness("mobile-albums",sorted(common|{"visibility","fieldTypes","albums","collections","reset"}),sorted(report))
-    assert set(report)==common|{"visibility","fieldTypes","albums","collections","reset"} and report["albums"][album]==[subject,record]
+    witness("mobile-albums",sorted(common|{"zones","visibility","fieldTypes","albums","collections","reset"}),sorted(report))
+    assert set(report)==common|{"zones","visibility","fieldTypes","albums","collections","reset"} and report["albums"][album]==[subject,record]
     assert report["visibility"]=={album:dict(indexed=2,outsideIndex=0)}
     profiles("installed-albums",["--list-albums","--library",zone,"-u",profile],0,[dict(first,albums=report["albums"],collections=report["collections"])],progress)
     witness("installed-albums",profile_runs[-1][3],sha((json.dumps(dict(first,albums=report["albums"],collections=report["collections"]),separators=(",",":"))+"\n").encode()))
     report=run("mobile-people",["live-check","--people"],0,"people")
-    witness("mobile-people",sorted(common|{"fieldTypes","persons","people","memories","reset"}),sorted(report))
-    assert set(report)==common|{"fieldTypes","persons","people","memories","reset"} and report["people"][person]==sorted([face,extra])
+    witness("mobile-people",sorted(common|{"zones","fieldTypes","persons","people","memories","reset"}),sorted(report))
+    assert set(report)==common|{"zones","fieldTypes","persons","people","memories","reset"} and report["people"][person]==sorted([face,extra])
     probe=["contract-check","--session",profile]
     run("mobile-offset",["live-check"],1,"seek",behavior="probe-offset")
     for phase in ("live","live-repeat"):
