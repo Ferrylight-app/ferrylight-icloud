@@ -108,3 +108,15 @@ fn malformed_and_ambiguous_manifests() {
         Err("Limit".into())
     );
 }
+
+#[test]
+fn resume_binary_fixture_without_disk_access() {
+    let mut m: Value = serde_json::from_str(DATA).unwrap();
+    let args = ["--library", "SharedSync-test", "--id", "a"];
+    m["partial"] = json!([97]);
+    m["responses"].as_array_mut().unwrap().remove(0);
+    m["responses"][0]["body"] = json!([98, 99]);
+    assert_eq!(run(&args, &m.to_string()).unwrap(), json!({"verified":3}));
+    m["partial"] = json!([256]);
+    assert_eq!(run(&args, &m.to_string()), Err("Invalid".into()));
+}

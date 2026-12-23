@@ -26,46 +26,56 @@ fn verify(expected: &Resource, data: &[u8]) -> Result<(), Error> {
 pub fn download(
     expected: &Resource,
     mut part: Vec<u8>,
+    fetch: impl FnMut(usize) -> Result<Reply, Error>,
+    cancelled: impl FnMut() -> bool,
+) -> Result<Vec<u8>, Error> {
+    resume(expected, &mut part, fetch, cancelled)?;
+    Ok(part)
+}
+
+/// Resume a partial buffer after interruption. Only Ok guarantees the buffer is verified.
+/// Keep partials private and keyed by account, zone and expected digest. A failed hash clears the buffer.
+pub fn resume(
+    expected: &Resource,
+    part: &mut Vec<u8>,
     mut fetch: impl FnMut(usize) -> Result<Reply, Error>,
     mut cancelled: impl FnMut() -> bool,
-) -> Result<Vec<u8>, Error> {
+) -> Result<(), Error> {
     if expected.size > 16 * 1024 * 1024 {
         return Err(Error::Limit);
     }
     if part.len() > expected.size {
         return Err(Error::Range);
     }
-    for _ in 0..64 {
+    for attempt in 0..=64 {
         if cancelled() {
             return Err(Error::Cancelled);
         }
         if part.len() == expected.size {
-            verify(expected, &part)?;
-            return Ok(part);
+            return verify(expected, part).inspect_err(|_| part.clear());
+        }
+        if attempt == 64 {
+            return Err(Error::Limit);
         }
         let reply = fetch(part.len())?;
         match reply.status {
-            200 if reply.offset == 0 => part.clear(),
+            200 if reply.offset == 0 => (),
             206 if reply.offset == part.len() => (),
             200 | 206 | 416 => return Err(Error::Range),
             code => status(code)?,
         }
         if reply.total != expected.size
             || reply.bytes.is_empty()
-            || reply.bytes.len() > expected.size - part.len()
+            || reply.bytes.len() > expected.size - reply.offset
         {
             return Err(Error::Range);
         }
+        if reply.status == 200 {
+            part.clear();
+        }
         part.extend(reply.bytes);
     }
-    if cancelled() {
-        return Err(Error::Cancelled);
-    }
-    if part.len() != expected.size {
-        return Err(Error::Limit);
-    }
-    verify(expected, &part)?;
-    Ok(part)
+    Err(Error::Limit)
 }
 
 fn safe(name: &str) -> bool {

@@ -37,7 +37,9 @@ Output is JSON. A failure returns status 1 and a fixed diagnostic on stderr. No 
   live-original, live-adjusted, live-medium and live-thumb. Videos support original, medium and thumb.
   Live adjusted selects the asset medium video when present and otherwise the original companion.
   `--dry-run` returns the planned size without consuming the transport.
-* `responses` supplies scripted replies with `status`, byte `offset`, `total` and UTF-8 `body`.
+* `responses` supplies scripted replies with `status`, byte `offset`, `total` and `body` (UTF-8 string or byte array).
+  Optional top-level `partial` in the same format seeds a resumed download. Use transfer::resume to retain
+  an incomplete buffer after transport failure. A failed checksum clears the buffer.
   Rust callers can inject arbitrary bytes and a partial buffer via transfer::download.
   A 206 must match the next byte. A 200 restarts at zero. No redirects. Maximum 64 replies and 16 MiB per file.
   A matching size and SHA-256 are required before publication. This proves consistency with the manifest.

@@ -3,18 +3,29 @@ use ferrylight_icloud::{
     upload::{send, Manifest, Receipt, Slot, Transport},
 };
 
+use sha2::{Digest, Sha256};
+
 #[derive(Default)]
 struct Mock {
     data: Vec<Vec<u8>>,
-    committed: bool,
+    committed: Option<Manifest>,
+    reservation: Option<Manifest>,
     uncertain: bool,
     calls: usize,
 }
 impl Transport for Mock {
     fn reserve(&mut self, manifest: &Manifest) -> Result<Slot, Error> {
-        if self.committed {
-            return Ok(Slot::Complete(manifest.clone()));
+        if let Some(stored) = &self.committed {
+            return Ok(Slot::Complete(stored.clone()));
         }
+        if self
+            .reservation
+            .as_ref()
+            .is_some_and(|prior| prior != manifest)
+        {
+            return Err(Error::Scope);
+        }
+        self.reservation = Some(manifest.clone());
         self.data.resize(manifest.parts.len(), Vec::new());
         Ok(Slot::Pending(self.data.iter().map(Vec::len).collect()))
     }
@@ -27,14 +38,22 @@ impl Transport for Mock {
     }
     fn commit(&mut self, manifest: &Manifest) -> Result<Manifest, Error> {
         self.calls += 1;
-        self.committed = true;
+        let actual: Vec<_> = self
+            .data
+            .iter()
+            .map(|b| (b.len(), Sha256::digest(b).into()))
+            .collect();
+        if self.reservation.as_ref() != Some(manifest) || actual != manifest.parts {
+            return Err(Error::Integrity);
+        }
+        self.committed = Some(manifest.clone());
         if self.uncertain {
             return Err(Error::Retry);
         }
         Ok(manifest.clone())
     }
-    fn lookup(&mut self, manifest: &Manifest) -> Result<Option<Manifest>, Error> {
-        Ok(self.committed.then(|| manifest.clone()))
+    fn lookup(&mut self, _: &Manifest) -> Result<Option<Manifest>, Error> {
+        Ok(self.committed.clone())
     }
 }
 #[test]
@@ -54,6 +73,10 @@ fn paired_upload_resume_and_uncertain_commit() {
         Err(Error::Cancelled)
     );
     assert_eq!(transport.data[0].len(), 65536);
+    assert_eq!(
+        send(&mut transport, "other", "zone", &parts, || false),
+        Err(Error::Scope)
+    );
     assert_eq!(transport.calls, 0);
     assert_eq!(
         send(&mut transport, "owner", "zone", &parts, || false),
@@ -147,4 +170,17 @@ fn quota_denial_and_expiry_abort_before_commit() {
         send(&mut Denied(false), "owner", "zone", &[b"x"], || false),
         Err(Error::Expired)
     );
+}
+
+#[test]
+fn corrupt_partial_cannot_commit() {
+    let mut transport = Mock {
+        data: vec![vec![0]],
+        ..Mock::default()
+    };
+    assert_eq!(
+        send(&mut transport, "owner", "zone", &[b"abc"], || false),
+        Err(Error::Integrity)
+    );
+    assert!(transport.committed.is_none());
 }

@@ -17,6 +17,17 @@ fn number(v: &Value) -> Result<usize, Error> {
         .ok_or(Error::Invalid)
 }
 
+fn payload(v: &Value) -> Result<Vec<u8>, Error> {
+    match v {
+        Value::String(s) => Ok(s.as_bytes().to_vec()),
+        Value::Array(values) => values
+            .iter()
+            .map(|n| u8::try_from(number(n)?).map_err(|_| Error::Invalid))
+            .collect(),
+        _ => Err(Error::Invalid),
+    }
+}
+
 fn run() -> Result<Value, Error> {
     let mut flags = BTreeMap::new();
     let mut args = std::env::args_os().skip(1);
@@ -102,18 +113,18 @@ fn run() -> Result<Value, Error> {
     let mut replies = input["responses"].as_array().ok_or(Error::Invalid)?.iter();
     let data = download(
         &resource,
-        Vec::new(),
+        input
+            .get("partial")
+            .map(payload)
+            .transpose()?
+            .unwrap_or_default(),
         |_| {
             let r = replies.next().ok_or(Error::Retry)?;
             Ok(Reply {
                 status: r["status"].as_u64().ok_or(Error::Invalid)?,
                 offset: number(&r["offset"])?,
                 total: number(&r["total"])?,
-                bytes: r["body"]
-                    .as_str()
-                    .ok_or(Error::Invalid)?
-                    .as_bytes()
-                    .to_vec(),
+                bytes: payload(&r["body"])?,
             })
         },
         || false,

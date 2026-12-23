@@ -154,3 +154,51 @@ fn refusal_limits_and_cancellation_during_transfer() {
         Err(Error::Io)
     );
 }
+
+#[test]
+fn reconnect_preserves_only_valid_ranges() {
+    use ferrylight_icloud::transfer::resume;
+    let r = resource();
+    let mut buffer = Vec::new();
+    assert_eq!(
+        resume(
+            &r,
+            &mut buffer,
+            |offset| if offset == 0 {
+                Ok(reply(200, 0, b"a"))
+            } else {
+                Err(Error::Io)
+            },
+            || false
+        ),
+        Err(Error::Io)
+    );
+    assert_eq!(buffer, b"a");
+    assert_eq!(
+        resume(
+            &r,
+            &mut buffer,
+            |_| Ok(reply(200, 0, b"oversize")),
+            || false
+        ),
+        Err(Error::Range)
+    );
+    assert_eq!(buffer, b"a");
+    resume(
+        &r,
+        &mut buffer,
+        |offset| {
+            assert_eq!(offset, 1);
+            Ok(reply(206, 1, b"bc"))
+        },
+        || false,
+    )
+    .unwrap();
+    assert_eq!(buffer, b"abc");
+    buffer[1] = 0;
+    assert_eq!(
+        resume(&r, &mut buffer, |_| panic!(), || false),
+        Err(Error::Integrity)
+    );
+    assert!(buffer.is_empty());
+}
