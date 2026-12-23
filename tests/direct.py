@@ -15,7 +15,8 @@ import threading
 import urllib.parse
 import uuid
 
-if not __debug__ or os.getenv("FERRYLIGHT_TEST_VAULT") != "disposable":
+android = sys.argv[1]=="--emulator"
+if not __debug__ or not android and os.getenv("FERRYLIGHT_TEST_VAULT") != "disposable":
     sys.exit("Requires disposable Secret Service")
 exe = Path(sys.argv[1]).resolve()
 sys.path.extend(map(str, Path(os.environ["FL_SRP_WHEELS"]).glob("*.whl")))
@@ -77,7 +78,11 @@ class Peer(BaseHTTPRequestHandler):
             self.send_header(key, val)
         self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
-        self.wfile.write(raw)
+        try:
+            self.wfile.write(raw)
+        except (BrokenPipeError,ConnectionResetError,ssl.SSLEOFError):
+            if mode != "bad-range":
+                raise
 
     def serve(self):
         global token, cookie, trust, flow, verifier, trusted, favorite, restored
@@ -121,7 +126,7 @@ class Peer(BaseHTTPRequestHandler):
                 trusted = mode in ("trusted","vector")
                 return self.send(200 if trusted else 409, **{"X-Apple-ID-Account-Country":"US","X-Apple-Session-Token":token})
             if path.endswith("/2sv/trust"):
-                if mode == "deny":
+                if mode == "deny" or android and not any(e[3].endswith("/2sv/trust") for e in events):
                     return self.send(403)
                 trusted = mode != "pending"
                 return self.send(200, **{"X-Apple-TwoSV-Trust-Token":trust})
@@ -154,6 +159,8 @@ class Peer(BaseHTTPRequestHandler):
                     return
                 assert self.headers["Range"]=="bytes=65536-"
                 ranges.append([case,65536])
+                if mode=="restart-video":
+                    return self.send(200,video)
                 offset=65535 if mode=="bad-range" else 65536
                 return self.send(206,video[65536:],**{"Content-Range":f"bytes {offset}-{len(video)-1}/{len(video)}"})
             assert self.path == "/media?sig="+flow
@@ -236,7 +243,15 @@ class Peer(BaseHTTPRequestHandler):
                 change=op["record"]
                 name=change["recordName"]
                 assert op["operationType"]=="update" and change["recordChangeTag"]==tag
+                assert data["zoneID"]==scope and data["atomic"] is True
                 if name==trash:
+                    if mode=="restore-conflict":
+                        return self.send(409)
+                    if mode in ("wrong-zone","ambiguous"):
+                        reply=dict(recordName=name,recordType="CPLAsset",recordChangeTag=tag+"x",fields={})
+                        if mode=="wrong-zone":
+                            reply["zoneID"]=dict(scope,zoneName=rnd())
+                        return self.send(200,dict(records=[reply]))
                     assert change["fields"]=={"isDeleted":{"value":0}} and not restored
                     writes.append([case,"CPLAsset","isDeleted",0])
                     restored=True
@@ -250,7 +265,7 @@ class Peer(BaseHTTPRequestHandler):
                 assert path.endswith("/lookup")
                 item,=data["records"]
                 name=item["recordName"]
-            if mode in ("media","cut","bad-range","resume"):
+            if mode in ("media","cut","bad-range","resume","restart-video"):
                 row=entry(record,"CPLMaster",resOriginalRes=dict(size=len(payload),downloadURL="https://"+cdn+"/media?sig="+flow),
                           resOriginalVidComplRes=dict(size=len(video),downloadURL="https://"+cdn+"/video?sig="+flow))
             else:
@@ -259,6 +274,8 @@ class Peer(BaseHTTPRequestHandler):
                           isFavorite=int(name==record and favorite),isExpunged=0,isHidden=0)
                 if (name==trash and restored) or (name==record and favorite):
                     row["recordChangeTag"]=tag+"x"
+            if path.endswith("/modify") and name==trash:
+                del row["zoneID"],row["fields"]["isDeleted"]
             return self.send(200,{"records":[row]})
         assert host == setup and path.startswith("/setup/ws/1/")
         headers = {}
@@ -275,6 +292,9 @@ class Peer(BaseHTTPRequestHandler):
                 headers = {"Set-Cookie":"X-APPLE-WEBAUTH-TOKEN="+cookie+"; Domain=.icloud.com; Path=/; Secure; HttpOnly",
                            "X-Apple-Session-Token":token}
         else:
+            if path.endswith("/validate") and cookie is None:
+                assert self.headers["Cookie"]=="X-APPLE-WEBAUTH-TOKEN="+revoked[0]
+                return self.send(401)
             if mode == "invalidated":
                 assert not good and self.headers.get("Cookie") == "X-APPLE-WEBAUTH-TOKEN="+previous
                 return self.send(401)
@@ -283,6 +303,9 @@ class Peer(BaseHTTPRequestHandler):
                 assert data == {"trustBrowser":False,"allBrowsers":False}
                 if mode == "timeout":
                     return self.send(503)
+                if mode=="no-op":
+                    return self.send(200)
+                revoked[:]=[cookie]
                 cookie = token = None
                 return self.send(200)
             if path.endswith("/storageUsageInfo"):
@@ -307,12 +330,12 @@ class Peer(BaseHTTPRequestHandler):
 
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
-    bus = os.environ["DBUS_SESSION_BUS_ADDRESS"]
+    bus = "unix:path=unused" if android else os.environ["DBUS_SESSION_BUS_ADDRESS"]
     assert bus.startswith("unix:path=")
     alias = root/"test-bus"
     ca, key = root/"local.pem", root/"key"
     subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","1","-subj","/CN=localhost",
-                    "-addext","subjectAltName=IP:127.0.0.1","-keyout",key,"-out",ca], check=True, capture_output=True)
+                    "-addext","basicConstraints=critical,CA:FALSE","-addext","subjectAltName=IP:127.0.0.1","-keyout",key,"-out",ca], check=True, capture_output=True)
     server = HTTPServer(("127.0.0.1",0),Peer)
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.minimum_version = ssl.TLSVersion.TLSv1_3
@@ -320,7 +343,30 @@ with tempfile.TemporaryDirectory() as tmp:
     server.socket = tls.wrap_socket(server.socket,server_side=True)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     profile, favorite = rnd(), False
+    revoked=[]
+    outcomes=[]
     new, received, committed = str(uuid.uuid4()), [], {}
+    if android:
+        import time
+        case,mode=rnd(),"android"
+        out=Path(sys.argv[2])
+        (out/"local.json").write_text(json.dumps(dict(profile=profile,user=user,password=password,code=code,
+            port=server.server_port,ca=ca.read_text(),record=record,removed=removed,tag=tag,used=used)))
+        (out.parent/"port").write_text(str(server.server_port))
+        for _ in range(1200):
+            if (out.parent/"done").exists():
+                break
+            time.sleep(1)
+        server.shutdown()
+        assert not errors and token and cookie and trusted
+        start=["init","complete","accountLogin"]
+        assert [e[3].split("/")[-1] for e in events]==start+start+["securitycode","trust"]+start+[
+            "securitycode","trust","accountLogin","validate","zone","lookup","validate","zone","lookup",
+            "validate","validate","storageUsageInfo","validate","zone","zone","lookup"]
+        assert [e[-1] for e in events if e[3].endswith("/trust")]==[403,200]
+        assert [x[1] for x in observed]==[None,None,sha(tokens[0].encode()),sha(tokens[1].encode())]
+        print("PASS Android direct HTTPS and Keystore restart with UniFFI")
+        sys.exit(0)
     fixture = subprocess.run([exe,"--mobile","fixtures","sample"],cwd=root,capture_output=True,check=True)
     photo = (root/"sample"/fixture.stdout.decode().strip()).read_bytes()
     shutil.rmtree(root/"sample")
@@ -333,17 +379,30 @@ with tempfile.TemporaryDirectory() as tmp:
         global case, mode
         case, mode = rnd(), behavior
         env = os.environ.copy()
+        env["PATH"]="/nonexistent"
         if mode == "disconnected":
             env["DBUS_SESSION_BUS_ADDRESS"] = "unix:path="+str(root/"absent")
         elif mode == "lost-store":
             alias.symlink_to(bus.split(",",1)[0].split("=",1)[1])
             env["DBUS_SESSION_BUS_ADDRESS"] = "unix:path="+str(alias)
+        if name=="closed-output":
+            r,w=os.pipe()
+            os.close(r)
+            with os.fdopen(w,"wb") as stream:
+                p=subprocess.run([exe,"direct","--local-ca",ca,"--port",str(server.server_port),account,*args],
+                    env=env,cwd=root,stdin=subprocess.DEVNULL,stdout=stream,stderr=subprocess.PIPE,timeout=20)
+            assert not errors and not p.stderr and p.returncode==1
+            cases.append([case,name,p.returncode,None,None,None])
+            files.append([case, sorted(sha(x.read_bytes()) for x in root.iterdir() if x not in (ca,key))])
+            return
         p = subprocess.run([exe,"direct","--local-ca",ca,"--port",str(server.server_port),account,*args],
                            env=env,
                            cwd=root, input=stdin.encode(), capture_output=True, timeout=20)
         assert not errors and not p.stderr and all(s.encode() not in p.stdout for s in (user,password,code,flow,trust,label,*tokens,token or "-",cookie or "-") if s != "-"), name
         confidential(p.stdout+p.stderr)
         reply = json.loads(p.stdout)
+        if "localCleared" in reply:
+            outcomes.append([case,reply["localCleared"],reply["remote"]])
         if args[0]=="login" and not expected:
             stored=subprocess.run(["secret-tool","lookup","application","ferrylight-direct",
                 "scope",sha(ca.read_bytes())+"-"+str(server.server_port),"profile",account],
@@ -351,7 +410,7 @@ with tempfile.TemporaryDirectory() as tmp:
             confidential(stored.stdout+stored.stderr)
             assert json.loads(stored.stdout)["owner"]==owner and json.dumps(code).encode() not in stored.stdout
         assert (p.returncode,reply["stage"],reply["codeAccepted"],reply["ok"]) == (expected,stage,accepted,not expected), (name,p.returncode,reply["stage"])
-        assert reply["authenticated"] == (not expected and stage != "logout" or stage in ("source","download","records/lookup","quota","participants","changes/zone","records/modify") and bool(expected))
+        assert reply["authenticated"] == (not expected and stage not in ("logout","local-logout") or stage in ("source","download","records/lookup","quota","participants","changes/zone","records/modify") and bool(expected))
         cases.append([case,name,p.returncode,reply["stage"],reply["codeAccepted"],reply["authenticated"]])
         files.append([case, sorted(sha(x.read_bytes()) for x in root.iterdir() if x not in (ca,key))])
         return reply
@@ -391,14 +450,24 @@ with tempfile.TemporaryDirectory() as tmp:
     run("cut",live,1,"download",behavior="cut")
     assert not (root/"pair.jpg").exists() and not (root/"pair.jpg.mov").exists()
     run("bad-range",live,1,"download",behavior="bad-range")
+    # Recreate an interrupted two-link publication with the original staged inode.
+    photo_part,=[f for f in root.glob(".direct-*.part") if f.read_bytes()==payload]
+    os.link(photo_part,root/"pair.jpg")
     run("resume",live,0,"download",behavior="resume")
     assert (root/"pair.jpg").read_bytes()==payload and (root/"pair.jpg.mov").read_bytes()==video
+    restart=live.copy()
+    restart[3]="second.jpg"
+    run("second-cut",restart,1,"download",behavior="cut")
+    run("restart-video",restart,0,"download",behavior="restart-video")
+    assert (root/"second.jpg").read_bytes()==payload and (root/"second.jpg.mov").read_bytes()==video
+    assert not list(root.glob(".direct-*"))
     run("upload-digest",["upload",zone,new,"new.jpg","0"*64],1,"source",behavior="upload")
     for step in ("upload","repeat-upload"):
         answer=run(step,["upload",zone,new,"new.jpg",sha(jpeg)],0,"readback",behavior="upload")
         assert answer["master"]==master and answer["asset"]==asset
     assert received == [sha(jpeg)] and len(committed)==2
     sync=["delta",zone]
+    run("closed-output",sync,1,None)
     assert run("initial",sync,0,"delta")["changes"][record]["tag"]==tag
     run("cut-page",sync,1,"changes/zone",behavior="cut-page")
     run("alien",sync,1,"validate",behavior="switch")
@@ -422,6 +491,9 @@ with tempfile.TemporaryDirectory() as tmp:
     run("bad-proof",request+[rnd()],1,"records/lookup")
     assert not restored
     check=request+[plan["confirmation"]]
+    for behavior in ("restore-conflict","wrong-zone","ambiguous"):
+        run(behavior,check,1,"records/lookup" if behavior=="ambiguous" else "records/modify",behavior=behavior)
+        assert not restored
     assert run("recover",check,0,"delta")["changes"][trash]["trash"] is False
     assert restored
     run("again",check,1,"records/lookup")
@@ -434,6 +506,14 @@ with tempfile.TemporaryDirectory() as tmp:
     run("local-clear",["restore"],1,"vault")
     run("trusted",["login"],0,"login",credentials,"trusted")
     run("revoke",["logout"],0,"logout")
+    run("noop-start",["login"],0,"login",credentials,"trusted")
+    run("noop",["logout"],1,"revocation-uncertain",behavior="no-op")
+    assert cookie and token
+    run("noop-cleared",["restore"],1,"vault")
+    run("local-start",["login"],0,"login",credentials,"trusted")
+    run("local-only",["local-logout"],0,"local-logout")
+    assert cookie and token
+    run("local-missing",["restore"],1,"vault")
     run("second",["login"],0,"login",credentials,"trusted")
     previous = cookie
     run("lost-store",["renew"],1,"save",behavior="lost-store")
@@ -452,6 +532,6 @@ with tempfile.TemporaryDirectory() as tmp:
         report = dict(revision=os.environ["EXPECTED_SHA"],run=os.environ["GITHUB_RUN_ID"],
             attempt=os.environ["GITHUB_RUN_ATTEMPT"], archive=sha(Path(os.environ["FL_ARCHIVE"]).read_bytes()),
             program=sha(exe.read_bytes()), cases=cases, server=events, files=files, source=sha(payload), uploaded=received, original=sha(jpeg),
-            vectors=vectors,writes=writes,ranges=ranges,motion=sha(video),prefix=sha(video[:65536]),cursors=observed,chain=[sha(x.encode()) for x in tokens])
+            outcomes=outcomes,vectors=vectors,writes=writes,ranges=ranges,motion=sha(video),prefix=sha(video[:65536]),cursors=observed,chain=[sha(x.encode()) for x in tokens])
         Path(os.environ["FL_DIRECT"]).write_text(json.dumps(report))
 print("PASS installed direct SRP, device and SMS challenges, session rotation, download and conditional favorite")

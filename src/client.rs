@@ -1,6 +1,8 @@
 //! Read a normalized HTTP gateway using a session provisioned by a trusted host.
 pub mod account;
 pub mod cloud;
+#[cfg(unix)]
+pub mod direct;
 mod http;
 pub mod signin;
 mod vault;

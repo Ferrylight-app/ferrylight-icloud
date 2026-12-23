@@ -36,6 +36,14 @@ export PATH="$ANDROID_HOME/build-tools/35.0.0:$PATH"
 jar="$ANDROID_HOME/platforms/android-35/android.jar"
 mkdir -p "$out/assets"
 cp fixtures/pages.json "$out/assets/"
+export FL_SRP_WHEELS="$out/testdeps"
+python3 -m pip download --only-binary=:all: --require-hashes --no-deps -r tests/direct.lock -d "$FL_SRP_WHEELS"
+rm -f "$out/port" "$out/done"
+python3 -B tests/direct.py --emulator "$out/assets" &
+peer=$!
+trap 'kill "$peer" 2>/dev/null || true' EXIT
+for _ in {1..30}; do test -s "$out/port" && break; sleep 1; done
+test -s "$out/port"
 aapt2 link -I "$jar" --manifest ci/binding/AndroidManifest.xml -A "$out/assets" -o "$out/check.apk"
 cd "$out"
 python3 - <<'PY'
@@ -62,15 +70,22 @@ rm test.jks
 test "${GITHUB_ACTIONS:-}" = true
 test "$(adb shell getprop ro.boot.qemu | tr -d '\r')" = 1
 adb install probe.apk
-adb logcat -c
-adb shell am start -W -n probe.bridge/probe.BridgeActivity
-for _ in {1..30}; do
-    result=$(adb logcat -d -v raw -s ProjectionProbe:I)
-    if grep -qx 'OK' <<<"$result"; then
-        echo 'PASS Android Kotlin and direct UniFFI on x86_64 with default-off and fallback'
-        exit 0
-    fi
-    if grep -q '^FAILED' <<<"$result"; then echo "$result"; exit 1; fi
-    sleep 1
+port=$(cat port)
+adb reverse "tcp:$port" "tcp:$port"
+for again in false true; do
+    adb shell am force-stop probe.bridge
+    adb logcat -c
+    adb shell am start -W -n probe.bridge/probe.BridgeActivity --ez again "$again"
+    for _ in {1..90}; do
+        result=$(adb logcat -d -v raw -s ProjectionProbe:I)
+        if grep -qx 'OK' <<<"$result"; then break; fi
+        if grep -q '^FAILED' <<<"$result"; then echo "$result"; exit 1; fi
+        sleep 1
+    done
+    grep -qx 'OK' <<<"$result"
 done
-exit 1
+adb reverse --remove "tcp:$port"
+touch done
+wait "$peer"
+trap - EXIT
+echo 'PASS Android Kotlin and direct UniFFI on x86_64 with default-off and fallback'

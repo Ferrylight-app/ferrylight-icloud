@@ -163,14 +163,14 @@ def cases(root, job, sha):
         return ["paired"]
     if job == "platform":
         budget.audit(decode((root/"device.json").read_bytes()),sha,"x86_64")
-        return ["device_budget"] + transcript(root/"platform.log", {"jvm_ffi":"JVM Kotlin and direct UniFFI, disabled bridge and missing library", "device_ffi":"Android Kotlin and direct UniFFI on x86_64 with default-off and fallback", "offline_apk":"offline universal APK on x86_64 emulator, cold and reopened","android_vault":"Android Keystore restart, account switch, recovery, expiry and remote revocation", "chromium":"Chromium offline restart and CORS", "android":"Android projection and invalid input", "webview":"WebView offline cache and CORS", "replay_device":"Android replay, changes and integrity against Linux"})
+        return ["device_budget"] + transcript(root/"platform.log", {"device_direct":"Android direct HTTPS and Keystore restart with UniFFI","jvm_ffi":"JVM Kotlin and direct UniFFI, disabled bridge and missing library", "device_ffi":"Android Kotlin and direct UniFFI on x86_64 with default-off and fallback", "offline_apk":"offline universal APK on x86_64 emulator, cold and reopened","android_vault":"Android Keystore restart, account switch, recovery, expiry and remote revocation", "chromium":"Chromium offline restart and CORS", "android":"Android projection and invalid input", "webview":"WebView offline cache and CORS", "replay_device":"Android replay, changes and integrity against Linux"})
     archive(root, sha)
     delivery.direct(decode((root/"direct.json").read_bytes()),sha,root/(CRATE+".crate"))
     delivery.gateway(decode((root/"delivery.json").read_bytes()),sha,root/(CRATE+".crate"))
     rust = (root/"rust.log").read_text()
     names = re.findall(r"^test (\S+) \.\.\. ok$", rust, re.M)
     require("FAILED" not in rust and "test result: ok." in rust)
-    external = set(FUZZ) | set(PACKAGE) | set(REFERENCE) | {"parity_mobile_cli","parity_options","parity_automation","stable_cross", "device_budget", "jvm_scan", "four_runtimes", "security_reports", "device_ffi", "jvm_ffi", "archive", "offline_apk", "android_vault", "android", "chromium", "webview", "replay_device", "paired", "reference_scan", "package_scan"}
+    external = set(FUZZ) | set(PACKAGE) | set(REFERENCE) | {"parity_mobile_cli","parity_options","parity_automation","stable_cross", "device_budget", "jvm_scan", "four_runtimes", "security_reports", "device_direct","device_ffi", "jvm_ffi", "archive", "offline_apk", "android_vault", "android", "chromium", "webview", "replay_device", "paired", "reference_scan", "package_scan"}
     required = set(" ".join(REQUIRE.values()).split()) - external
     require(coverage(names, required) and not external.intersection(names))
     package = dict(PACKAGE, package_scan="package diagnostic containment")

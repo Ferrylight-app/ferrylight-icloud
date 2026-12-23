@@ -1,18 +1,25 @@
-# Direct Linux web session and media preview
+# Direct Rust web session and media preview
 
 Use disposable synthetic identities only. No live service was contacted.
-The installed Linux CLI uses the public Rust `client::signin::SignIn` API
-for the SRP handshake. The API accepts a negotiated challenge, returns the
-two web proofs and consumes the ephemeral state. The embedded Python
-front end uses an anonymous socket to that Rust code. Python still handles
-terminal input, HTTPS, cookies, OTP, Secret Service and media operations.
-Neither the gateway nor MCP has access. A full Rust session, Android cloud
-API and Kotlin binding remain open.
+The installed Linux direct command calls the public Rust `client::direct::Direct`
+API. The same process handles terminal input, RustCrypto SRP, rustls HTTPS,
+cookie validation, challenge, reads and writes. The host implements `Host`
+for one serialized profile. The Linux adapter uses the libsecret-1 shared
+library with no plaintext fallback. Earlier Python preview sessions must be
+cleared and recreated. Neither gateway nor MCP receives these credentials.
+
+The standalone `ci/binding` probe exposes a loopback-only subset through
+UniFFI. It encrypts state with Android Keystore AES-GCM, with the profile as
+authenticated data. CI creates a test CA, disposable synthetic inputs and
+a peer accessible via adb reverse, checks cancellation and trust denial,
+rejects one delta delivery, accepts the replay, force-stops the probe and
+checks restore, quota, the next delta and local logout. The test APK needs
+INTERNET and is discarded. This is separate from the offline kit and Gallery.
+No production Android SDK or phone compatibility is claimed.
 
 ## Installation and verification
 
-From the extracted crate on Linux with Python 3.12, OpenSSL, Secret Service,
-libsecret tools and a locked Cargo cache, prepare a private installation.
+From the extracted crate on Linux with Secret Service, libsecret-1 and a locked Cargo cache, prepare a private installation.
 Keep the installation prefix writable only by its owner. No Python
 package installation is needed for the client.
 
@@ -20,7 +27,7 @@ package installation is needed for the client.
 cargo install --locked --offline --path . --root "$PWD/local"
 ```
 
-Only the independent test peer uses the Python wheels in tests/direct.lock.
+The separate test peer uses Python 3.12, OpenSSL, secret-tool and the Python wheels in tests/direct.lock.
 CI runs tests/direct.py inside tests/vault.sh with a new D-Bus service,
 a temporary keyring, fresh TLS certificate and randomly generated data.
 Run the package checks with bash ci/package.sh from a clean checkout in
@@ -45,7 +52,11 @@ cannot tell synthetic secrets from real ones.
   without names. Add --shared SharedSync-ID OWNER_RECORD to count unique
   user identities from the zone-wide share. Use synthetic identifiers.
 * logout removes the local profile first and attempts revocation.
-  A revocation-uncertain error leaves the remote outcome unknown.
+  It probes validate with the original cookie and reports only rejection
+  of that cookie on 401. A live cookie after HTTP 200, transport failure
+  or ambiguous result gives revocation-uncertain. This cannot establish
+  revocation of any other token. local-logout clears storage with no network
+  call and returns remote=not-requested.
 * delta ZONE reads private changes, resolves sparse CPLAsset records,
   and returns a map of updated flags and versions, with null for removals.
   A cursor in the protected session is scoped to the profile, DSID, host
@@ -59,6 +70,8 @@ cannot tell synthetic secrets from real ones.
   returns a confirmation for a currently trashed, visible, unexpunged item.
   restore-asset ZONE ASSET CONFIRMATION checks that owner, profile, zone,
   record and version still match before requesting isDeleted=0.
+  Sparse acknowledgements without a zone or changed field require a
+  separate scoped lookup and a matching new tag before delta confirmation.
   A failed verification after a write has uncertain outcome. Read before
   retrying. These commands do not implement deletion or permanent erasure.
 * catalog ZONE projects album membership and person-to-crop relationships
@@ -69,7 +82,10 @@ cannot tell synthetic secrets from real ones.
   digest. Add --motion SHA256 to also request resOriginalVidComplRes and
   publish OUTPUT.mov. Use a private, exclusively controlled directory.
   Interrupted bytes are kept in mode-0600 part files. Each retry resolves
-  fresh URLs, requires exact range and length and rehashes the full content.
+  fresh URLs and rehashes the full content. A full HTTP 200 response
+  to a range request restarts at byte zero. HTTP 206 must match the exact
+  range and length. A retry can finish an interrupted first hard link
+  only when the verified staging file and destination are the same inode.
   Both resources must verify before publication. Linking separate files
   cannot guarantee atomicity across a power loss. Clear stale private
   partials manually if abandoning the operation.
@@ -95,10 +111,19 @@ tests use a separate Python srp 1.0.22 verifier with six 1.17.0, ASCII and
 Unicode inputs, both variants and 12000 and 17001 iterations. The protocol
 SHA-256 prehash feeds PBKDF2 only. The client never returns it to Python.
 Explicit Rust buffers are cleared on drop. This does not guarantee erasure
-of interpreter, OS or third-party library copies. No plaintext password fallback.
+of host, OS or third-party library copies. No plaintext password fallback.
 The local test negotiates s2k and s2k_fo and independently verifies proofs.
 Device enrollment, security keys, ADP approval, region-specific domains,
 repair and phone discovery remain unsupported. The quota, remote logout,
 Photos write schema and signed media transport are experimental assumptions.
 The pinned downloader supplies no end-to-end photo upload oracle. Success
 against a local peer does not establish compatibility with Apple.
+
+
+The pinned ring TLS provider lacks hybrid post-quantum key exchange.
+Only a secure root-path web token from setup is supported. Browser cookie
+jar parity, regional sign-in and live token expiry behavior remain unverified.
+The required protocol prehash is a blocking CodeQL finding pending resolution.
+The synthetic verifier checks both protocols and watches request bodies,
+the protected session and output for password, digest and derived key bytes.
+The Rust and Python positive controls use isolated databases. No alert is waived.

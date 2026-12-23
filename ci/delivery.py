@@ -43,7 +43,7 @@ def gateway(row, revision, archive):
 def direct(row, revision, archive):
     """Check each observed operation against the installed product, never a gateway trace."""
     import os
-    require(set(row) == set("revision run attempt archive program cases server files source original uploaded writes ranges motion prefix cursors chain vectors".split()))
+    require(set(row) == set("revision run attempt archive program cases server files source original uploaded writes ranges motion prefix cursors chain vectors outcomes".split()))
     require(row["revision"] == revision and row["run"] == os.environ["GITHUB_RUN_ID"]
             and row["attempt"] == os.environ["GITHUB_RUN_ATTEMPT"])
     require(row["archive"] == hashlib.sha256(archive.read_bytes()).hexdigest())
@@ -53,6 +53,7 @@ def direct(row, revision, archive):
     require(row["uploaded"] == [row["original"]] and row["source"] != row["original"])
     records, network, snapshots = [], [], []
     ids = set()
+    outcomes=[]
     expected_files = [row["original"]]
     auth, setup = "idmsa.apple.com", "setup.icloud.com"
     cloud, cdn = "p99-ckdatabasews.icloud.com", "p99-icloud.icloud-content.com"
@@ -70,6 +71,8 @@ def direct(row, revision, archive):
         require(type(code) is int and verified is accepted and active is authenticated)
         require((name, status, stage) == (label, code, phase))
         records.append(ident)
+        if phase in ("local-logout","logout","revocation-uncertain"):
+            outcomes.append([ident,True,{"local-logout":"not-requested","logout":"previous-cookie-rejected","revocation-uncertain":"unknown"}[phase]])
         network.extend([[ident,*step] for step in steps])
         snapshots.append([ident,sorted(expected_files)])
 
@@ -127,11 +130,16 @@ def direct(row, revision, archive):
         expect("bad-range",1,"download",resumed,authenticated=True)
         expected_files[-1]=row["motion"]
         expect("resume",0,"download",resumed,authenticated=True)
+        expected_files.extend([row["source"],row["prefix"]])
+        expect("second-cut",1,"download",download+[["GET",cdn,"/video",200]],authenticated=True)
+        expected_files[-1]=row["motion"]
+        expect("restart-video",0,"download",read+[["GET",cdn,"/video",200]],authenticated=True)
         expect("upload-digest",1,"source",[validate],authenticated=True)
         upload="p99-photosupload.icloud.com"
         expect("upload",0,"readback",[validate,["POST",upload,"/photosupload/createUploadUrl",200],
             ["POST",cdn,"/upload",200],["POST",upload,"/photosupload/putAsset",200],lookup],authenticated=True)
         expect("repeat-upload",0,"readback",read,authenticated=True)
+        expect("closed-output",1,None,[validate,delta,lookup],None,None)
         expect("initial",0,"delta",[validate,delta,lookup],authenticated=True)
         expect("cut-page",1,"changes/zone",[validate,delta,delta[:-1]+[503]],authenticated=True)
         expect("alien",1,"validate",[validate])
@@ -147,10 +155,13 @@ def direct(row, revision, archive):
         expect("stale",1,"records/lookup",read,authenticated=True)
         expect("plan",0,"plan",read,authenticated=True)
         expect("bad-proof",1,"records/lookup",read,authenticated=True)
-        expect("recover",0,"delta",read+[modify,delta,lookup],authenticated=True)
+        expect("restore-conflict",1,"records/modify",read+[modify[:-1]+[409]],authenticated=True)
+        expect("wrong-zone",1,"records/modify",read+[modify],authenticated=True)
+        expect("ambiguous",1,"records/lookup",read+[modify,lookup],authenticated=True)
+        expect("recover",0,"delta",read+[modify,lookup,delta,lookup],authenticated=True)
         expect("again",1,"records/lookup",read,authenticated=True)
         by_name = {r[1]:r[0] for r in row["cases"]}
-        require(row["ranges"]==[[by_name[k],65536] for k in ("bad-range","resume")])
+        require(row["ranges"]==[[by_name[k],65536] for k in ("bad-range","resume","restart-video")])
         require(row["writes"]==[[by_name["rename"],"CPLAlbum","albumNameEnc"],
                                 [by_name["favorite"],"CPLAsset","isFavorite",1],
                                 [by_name["recover"],"CPLAsset","isDeleted",0]])
@@ -158,21 +169,27 @@ def direct(row, revision, archive):
         require(len(hashes)==len(set(hashes))==10 and all(re.fullmatch("[a-f0-9]{64}",v) for v in hashes))
         before, partial, checkpoint, rebuilt, changed, restored = row["chain"]
         require(row["cursors"]==[[by_name[k],token] for k,sequence in (
-            ("initial",[None]),("cut-page",[before,partial]),("restart",[before,partial]),
+            ("closed-output",[None]),("initial",[None]),("cut-page",[before,partial]),("restart",[before,partial]),
             ("idle",[checkpoint]),("reset",[checkpoint,None]),("favorite",[rebuilt]),("recover",[changed]),
             ("confirmed",[restored])) for token in sequence])
         expect("confirmed",0,"delta",[validate,delta],authenticated=True)
 
     def logout():
-        expect("logout",0,"logout",[s("logout")])
+        expect("logout",0,"logout",[s("logout"),s("validate",401)])
         expect("removed",1,"vault")
         expect("sms",0,"login",start+[a("verify/phone",200,"PUT"),a("verify/phone/securitycode",409),trust,account],True,True)
         expect("uncertain",1,"revocation-uncertain",[s("logout",503)])
         expect("local-clear",1,"vault")
         expect("trusted",0,"login",[init,a("signin/complete"),account],authenticated=True)
-        expect("revoke",0,"logout",[s("logout")])
+        expect("revoke",0,"logout",[s("logout"),s("validate",401)])
 
     def failed_persistence():
+        expect("noop-start",0,"login",[init,a("signin/complete"),account],authenticated=True)
+        expect("noop",1,"revocation-uncertain",[s("logout"),validate])
+        expect("noop-cleared",1,"vault")
+        expect("local-start",0,"login",[init,a("signin/complete"),account],authenticated=True)
+        expect("local-only",0,"local-logout")
+        expect("local-missing",1,"vault")
         expect("second",0,"login",[init,a("signin/complete"),account],authenticated=True)
         expect("lost-store",1,"save",[account])
         expect("invalidated",1,"validate",[s("validate",401)])
@@ -187,12 +204,12 @@ def direct(row, revision, archive):
             for ascii_only in (True,False):
                 expect("interop",0,"login",[init,a("signin/complete"),account],authenticated=True)
                 vectors.append([records[-1],protocol,count,ascii_only])
-                expect("forget",0,"logout",[s("logout")])
-    require(row["vectors"]==vectors)
+                expect("forget",0,"logout",[s("logout"),s("validate",401)])
+    require(row["outcomes"]==outcomes and row["vectors"]==vectors)
     require(len(records)==len(row["cases"]) and row["server"]==network and row["files"]==snapshots)
     # Separate media components and catalog reads cannot establish upload or album write parity.
     return {"direct.login","direct.challenge","direct.restore","direct.renewal",
-            "direct.account","direct.delta","direct.mutation","direct.restore_deleted"}
+            "direct.logout","direct.account","direct.delta","direct.mutation","direct.restore_deleted"}
 
 
 def missing(observed):

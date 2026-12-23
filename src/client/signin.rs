@@ -3,7 +3,7 @@
 use crate::library::Error;
 use pbkdf2::pbkdf2_hmac_array;
 use sha2::{Digest, Sha256};
-use srp::{ClientG2048, EphemeralSecret, Generate};
+use srp::{ClientG2048, EphemeralSecret};
 use zeroize::Zeroizing;
 
 /// One fresh handshake per attempt. No Debug, Clone or serialization.
@@ -24,7 +24,8 @@ impl SignIn {
         if identity.is_empty() || identity.len() > 4096 || identity.chars().any(char::is_control) {
             return Err(Error::Invalid);
         }
-        let secret = Zeroizing::new(EphemeralSecret::generate());
+        let mut secret = Zeroizing::new([0; 48]);
+        getrandom::getrandom(&mut secret[..]).map_err(|_| Error::Denied)?;
         let public =
             ClientG2048::<Sha256>::new_with_options(false).compute_public_ephemeral(&secret[..]);
         Ok(Self {

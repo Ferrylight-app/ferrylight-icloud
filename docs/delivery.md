@@ -5,7 +5,7 @@ the installed surface and what a successful regression run still leaves open.
 The separate delivery job requires evidence from a clean install. It verifies
 the sealed archive, actual subprocess exits, gateway calls, uploaded bytes,
 readback, cancellation and logout. It currently refuses full delivery because
-there is incomplete evidence for remote logout, writes and
+there is incomplete evidence for remote service compatibility, writes and
 the entire mobile and automation contract. No production service was contacted.
 
 | Group | Reachable from the package | Unproven or unavailable |
@@ -42,13 +42,13 @@ the entire mobile and automation contract. No production service was contacted.
 | integrity | Transfer digest, readback and recovery | Direct remote write verification |
 | fuzz | Separate parser and process campaigns | No exhaustive coverage claim |
 | security | Independent scan producers and revision-specific disposition | Fresh scans and independent review per release |
-| platform | Linux JVM subprocess adapter and separate projection experiments | Android cloud API over UniFFI and full app integration |
+| platform | Linux JVM subprocess adapter and isolated Android direct UniFFI probe | Distributable Android cloud API and full app integration |
 | performance | Release benchmark drivers, paired and cross controls | Three passing series, stable CVs and device budgets |
 | package | Six executables plus Rust examples and Kotlin source | No complete cloud SDK or end-user release |
 
 The Kotlin file in clients exports exactly libraries, snapshot and download.
 Each starts the Linux executable via ProcessBuilder. The CI UniFFI bridge
-benchmarks projection, echo and ping. Android emulator or device checks of
+benchmarks projection, echo and ping and exercises a local HTTPS session with Keystore. Android emulator or device checks of
 projection, Keystore or replay cannot establish Kotlin cloud integration.
 No APK or private JAR is required for the gateway test.
 
@@ -68,8 +68,11 @@ and hashes of files after each invocation. The preview seals copies of both
 installed executables for digest comparison. The delivery consumer never
 executes those copies. No request bodies or signed query strings are stored.
 The direct validator checks synthetic login, challenge, restore, renewal,
-account, delta, mutation and restore_deleted. The logout route is still
-tested for local removal and failure handling. Remote revocation is
-excluded from credit because the permitted references do not establish
-that endpoint. Partial upload, catalog and rename coverage remains open.
+account, delta, mutation and restore_deleted. Ferrylight direct logout
+requires local removal, including a restart with no credential and zero
+outbound requests. Remote rejection of the old cookie is tested separately,
+including a successful HTTP response with an unchanged session. The gateway
+still requires revocation and byte resume. Direct transfer checks a full
+restart on a complete response and exact range continuation on partial
+responses. Partial upload, catalog and rename coverage remains open.
 The 35 regression groups above and the delivery keys have different scopes.

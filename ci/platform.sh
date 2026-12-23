@@ -12,6 +12,8 @@ sdkmanager --install "$image" "ndk;$ndk"
 bin="$ANDROID_HOME/ndk/$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
 export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$bin/x86_64-linux-android26-clang"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$bin/aarch64-linux-android26-clang"
+export CC_x86_64_linux_android="$CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER" CC_aarch64_linux_android="$CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER"
+export AR_x86_64_linux_android="$bin/llvm-ar" AR_aarch64_linux_android="$bin/llvm-ar"
 cargo build --locked --release --lib --bin ferrylight-page --bin ferrylight-replay --target x86_64-linux-android --target aarch64-linux-android
 export ANDROID_USER_HOME="$RUNNER_TEMP/android-user"
 export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
