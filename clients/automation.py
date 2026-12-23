@@ -185,6 +185,11 @@ def approval(a,feed=None):
                         state["status"]+' '+str(state["cycles"])+'</p><ol>'+details+'</ol><form method="post">'+
                         '<button name="resume" value="'+token+'">Resume</button>'
                         '<button name="cancel" value="'+token+'">Stop</button></form>').encode(),"text/html")
+            if getattr(a,"password_provider",None)=="console":
+                return self.respond(200,('<!doctype html><title>Ferrylight</title>'
+                    '<p>Reauthenticate one existing profile. Enter credentials only in the terminal.</p>'
+                    '<form method="post"><button name="approve" value="'+token+'">Continue</button>'
+                    '<button name="cancel" value="'+token+'">Cancel</button></form>').encode(),"text/html")
             self.respond(200,('<!doctype html><title>Offline fixture</title><form method="post">'
                         '<button name="approve" value="'+token+'">Run synthetic check</button>'
                         '<button name="cancel" value="'+token+'">Cancel</button></form>').encode(),"text/html")
@@ -192,6 +197,8 @@ def approval(a,feed=None):
         def do_POST(self):
             approval_path="/code" if a.mfa_provider=="webui" else "/password"
             paths=("/","/resume","/cancel") if feed else ("/",approval_path)
+            if getattr(a,"password_provider",None)=="console":
+                paths=("/",)
             if (self.path not in paths or self.headers.get_all("Host")!=[host] or
                     self.headers.get_all("Origin")!=["http://"+host] or self.headers.get("Transfer-Encoding") or
                     self.headers.get_all("Content-Type")!=["application/x-www-form-urlencoded"] or
@@ -552,7 +559,7 @@ def direct_profiles(args):
     if a.password_provider=="console":
         # Direct reads the terminal itself with echo disabled. A pipe must
         # belong to exactly one owner and cannot share notification input.
-        if (len(a.username)!=1 or not a.auth_only or a.watch_with_interval or a.webui_api or a.webui_host
+        if (len(a.username)!=1 or not a.auth_only or a.watch_with_interval or a.log_level=="error" and a.webui_api
                 or a.notification_script or a.notification_email or a.smtp_password):
             parser.error("")
     # Only a local sink, explicit recipients, and no credentials without STARTTLS.
@@ -573,10 +580,14 @@ def direct_profiles(args):
             mail_secret=sys.stdin.buffer.readline(4097).rstrip(b"\r\n").decode("ascii")
             if not 1<=len(mail_secret)<=4094 or not mail_secret.isprintable():
                 parser.error("")
-    if a.webui_api and not a.watch_with_interval or a.webui_host and not a.webui_api:
+    if a.webui_api and not a.watch_with_interval and a.password_provider!="console" or a.webui_host and not a.webui_api:
         parser.error("")
     a.webui_host=a.webui_host or "127.0.0.1"
     a.mfa_provider="console"
+    if a.password_provider=="console" and a.webui_api:
+        if not approval(a):
+            return 130
+        a.webui_api=False
     feed=Feed()
     worker=None
     try:

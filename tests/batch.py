@@ -51,6 +51,33 @@ def exercise(binary, parser=None):
             assert [v for _, v, _ in net.calls] == [one]*3 + [two]*3
             assert not any(a.iterdir()) and not any(b.iterdir())
 
+        # A failed middle owner must neither stop the third profile nor
+        # cause the successful transfers to be repeated on restart.
+        c=root/"c"
+        c.mkdir(mode=0o700)
+        third=root/"third"
+        third.write_text(json.dumps(dict(session,owner="carol")))
+        third.chmod(0o600)
+        triple=[*args,"-u","carol","-d",str(c),"--session",third]
+        net.calls.clear()
+        net.mode="middle_denied"
+        result=subprocess.run(triple,input=net.probes().encode(),capture_output=True,timeout=20)
+        assert (result.returncode,result.stdout,result.stderr)==(1,b"",b"Denied\n")
+        three="Bearer "+net.third
+        assert [v for _,v,_ in net.calls]==[one]*5+[two]+[three]*5
+        assert (a/"asset.original").read_bytes()==(c/"asset.original").read_bytes()==net.blob
+        assert not list(b.iterdir())
+        net.mode="ok"
+        assert not invoke(triple,0)
+        assert [v for p,v,_ in net.calls if p.startswith("/media?")]==[two,two]
+        assert all([p.read_bytes() for p in directory.iterdir()]==[net.blob] for directory in (a,b,c))
+        # Isolate the subsequent two-owner failure using new destinations.
+        a,b=root/"again-a",root/"again-b"
+        for directory in (a,b):
+            directory.mkdir(mode=0o700)
+        alpha[-1]=str(a)
+        beta[3]=str(b)
+        args=[binary,"--allow-loopback",*shared,*alpha,"--session",first,*beta,"--session",second]
         net.mode = "second_unavailable"
         invoke(args, 1)
         assert (a / "asset.original").read_bytes() == net.blob
@@ -66,6 +93,8 @@ def exercise(binary, parser=None):
             while len(net.calls) < 12 and watch.poll() is None and time.monotonic() < end:
                 time.sleep(.025)
             assert [v for _, v, _ in net.calls] == ([one]*3 + [two]*3)*2
+            assert [p for p,_,_ in net.calls[6:] if p.startswith("/pages?")]==[
+                "/pages?zone=PrimarySync&base=t1","/pages?zone=PrimarySync&base=t1&cursor=second"]*2
             watch.terminate()
             assert watch.communicate(timeout=5) == (b"", b"") and watch.returncode == 130
         finally:
@@ -74,6 +103,7 @@ def exercise(binary, parser=None):
                 watch.wait()
         invoke(args, 0)
         assert len(net.calls) == 6 and all(not p.startswith("/media?") for p, _, _ in net.calls)
+        assert not any("&base=" in p for p,_,_ in net.calls)
         assert all((d / "asset.original").read_bytes() == net.blob for d in (a, b))
         # Independent schedulers must not cancel each other or share a credential.
         workers = []

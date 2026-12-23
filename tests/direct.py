@@ -882,13 +882,13 @@ with tempfile.TemporaryDirectory() as tmp:
     local=[]
     before=len(events)
     with tempfile.TemporaryDirectory(dir=root) as w:
-        folder=Path(w)/"media"
-        folder.mkdir()
-        (folder/"ferrylight-live-a.jpg").write_bytes(jpeg)
+        pipe_dir=Path(w)/"media"
+        pipe_dir.mkdir()
+        (pipe_dir/"ferrylight-live-a.jpg").write_bytes(jpeg)
         for args in (["--help"],["live-check","--write","media"]):
             trial=subprocess.run([exe,"--mobile",*args],cwd=w,input=b"WRITE\n",capture_output=True,timeout=10)
-            assert not events[before:] and list(Path(w).iterdir())==[folder]
-            assert [file_sha(p) for p in folder.iterdir()]==[sha(jpeg)]
+            assert not events[before:] and list(Path(w).iterdir())==[pipe_dir]
+            assert [file_sha(p) for p in pipe_dir.iterdir()]==[sha(jpeg)]
             local.append([args,trial.returncode,sha(trial.stdout),sha(trial.stderr)])
         assert local==[[["--help"],0,sha(Path("src/bin/mobile-help.txt").read_bytes()),sha(b"")],
                        [["live-check","--write","media"],2,sha(b""),sha(b"An interactive terminal is required for hidden password and 2FA input.\n")]]
@@ -1030,7 +1030,7 @@ with tempfile.TemporaryDirectory() as tmp:
     options=[]
     profile_runs=[]
     controls=[]
-    def exercise_ui(proc):
+    def exercise_ui(proc,decision=None):
         assert select.select([proc.stdout],[],[],10)[0]
         address=proc.stdout.readline().decode().strip()
         assert re.fullmatch(r"http://127[.]0[.]0[.]1:[0-9]{1,5}",address)
@@ -1044,6 +1044,16 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert all(x.encode() not in data for x in (user,password,profile,cookie,label))
                 controls.append([case,path,response.status])
                 return data
+        if decision:
+            assert json.loads(request("/status",200))=={"status":"waiting"}
+            page=request("/",200)
+            assert b"only in the terminal" in page and b"<input" not in page
+            token=re.search(rb'name="approve" value="([A-Za-z0-9_-]+)"',page)[1]
+            request("/",403,b"approve="+token,"http://example.invalid")
+            request("/",403,b"approve="+b"x"*len(token))
+            request("/password",403,b"approve="+token)
+            request("/",200,decision.encode()+b"="+token)
+            return
         out=b""
         for cycle,action in enumerate(("resume","cancel"),1):
             assert select.select([proc.stdout],[],[],10)[0]
@@ -1064,7 +1074,10 @@ with tempfile.TemporaryDirectory() as tmp:
         with subprocess.Popen([launcher,*args],cwd=root,env=env,stdin=subprocess.PIPE if secret else subprocess.DEVNULL,
                               stdout=subprocess.PIPE,stderr=subprocess.PIPE) as proc:
             try:
-                if watch=="ui":
+                if watch in ("approve","cancel"):
+                    exercise_ui(proc,watch)
+                    out,err=proc.communicate(input=secret.encode() if secret else None,timeout=25)
+                elif watch=="ui":
                     before=exercise_ui(proc)
                     out,err=proc.communicate(timeout=10)
                     out=before+out
@@ -1126,6 +1139,9 @@ with tempfile.TemporaryDirectory() as tmp:
     profiles("reauth-owner",prompt,1,[dict(index=1,ok=False)],progress,"never",secret=rnd()+"@example.invalid")
     profiles("reauth-challenge",prompt,0,[first],progress,"rechallenge",secret=login.rstrip("\n"))
     profiles("reauth-trusted",prompt,0,[first],progress,"trusted-again",secret=credentials.rstrip("\n"))
+    approval=[*prompt,"--webui-api","--webui-host","127.0.0.1"]
+    profiles("login-cancel",approval,130,[],watch="cancel")
+    profiles("login-approve",approval,0,[first],progress,"rechallenge",watch="approve",secret=login)
     profiles("reauth-reopen",session_options,0,[first],progress)
     profiles("quiet",[*session_options,"--no-progress-bar"],0,[first])
     profiles("errors-only",[*session_options,"--log-level","error"],0,[first])

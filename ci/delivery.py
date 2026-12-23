@@ -527,6 +527,7 @@ def direct(row, revision, archive):
             ("reauth-owner",1,'{"index":1,"ok":false}\n',progress,[]),
             ("reauth-challenge",0,success,progress,proof+[trust,account]),
             ("reauth-trusted",0,success,progress,[init,a("signin/complete"),account]),
+            ("login-cancel",130,"","",[]),("login-approve",0,success,progress,proof+[trust,account]),
             ("reauth-reopen",0,success,progress,[validate]),
             ("quiet",0,success,"",[validate]),
             ("errors-only",0,success,"",[validate]),
@@ -582,7 +583,9 @@ def direct(row, revision, archive):
             require(case==runs[label] and type(elapsed) is int and 10**9<=elapsed<10**10)
         case,elapsed=row["interval"]
         require(case==runs["watch"] and type(elapsed) is int and 10**9<=elapsed<10**10)
-        require(row["controls"]==[[runs["ui"],path,code] for path,code in
+        approvals=[[runs[k],path,code] for k in ("login-cancel","login-approve") for path,code in
+            (("/status",200),("/",200),("/",403),("/",403),("/password",403),("/",200))]
+        require(row["controls"]==approvals+[[runs["ui"],path,code] for path,code in
             (("/status",200),("/",200),("/api/activity",200),("/",403),("/",403),("/",200))]*2)
         lookup,modify=c("records/lookup"),c("records/modify")
         snapshot=[validate,c("records/query"),c("records/query"),lookup,lookup]

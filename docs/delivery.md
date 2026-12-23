@@ -175,3 +175,14 @@ These observations alone cannot establish reference parity. The reference
 uses another vault and interactive text output, while Direct uses Linux
 Secret Service and JSON. Do not copy reference fixtures into the supplemental
 reports or count the ten candidate checks as ten paired passes.
+
+With console reauthentication, --webui-api adds one loopback approval
+before the terminal exchange. Origin, Host and CSRF must match. The browser
+can cancel the operation. Neither credentials nor codes are accepted by the
+HTTP listener. This is not browser-based credential entry.
+
+Gateway watch retains a catalog per profile in memory. Before sending a delta
+token it rechecks the endpoint, account and zone scope. After 64 successful
+cycles or a restart the next cycle reads a full snapshot. A failed read leaves
+the batch unsuccessful while independent profiles can finish. Failed cycles
+are not silently retried. These checks do not prove Direct media sync.

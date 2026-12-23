@@ -49,6 +49,9 @@ def sink(cert,key):
                     authenticated=proof==b"\0"+login.encode()+b"\0"+secret.encode()
                     observed.append(["auth",authenticated])
                     self.wfile.write(b"235 ok\r\n" if authenticated else b"535 denied\r\n")
+                elif command==b"RSET":
+                    sender=recipient=None
+                    self.wfile.write(b"250 reset\r\n")
                 elif command==b"QUIT":
                     self.wfile.write(b"221 bye\r\n")
                     return

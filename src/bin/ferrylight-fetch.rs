@@ -6,7 +6,7 @@ mod filter;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use ferrylight_icloud::{
     client::{Cancellation, Client, Session, Store, Vault},
-    library::{Error, Resource},
+    library::{Catalog, Error, Resource},
     transfer::{safe, Directory},
 };
 use sha2::{Digest, Sha256};
@@ -594,18 +594,43 @@ fn run(users: Vec<Options>) -> Result<(), Error> {
         }
     }
     install_handlers()?;
+    // Keep an independent cursor per configured profile. Only completed
+    // passes can become the base of another pass.
+    let mut previous: Vec<Option<(Vec<u8>, Catalog)>> = users.iter().map(|_| None).collect();
+    let mut cycles = 0;
     loop {
         if STOP.load(Ordering::Acquire) {
             return Err(Error::Cancelled);
         }
-        for user in &users {
+        let mut failure = None;
+        for (user, cache) in users.iter().zip(&mut previous) {
             if STOP.load(Ordering::Acquire) {
                 return Err(Error::Cancelled);
             }
-            pass(user, &probes)?;
+            match pass(user, &probes, cache) {
+                Ok(()) => (),
+                Err(Error::Cancelled) => return Err(Error::Cancelled),
+                Err(error) => {
+                    // A read failure is scoped to one owner. Never continue
+                    // a destructive batch or automatically retry a failed cycle.
+                    if user.has("--logout") {
+                        return Err(error);
+                    }
+                    failure.get_or_insert(error);
+                }
+            }
+        }
+        if let Some(error) = failure {
+            return Err(error);
         }
         if seconds == 0 {
             return Ok(());
+        }
+        // Periodic full snapshots bound the lifetime of token history.
+        cycles += 1;
+        if cycles == 64 {
+            previous.fill_with(|| None);
+            cycles = 0;
         }
         let start = std::time::Instant::now();
         let interval = Duration::from_secs(seconds.into());
@@ -622,7 +647,7 @@ fn run(users: Vec<Options>) -> Result<(), Error> {
     }
 }
 
-fn pass(o: &Options, probes: &Probes) -> Result<(), Error> {
+fn pass(o: &Options, probes: &Probes, cache: &mut Option<(Vec<u8>, Catalog)>) -> Result<(), Error> {
     let owner = o.get("--username").ok_or(Error::Invalid)?;
     let store: Box<dyn Store> = match o.get("--session") {
         Some(path) if o.has("--allow-loopback") => Box::new(FileStore {
@@ -658,7 +683,16 @@ fn pass(o: &Options, probes: &Probes) -> Result<(), Error> {
     if !*zones.get(zone).ok_or(Error::Missing)? && !o.has("--ignore-indexing-state") {
         return Err(Error::Indexing);
     }
-    let catalog = client.read(zone)?;
+    let catalog = match cache.take() {
+        Some((scope, mut prior)) => {
+            if client.destination_scope(&prior)? != scope {
+                return Err(Error::Scope);
+            }
+            client.refresh(&mut prior)?;
+            prior
+        }
+        None => client.read(zone)?,
+    };
     if o.has("--list-albums") {
         println!(
             "Albums:\n{}",
@@ -953,6 +987,9 @@ fn pass(o: &Options, probes: &Probes) -> Result<(), Error> {
         } else {
             0
         };
+    }
+    if o.interval != 0 {
+        *cache = Some((client.destination_scope(&catalog)?, catalog));
     }
     Ok(())
 }

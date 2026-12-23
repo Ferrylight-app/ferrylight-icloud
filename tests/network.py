@@ -27,9 +27,11 @@ mode = "ok"
 segment_limit=9000
 
 
+third=uuid.uuid4().hex
+
 def probes():
     origin=f"http://127.0.0.1:{server.server_port}"
-    return json.dumps([["alice",origin,secret],["bob",origin,second]])
+    return json.dumps([["alice",origin,secret],["bob",origin,second],["carol",origin,third]])
 
 
 def launch(cmd):
@@ -47,7 +49,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def send(self, code, body=b"", **headers):
         if isinstance(body, dict):
-            profile = "bob" if self.headers.get("Authorization") == "Bearer " + second else "alice"
+            profile = {"Bearer "+second:"bob","Bearer "+third:"carol"}.get(self.headers.get("Authorization"),"alice")
             body = json.dumps(dict(owner=profile, **body)).encode()
         self.send_response(code)
         for key, value in headers.items():
@@ -61,6 +63,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         token = self.headers.get("Authorization")
         calls.append((self.path, token, self.headers.get("Range")))
+        if mode=="middle_denied" and token=="Bearer "+second:
+            return self.send(403,second.encode())
         if mode == "timeout":
             time.sleep(0.6)
             return
@@ -91,6 +95,15 @@ class Handler(BaseHTTPRequestHandler):
             item = dict(id="asset", kind="image", asset={"assetDate": {"value": 500}},
                         master={"resOriginalRes": {"value": dict(size=len(blob), sha256=hashlib.sha256(blob).hexdigest())}})
             page = dict(zone="PrimarySync", status=200, changes=[] if more else [item])
+            if "&base=" in self.path:
+                base=self.path.split("&base=",1)[1].split("&")[0]
+                assert base.startswith("t") and base[1:].isdigit()
+                page.update(base=base,changes=[])
+                if more:
+                    page.update(cursor="second",token="t"+str(int(base[1:])+1))
+                else:
+                    page.update(next="second")
+                return self.send(200,page)
             if mode=="jpeg-library" and not more:
                 item["master"]["resOriginalFileType"]={"value":"public.jpeg"}
                 page["albums"]=[dict(id="album",kind="album",name="Trip",members=["asset"])]
