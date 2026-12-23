@@ -168,3 +168,12 @@ tree and run a fixed five-second CPU warmup. This keeps build teardown and initi
 outside the measurement. Store both snapshots and recompute the choice in the verifier. No candidate
 or control timings enter the choice. Never change CPU within a run. Keep all three series, all wall
 clock samples and the original 10% budgets. A shared runner can still be interrupted or throttled.
+
+### Watching a gateway directory
+
+`ferrylight-fetch --watch-with-interval N` repeats a successful directory pass after N seconds
+and opens a fresh session on every pass. Zero runs once. A positive interval conflicts with
+list operations, auth-only and only-print-filenames. Invalid combinations return 2 before I/O.
+On Linux a watched pass observes SIGINT and SIGTERM during HTTP and sleep, stops the transport
+and exits 130 without clearing the session. A failed pass stops the watch. This is a serial
+worker. Notification scripts, SMTP, web UI and upstream failure retry policy are unimplemented.

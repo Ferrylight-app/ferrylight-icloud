@@ -3,9 +3,10 @@
 A Rust library and CLI for normalized photo records.
 Use [library replay](docs/replay.md) for change tokens, media variants, metadata, scoped album edits
 and verified exports. Use [MCP over stdio](docs/mcp.md) for read-only projection of a single page.
-The replay CLI writes only to an explicit private destination on Linux. No command reads files from paths embedded in input.
+The replay CLI writes only to an explicit private destination on Linux. The replay CLI never reads files from paths embedded in input.
 The separate [gateway client](docs/network.md) reads libraries and downloads verified media with a host-provisioned session.
 The [direct read client](docs/cloud.md) exercises CloudKit listing, durable deltas and scoped media reads over HTTPS with Secret Service.
+The separate [fixture driver](docs/cloud.md#stateful-loopback-operations) can read, upload or move files within an explicit local directory. Use disposable data only.
 Only synthetic sessions have been tested. There is no direct Apple sign-in or production compatibility claim.
 This unofficial experiment is independent of Apple.
 

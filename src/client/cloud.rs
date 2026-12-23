@@ -12,6 +12,7 @@ use std::{
     time::Duration,
 };
 
+mod auth;
 mod cache;
 pub use cache::CacheMode;
 mod collections;

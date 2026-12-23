@@ -135,6 +135,37 @@ def run(exercise=False):
                     yield tmp
                     return
                 args = ["-d", tmp]
+                cli(*args,"--watch-with-interval","-1",code=2)
+                assert not calls
+                cli("--list-libraries","--watch-with-interval","1",code=2)
+                assert not calls
+                assert cli("--list-libraries","--watch-with-interval","0")=="PrimarySync\n"
+                cli(*args,"--watch-with-interval","0","--dry-run")
+                assert len(calls)==3
+                if sys.platform=="linux":
+                    watch=[sys.argv[1],"--session",str(session),"-u","alice","--allow-loopback",*args,
+                           "--watch-with-interval","1","--dry-run"]
+                    for state in ("ok","timeout"):
+                        mode=state
+                        calls.clear()
+                        proc=subprocess.Popen(watch,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+                        try:
+                            end=time.monotonic()+8
+                            expected=6 if state=="ok" else 1
+                            while len(calls)<expected and proc.poll() is None and time.monotonic()<end:
+                                time.sleep(.02)
+                            assert len(calls)==expected
+                            proc.terminate()
+                            out,err=proc.communicate(timeout=2)
+                            assert proc.returncode==130 and not out and not err
+                        finally:
+                            if proc.poll() is None:
+                                proc.kill()
+                                proc.wait()
+                        assert not target.exists() and session.exists()
+                    mode="ok"
+                    cli("--auth-only")
+                    print("PASS watch interval, fresh sessions and cancellation during HTTP and sleep")
                 mode = "indexing"
                 cli(*args, code=1)
                 cli(*args, "--ignore-indexing-state", "--dry-run")

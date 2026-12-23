@@ -3,6 +3,7 @@ import json
 import wire
 import media_wire
 import operations
+import auth_wire
 import os
 from pathlib import Path
 import ssl
@@ -43,6 +44,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         assert self.headers["Content-Type"] == "text/plain"
+        if mode=="auth-wire":
+            return auth_wire.handle(self,self.path.strip("/"),data)
         assert not self.headers.get("Authorization")
         assert self.headers["Cookie"] == f"X-APPLE-WEBAUTH-TOKEN={canary}-{owner}"
         assert self.path.startswith("/database/1/com.apple.photos.cloud/production/")
@@ -208,6 +211,8 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
     run("--list-libraries", code=1)
     assert not calls
     serve("localhost")
+    mode="auth-wire"
+    auth_wire.exercise(root,server.server_port)
     mode="operations"
     operations.exercise(root,owner,canary)
     mode="ok"

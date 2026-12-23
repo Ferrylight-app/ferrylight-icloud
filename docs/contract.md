@@ -10,9 +10,9 @@ ID | Inputs | Required result and effects | Failure behavior | Evidence | Local 
 ---|---|---|---|---|---|---
 page | normalized visible photo page | ordered zone-scoped items, duplicates, Live pairs, tombstone rank, continuation | invalid, retry, expired, denied | run report | [Visible normalized pages](../tests/pages.rs) | Revalidate on each SHA and attempt
 stdio | initialized client, named fixture | one text block, no external IO | reject unknown tools and arguments | run report | [Read-only client lifecycle](../tests/sdk.py) | Revalidate on each SHA and attempt
-login | region, account, credential provider | authenticated session or challenge, ADP approval | throttling, bad credentials, service unavailable | pending | [Sanitized sign-in transitions](../tests/session.rs) | Direct provider authentication and ADP
-challenge | trusted device, SMS, resend, web prompt | validate code, trust or cancel | expired, locked, invalid, push unavailable | pending | [Trusted channel and SMS transcript](../tests/session.rs) | Provider challenge and resend
-sessions | persist, validate, refresh, re-login, sign out | scoped secure store, clear on logout | corrupt, expired, offline, storage failure | pending | [Linux Secret Service, expiry and logout](../tests/cloud.py) | Other platforms, refresh and remote revocation
+login | region, account, credential provider | authenticated session or challenge, ADP approval | throttling, bad credentials, service unavailable | run report | [Local HTTPS, synthetic challenges and Secret Service](../tests/auth_wire.py) | Revalidate the synthetic protocol on each SHA and attempt
+challenge | trusted device, SMS, resend, web prompt | validate code, trust or cancel | expired, locked, invalid, push unavailable | run report | [Local HTTPS, synthetic challenges and Secret Service](../tests/auth_wire.py) | Revalidate the synthetic protocol on each SHA and attempt
+sessions | persist, validate, refresh, re-login, sign out | scoped secure store, clear on logout | corrupt, expired, offline, storage failure | pending | [Local HTTPS, synthetic challenges and Secret Service](../tests/auth_wire.py) | Independent host vaults and Android revocation
 account | owner, participants, quota | identity, usage and available storage | forbidden, quota exceeded | run report | [Stateful loopback HTTPS and installed CLI](../tests/operations.py) | Revalidate the synthetic protocol on each SHA and attempt
 zones | owned and invited shared, personal | list libraries, counts, indexing status | missing zone, partial index, timeout | run report | [Synthetic HTTPS and restart evidence](../tests/wire.py) | Revalidate on each SHA and attempt
 albums | folder hierarchy, smart and user albums | memberships, ordering, album cursors | missing parent, stale token | run report | [Synthetic HTTPS and restart evidence](../tests/wire.py) | Revalidate on each SHA and attempt
@@ -30,8 +30,8 @@ retention | age, delete list, downloaded variants | dry run, unique matches, lim
 cleanup | complete scans, ownership, recently deleted | baseline, quarantine or remove verified files | filtered or incomplete scans preserve data | run report | [Stateful loopback HTTPS and installed CLI](../tests/operations.py) | Revalidate the synthetic protocol on each SHA and attempt
 offline | cached library, queued work, reconnect | resume per account without double writes | conflict, invalid cache, lost connectivity | run report | [Synthetic HTTPS and restart evidence](../tests/cloud.py) | Revalidate on each SHA and attempt
 mobile_cli | session login, storage, albums, people, upload, write probes | scoped output, explicit mutation opt-in | bad args fail before IO | pending | [Replay and storage flags](../tests/replay.rs) | Mobile command compatibility
-options | global and per-user options, repeated groups | parity of defaults, conflicts, stdout, stderr, status | reject invalid combinations before IO | pending | [19 parser statuses](../tests/cli_reference.py) and [11 behavioral cases](../tests/behavior.py) | Complete option combinations and output parity
-automation | watch, threads, progress, SMTP, scripts, web UI | bounded workers, explicit notifications | cancellation, interval, provider errors | pending | [Inventory only](../docs/options.md) | Watch, workers, SMTP, scripts and UI
+options | global and per-user options, repeated groups | parity of defaults, conflicts, stdout, stderr, status | reject invalid combinations before IO | pending | [26 parser statuses](../tests/cli_reference.py) and [16 behavioral cases](../tests/behavior.py) | Complete option combinations and output parity
+automation | watch, threads, progress, SMTP, scripts, web UI | bounded workers, explicit notifications | cancellation, interval, provider errors | pending | [Watch cancellation and restart](../tests/network.py) | Concurrent workers, SMTP, scripts and UI
 isolation | two accounts with overlapping IDs and zones | isolate caches, credentials, temp files and retries | refuse cross-owner access | run report | [Reject wrong session and foreign catalog](../tests/client.rs) | Revalidate on each SHA and attempt
 redaction | sentinel secrets in headers, payloads, paths, errors | no leaks in logs, reports or artifacts | fail closed on unknown error | run report | [Sentinel on errors and reflected JSON](../tests/network.py) | Check both streams and archive contents on each attempt
 paths | absolute, traversal, symlinks, device names | writes under chosen root only | reject escaping or racing links | run report | [Private stable root, no replacement](../tests/transfer.rs) | Revalidate on each SHA and attempt
@@ -133,3 +133,10 @@ cover CLI and metadata handling. The gate checks both outcomes and coverage grow
 does not replace independent security review. The [concurrency stress test](../tests/limits.rs) drives ten
 waves of 24 clients through an isolated listener. The platform job compares replay outputs and failures
 on Linux and Android. Mobile app fallback and Kotlin/UniFFI acceptance remain separate.
+
+The package verifier reconstructs the normalized Cargo manifest from the checked-out package,
+dependency tables and enumerated targets. A test modifies the build hook in the operative
+manifest and recomputes the archive checksums. Acceptance requires rejection of that archive.
+The Android replay comparison includes album order, group membership, quota, account mismatch,
+missing albums and invalid filters. This exercises the public CLI in the emulator. It does not
+establish compatibility with the separate mobile CLI or the Kotlin fallback.

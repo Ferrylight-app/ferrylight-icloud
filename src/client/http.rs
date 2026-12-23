@@ -198,7 +198,11 @@ impl<S: Store> Client<S> {
         let write = if let Some((body,_))=post {
             // JSON escapes control characters. Quote the resulting bytes for curl config syntax.
             let escaped=body.replace('\\',"\\\\").replace('"',"\\\"");
-            writeln!(input,"header = \"Content-Type: text/plain\"\nheader = \"Cookie: X-APPLE-WEBAUTH-TOKEN={}\"\ndata-binary = \"{}\"",session.token,escaped)
+            if path.starts_with("/fixture/") {
+                writeln!(input,"header = \"Content-Type: text/plain\"\ndata-binary = \"{}\"",escaped)
+            } else {
+                writeln!(input,"header = \"Content-Type: text/plain\"\nheader = \"Cookie: X-APPLE-WEBAUTH-TOKEN={}\"\ndata-binary = \"{}\"",session.token,escaped)
+            }
         } else if auth {
             writeln!(
                 input,

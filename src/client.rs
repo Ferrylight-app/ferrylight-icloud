@@ -46,13 +46,17 @@ pub trait Store {
 }
 
 #[derive(Default, Clone)]
-pub struct Cancellation(Arc<AtomicBool>);
+pub struct Cancellation(Arc<AtomicBool>, Option<&'static AtomicBool>);
 impl Cancellation {
+    /// Observe an additional host-owned cancellation flag without installing handlers in library code.
+    pub fn observing(stop: &'static AtomicBool) -> Self {
+        Self(Arc::default(), Some(stop))
+    }
     pub fn cancel(&self) {
         self.0.store(true, Ordering::Release)
     }
     fn stopped(&self) -> bool {
-        self.0.load(Ordering::Acquire)
+        self.0.load(Ordering::Acquire) || self.1.is_some_and(|s| s.load(Ordering::Acquire))
     }
 }
 

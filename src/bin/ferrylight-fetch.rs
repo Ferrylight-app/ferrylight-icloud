@@ -11,6 +11,7 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
     process::ExitCode,
+    sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
 
@@ -69,7 +70,7 @@ const HELP: &str =
 Choose --auth-only, --logout, --list-libraries, -l/--list-albums or -d/--directory DIR
 [--library ZONE] [-a/--album NAME]... [--size VERSION]... [--recent N] [--until-found N]
 [--skip-videos] [--skip-photos] [--skip-live-photos] [--live-photo-size VERSION]
-[--ignore-indexing-state] [--threads-num 1] [--resume] [--force-size] [--dry-run] [--only-print-filenames] [--no-progress-bar]
+[--ignore-indexing-state] [--threads-num 1] [--watch-with-interval SECONDS] [--resume] [--force-size] [--dry-run] [--only-print-filenames] [--no-progress-bar]
 Requires a provisioned gateway session. Never supply passwords or Apple cookies.";
 #[derive(Default)]
 struct Options {
@@ -79,6 +80,7 @@ struct Options {
     recent: Option<usize>,
     until: Option<usize>,
     timeout: u64,
+    interval: u32,
 }
 impl Options {
     fn get(&self, key: &str) -> Option<&str> {
@@ -102,8 +104,17 @@ impl Options {
                 k => k,
             };
             let mut value = match key {
-                "--username" | "--directory" | "--session" | "--library" | "--album" | "--size"
-                | "--live-photo-size" | "--recent" | "--until-found" | "--threads-num"
+                "--username"
+                | "--directory"
+                | "--session"
+                | "--library"
+                | "--album"
+                | "--size"
+                | "--live-photo-size"
+                | "--recent"
+                | "--until-found"
+                | "--threads-num"
+                | "--watch-with-interval"
                 | "--timeout-ms" => inline
                     .or_else(|| args.next())
                     .filter(|v| {
@@ -180,6 +191,7 @@ impl Options {
                         "--session"
                             | "--username"
                             | "--allow-loopback"
+                            | "--watch-with-interval"
                             | "--timeout-ms"
                             | "--library"
                             | "--list-albums"
@@ -190,6 +202,17 @@ impl Options {
                     )
                 }))
         {
+            return Err(());
+        }
+        o.interval = o
+            .get("--watch-with-interval")
+            .unwrap_or("0")
+            .parse()
+            .map_err(|_| ())?;
+        if o.interval > 0 && (!o.has("--directory") || o.has("--only-print-filenames")) {
+            return Err(());
+        }
+        if o.has("--logout") && o.has("--watch-with-interval") {
             return Err(());
         }
         o.recent = o
@@ -271,7 +294,46 @@ fn save(root: &Directory, name: &str, bytes: &[u8]) -> Result<(), Error> {
     root.publish(name, &expected, &raw)
 }
 
+static STOP: AtomicBool = AtomicBool::new(false);
+
+#[cfg(target_os = "linux")]
+extern "C" fn stop(_: libc::c_int) {
+    STOP.store(true, Ordering::Release);
+}
+
 fn run(o: Options) -> Result<(), Error> {
+    if o.interval == 0 || !o.has("--directory") {
+        return pass(&o);
+    }
+    #[cfg(target_os = "linux")]
+    for signal in [libc::SIGTERM, libc::SIGINT] {
+        // SAFETY: this standalone CLI owns the process. The handler only sets a static atomic.
+        if unsafe { libc::signal(signal, stop as *const () as libc::sighandler_t) } == libc::SIG_ERR
+        {
+            return Err(Error::Io);
+        }
+    }
+    loop {
+        if STOP.load(Ordering::Acquire) {
+            return Err(Error::Cancelled);
+        }
+        pass(&o)?;
+        let start = std::time::Instant::now();
+        let interval = Duration::from_secs(o.interval.into());
+        while start.elapsed() < interval {
+            if STOP.load(Ordering::Acquire) {
+                return Err(Error::Cancelled);
+            }
+            std::thread::sleep(
+                interval
+                    .saturating_sub(start.elapsed())
+                    .min(Duration::from_millis(50)),
+            );
+        }
+    }
+}
+
+fn pass(o: &Options) -> Result<(), Error> {
     let store: Box<dyn Store> = match o.get("--session") {
         Some(path) if o.has("--allow-loopback") => Box::new(FileStore {
             path: path.into(),
@@ -286,7 +348,7 @@ fn run(o: Options) -> Result<(), Error> {
         owner,
         o.has("--allow-loopback"),
         Duration::from_millis(o.timeout),
-        Cancellation::default(),
+        Cancellation::observing(&STOP),
     )?;
     if o.has("--logout") {
         return client.logout();
@@ -478,6 +540,7 @@ fn main() -> ExitCode {
         }
         Ok(options) => match run(options) {
             Ok(()) => ExitCode::SUCCESS,
+            Err(Error::Cancelled) => ExitCode::from(130),
             Err(error) => {
                 eprintln!("{error:?}");
                 ExitCode::FAILURE

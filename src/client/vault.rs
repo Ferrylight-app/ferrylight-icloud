@@ -29,6 +29,64 @@ impl Vault {
         }
     }
 
+    pub(super) fn claim(&mut self, owner: &str) -> Result<(), Error> {
+        #[cfg(target_os = "linux")]
+        {
+            use sha2::{Digest, Sha256};
+            use std::os::{
+                linux::net::SocketAddrExt,
+                unix::net::{SocketAddr, UnixListener},
+            };
+            let scope = format!("{}-{:x}", self.application, Sha256::digest(owner));
+            let addr = SocketAddr::from_abstract_name(scope).map_err(|_| Error::Invalid)?;
+            self.lease = Some(UnixListener::bind_addr(&addr).map_err(|_| Error::Conflict)?);
+            self.owner = Some(owner.to_owned());
+            Ok(())
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = owner;
+            Err(Error::Denied)
+        }
+    }
+
+    pub(super) fn save_fixture(&self, session: &Session) -> Result<(), Error> {
+        use std::io::Write;
+        if self.application != "ferrylight-cloud-test"
+            || session.owner != "fixture-login"
+            || self.owner.as_ref() != Some(&session.owner)
+        {
+            return Err(Error::Scope);
+        }
+        let raw = serde_json::to_vec(&serde_json::json!({"owner":session.owner,"origin":session.origin,"token":session.token,"expires":session.expires})).map_err(|_| Error::Invalid)?;
+        if raw.len() > 4096 {
+            return Err(Error::Limit);
+        }
+        let mut child = Command::new("/usr/bin/timeout")
+            .args([
+                "-k",
+                "1",
+                "8",
+                "secret-tool",
+                "store",
+                "--label=Local fixture",
+                "application",
+                self.application,
+                "profile",
+                &session.owner,
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|_| Error::Denied)?;
+        let sent = child.stdin.take().ok_or(Error::Io)?.write_all(&raw);
+        if !child.wait().map_err(|_| Error::Io)?.success() || sent.is_err() {
+            return Err(Error::Denied);
+        }
+        Ok(())
+    }
+
     fn call(&self, action: &str, owner: &str) -> Result<Vec<u8>, Error> {
         let helper = if self.application == "ferrylight-cloud-test" {
             "secret-tool"
@@ -62,14 +120,7 @@ impl Store for Vault {
     fn load(&mut self, owner: &str) -> Result<Session, Error> {
         #[cfg(target_os = "linux")]
         {
-            use sha2::{Digest, Sha256};
-            use std::os::{
-                linux::net::SocketAddrExt,
-                unix::net::{SocketAddr, UnixListener},
-            };
-            let scope = format!("{}-{:x}", self.application, Sha256::digest(owner));
-            let addr = SocketAddr::from_abstract_name(scope).map_err(|_| Error::Invalid)?;
-            self.lease = Some(UnixListener::bind_addr(&addr).map_err(|_| Error::Conflict)?);
+            self.claim(owner)?;
             let session: Session =
                 serde_json::from_slice(&self.call("lookup", owner)?).map_err(|_| Error::Invalid)?;
             if session.owner != owner {

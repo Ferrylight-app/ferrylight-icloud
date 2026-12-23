@@ -10,6 +10,10 @@ MEDIA = "signed HTTPS batch refresh, scoped dedup, disk limit, killed resume and
 FUZZ = {"edge_corpus": "1000000 edge-guided page and transaction mutations",
         "cli_corpus": "512 CLI argument and metadata mutations"}
 OPERATIONS = {
+    "login_https": "HTTPS frame binding, ADP permission, throttling and isolated sign-in",
+    "challenge_https": "HTTPS device and SMS challenges, cooldown, invalid code, lock and trust",
+    "sessions_https": "HTTPS vault denial, rotation, cross-process revocation and logout",
+
     "account_https": "HTTPS owner, changing participants and storage quota",
     "album_writes_https": "HTTPS album lifecycle, competing membership, partial acknowledgement and lost write",
     "mutations_https": "HTTPS scoped visibility, trash, restore and expunge with lost acknowledgements",
@@ -19,6 +23,7 @@ OPERATIONS = {
     "cleanup_https": "HTTPS cleanup, interrupted quarantine, ownership changes and no-clobber recovery",
 }
 PACKAGE = {
+    "watch": "watch interval, fresh sessions and cancellation during HTTP and sleep",
     **OPERATIONS,
     "media": MEDIA,
     "sidecar_package": "installed metadata companions",
@@ -39,7 +44,7 @@ REFERENCE = {
     "versions": "54 version selections against PhotoAsset.versions",
     "transfers": "12 binary transfers against download_response_to_path with explicit append policy",
     "flags": "66 option groups and aliases against upstream parser",
-    "parser": "19 CLI statuses against icloudpd parser with engine stubbed",
+    "parser": "26 CLI statuses against icloudpd parser with engine stubbed",
     "predicates": "16 selected ID comparisons against where_builder",
     "reference_tls": TLS, "reference_sync": WRITE,
 }
@@ -47,12 +52,10 @@ REFERENCE = {
 # Every remaining gap requires an independent validator. A matching string in a
 # report cannot satisfy it. Remove a gap only together with its executable test.
 GAPS = {
-    "login": "Replay ADP and sign-in frame challenges through a provider adapter",
-    "challenge": "Compare resend cooldown, rejected code and device trust transcripts",
-    "sessions": "Exercise refresh, OS vault denial and remote revocation across hosts",
+    "sessions": "Check revocation between independent host vaults, including Android",
     "mobile_cli": "Compare command output and statuses against the isolated mobile runner",
     "options": "Compare effects and exit codes for all 66 options and conflicts",
-    "automation": "Exercise watch interruption, worker shutdown, notifications and hooks",
+    "automation": "Exercise concurrent worker shutdown, SMTP, hooks and web UI",
     "security": "Verify independent review and high/critical issue disposition",
     "platform": "Compare device UniFFI with Kotlin",
     "performance": "Repeat equal-work Kotlin, binding, native and upstream budgets on dedicated hardware",
@@ -61,9 +64,9 @@ GAPS = {
 REQUIRE = {
     "page": "golden malformed_and_ambiguous_manifests failures_never_contain_payload_and_do_not_advance",
     "stdio": "sdk mcp",
-    "login": "no_implicit_retries_or_unrequested_fallback",
-    "challenge": "sms_code_result_is_scoped_to_the_active_challenge",
-    "sessions": "tls logout_is_terminal_even_on_store_failure",
+    "login": "login_https debug_login_https no_implicit_retries_or_unrequested_fallback",
+    "challenge": "challenge_https debug_challenge_https sms_code_result_is_scoped_to_the_active_challenge",
+    "sessions": "sessions_https debug_sessions_https tls logout_is_terminal_even_on_store_failure",
     "account": "account_https debug_account_https usage_accounts_for_quota_and_owner",
     "zones": "wire wire_reference provider tls scoped_pagination_delta_and_version_priority",
     "albums": "wire wire_reference provider album_hierarchy_and_tombstones_are_atomic",
@@ -81,8 +84,8 @@ REQUIRE = {
     "cleanup": "cleanup_https debug_cleanup_https no_cleanup_without_two_complete_scans_and_unchanged_unique_copy",
     "offline": "cache cache_reference transfer::directory::linux::tests::state_replacement_crashes paired_upload_resume_and_uncertain_commit",
     "mobile_cli": "cli_list_read_verify_and_reject",
-    "options": "flags parser predicates reference_tls tests::offset_boundaries",
-    "automation": "cancellation_reaps_a_stalled_request_without_revoking_the_session",
+    "options": "watch flags parser predicates reference_tls tests::offset_boundaries",
+    "automation": "watch cancellation_reaps_a_stalled_request_without_revoking_the_session",
     "isolation": ("guards network tls checkpoint_keys_partition_identical_resources_by_owner_and_origin "
                   "rejects_misbound_origins_and_sessions_before_io client::cloud::tests::reusing_a_profile_name_does_not_authorize_an_old_snapshot"),
     "redaction": "package_scan reference_scan guards tls failures_never_contain_payload_and_do_not_advance",

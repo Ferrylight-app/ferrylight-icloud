@@ -18,7 +18,7 @@ bash ci/keyring.sh target/debug/ferrylight-cloud
 bash ci/reference.sh
 ~~~
 
-The last command checks a pinned icloudpd checkout. The parser suite checks the aliases of all 66 groups and compares 19 exit codes with the upstream engine
+The last command checks a pinned icloudpd checkout. The parser suite checks the aliases of all 66 groups and compares 26 exit codes with the upstream engine
 stubbed. Separately, tests/behavior.py runs the real where_builder predicate in 16 cases and compares the selected IDs
 to CLI output from the HTTPS server. This covers inclusive UTC dates, filename patterns, screenshots and media filters.
 It does not establish parity for the complete CLI or storage effects.
@@ -167,3 +167,22 @@ run against independent instances of this in-memory server over TLS. The server 
   Quarantine requires a recently deleted record. The atomic Linux rename cannot replace an existing file.
   Repeat after interruption to verify the destination. A failed post-move scan leaves the bytes in place.
   No purge is provided. Directory locks coordinate clients. Do not share with untrusted same-UID writers.
+
+## Disposable sign-in integration
+
+Only use `--test-sign-in` and `--test-refresh` with `-u fixture-login --test-ca CA` in the
+throwaway D-Bus created by tests/vault.sh. The [local provider](../tests/auth_wire.py) defines
+the synthetic exchange. Production sign-in remains out of scope. Never provide a real password,
+token, account, verification code or certificate key. The test command replaces the dedicated
+fixture profile on successful completion.
+
+The sign-in command reads one JSON object of up to 4096 bytes on stdin. The fields are port
+(localhost above 1023), region (com or cn), proof (40 synthetic hex digits), channel (device
+or sms), code (literal fixture-code), approve, trust and resend (explicit booleans).
+The client pins the test address and sends no cookie during sign-in. It checks the returned
+owner and sign-in frame at each stage. The web approval, second send and device trust require
+explicit consent. A requested resend respects a one-to-five-second provider cooldown.
+Only the final response can provision a short-lived Secret Service session. No plaintext fallback
+is available. A refresh with unverifiable credentials clears the local fixture. Revocation is
+observed on the next authenticated request. Tests use separate processes sharing one Linux
+vault. Independent host stores, mobile logout and production trust protocols remain unverified.

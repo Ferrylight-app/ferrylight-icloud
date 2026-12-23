@@ -1,0 +1,124 @@
+"""One disposable local provider, one isolated OS vault, no real identifiers or sign-in data."""
+import json
+import os
+import subprocess
+import sys
+import time
+
+history=[]
+fault=""
+current=None
+last_send=0
+frame=None
+profile="fixture-login"
+proof=os.urandom(20).hex()
+access=os.urandom(24).hex()
+
+
+def handle(handler, action, data):
+    global current,last_send,frame
+    assert not handler.headers.get("Authorization")
+    cookie=handler.headers.get("Cookie")
+    history.append(action)
+    body=dict(owner=profile)
+    status=200
+    if action.startswith("fixture/"):
+        assert not cookie and data["owner"]==profile
+        if action=="fixture/frame":
+            frame=os.urandom(12).hex()
+            assert data["region"] in ("com","cn")
+        else:
+            assert frame and data["frame"]==frame
+        body["frame"]=frame
+        if action=="fixture/signin":
+            assert data["proof"]==proof
+            status={"throttle":429,"unavailable":503,"wrong":403}.get(fault,409)
+            body["adp"]=True
+            if fault=="frame":
+                body["frame"]="other"
+        elif action=="fixture/web":
+            body["approved"]=fault!="denied"
+        elif action=="fixture/send":
+            if history.count(action)>1:
+                assert time.monotonic()-last_send>=1
+            last_send=time.monotonic()
+            body["cooldown"]=1
+            status=503 if fault=="push" else 202
+        elif action=="fixture/verify":
+            assert data["channel"] in ("device","sms") and data["code"]=="fixture-code"
+            status=401 if fault=="expired" else 409 if data["channel"]=="sms" else 200
+            body["securityCode"]=dict(valid=fault!="invalid",securityCodeLocked=fault=="locked")
+        elif action=="fixture/trust":
+            status=403 if fault=="trust" else 200
+        elif action=="fixture/finish":
+            assert history[-2]=="fixture/trust"
+            current=access
+            body.update(token=current,expires=int(time.time())+600)
+        else:
+            assert action=="fixture/frame"
+    else:
+        assert current and cookie=="X-APPLE-WEBAUTH-TOKEN="+current
+        if fault=="revoked":
+            status=421
+        elif action.endswith("account/refresh"):
+            current=os.urandom(24).hex()
+            body.update(token=current,expires=int(time.time())+600)
+            if fault=="other":
+                body["owner"]="other"
+        else:
+            assert action.endswith("zones/list")
+            body["zones"]=[]
+    handler.send_response(status)
+    handler.end_headers()
+    handler.wfile.write(json.dumps(body).encode())
+
+
+def exercise(root,port):
+    global fault
+    cli=[sys.argv[1],"-u",profile,"--test-ca",str(root/"ca")]
+    def check(arg,problem="",code=0,env=None,**values):
+        global fault
+        fault=problem
+        history.clear()
+        body=dict(region="cn",channel="sms",proof=proof,code="fixture-code",approve=True,trust=True,resend=False,port=port)
+        body.update(values)
+        p=subprocess.run([*cli,arg],input=json.dumps(body),text=True,capture_output=True,timeout=10,env=env)
+        assert p.returncode==code,(arg,problem,p.stderr)
+        assert not p.stdout and all(not v or v not in p.stderr for v in (proof,current,frame,access,"fixture-code"))
+    login="--test-sign-in"
+    check(login,"",1,port=80)
+    assert not history
+    for problem in ("frame","wrong","denied","throttle","unavailable","push","invalid","locked","expired","trust"):
+        check(login,problem,1,channel="device")
+        assert "fixture/finish" not in history
+        if problem=="push":
+            assert history.count("fixture/send")==1
+        check("--auth-only",code=1)
+        assert not history
+    check(login,code=1,approve=False)
+    assert history==["fixture/frame","fixture/signin"]
+    check(login,code=1,trust=False)
+    assert "fixture/trust" not in history
+    check(login,code=1,env=dict(os.environ,DBUS_SESSION_BUS_ADDRESS="unix:path=/nonexistent-vault"))
+    check("--auth-only",code=1)
+    assert not history
+    check(login,resend=True)
+    assert history==["fixture/frame","fixture/signin","fixture/web","fixture/send","fixture/send","fixture/verify","fixture/trust","fixture/finish"]
+    check("--auth-only")
+    print("PASS HTTPS frame binding, ADP permission, throttling and isolated sign-in")
+    check("--test-refresh")
+    check("--auth-only")
+    check("--auth-only","revoked",1)
+    check("--auth-only",code=1)
+    assert not history
+    check(login,channel="device",region="com")
+    check("--auth-only")
+    print("PASS HTTPS device and SMS challenges, cooldown, invalid code, lock and trust")
+    check("--test-refresh","other",1)
+    check("--auth-only",code=1)
+    assert not history
+    check(login)
+    check("--logout")
+    check("--auth-only",code=1)
+    assert not history
+    print("PASS HTTPS vault denial, rotation, cross-process revocation and logout")

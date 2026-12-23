@@ -14,6 +14,7 @@ const HELP: &str =
 [--media-origin HTTPS_ORIGIN --media-ip IPV4]
 [--download ID ... --directory DIR [--size VERSION] [--file-match-policy POLICY]]
 [--cache DIR [--offline | --queue-refresh | --refresh]]
+[--test-sign-in | --test-refresh for fixture-login and --test-ca only]
 [--test-favorite ID | --test-operation [--directory DIR] with --test-ca only]
 [--library NAME] [--refresh] [--ignore-indexing-state] [--recent N]
 [--exclude-filename PATTERN]... [--skip-screenshots] [--skip-photos | --skip-videos] [--skip-live-photos]
@@ -159,7 +160,9 @@ fn parse(args: Vec<String>) -> Result<Options, ()> {
                         && !v.chars().any(char::is_control)
                 })
                 .ok_or(())?,
-            "--test-operation"
+            "--test-sign-in"
+            | "--test-refresh"
+            | "--test-operation"
             | "--skip-photos"
             | "--skip-videos"
             | "--skip-screenshots"
@@ -207,6 +210,16 @@ fn parse(args: Vec<String>) -> Result<Options, ()> {
     }
     if values.contains_key("--media-origin") != values.contains_key("--media-ip")
         || (downloads.is_empty() && values.contains_key("--media-ip"))
+    {
+        return Err(());
+    }
+    if (values.contains_key("--test-sign-in") || values.contains_key("--test-refresh"))
+        && (values.len() != 3
+            || !values.contains_key("--test-ca")
+            || values.get("--username").map(String::as_str) != Some("fixture-login")
+            || !albums.is_empty()
+            || !downloads.is_empty()
+            || !excludes.is_empty())
     {
         return Err(());
     }
@@ -388,11 +401,23 @@ fn matches_name(pattern: &str, name: &str, budget: &mut usize) -> Result<bool, E
 fn run(o: Options) -> Result<(), Error> {
     let has = |k: &str| o.values.contains_key(k);
     let owner = o.values["--username"].to_ascii_lowercase();
+    if has("--test-sign-in") {
+        use std::io::Read;
+        let mut bytes = Vec::new();
+        std::io::stdin()
+            .take(4097)
+            .read_to_end(&mut bytes)
+            .map_err(|_| Error::Io)?;
+        return Cloud::test_sign_in(o.values["--test-ca"].clone().into(), &bytes);
+    }
     let mut cloud = Cloud::from_vault(
         &owner,
         o.values.get("--test-ca").map(Into::into),
         Cancellation::default(),
     )?;
+    if has("--test-refresh") {
+        return cloud.test_refresh();
+    }
     if has("--test-operation") {
         use std::io::Read;
         let mut bytes = Vec::new();

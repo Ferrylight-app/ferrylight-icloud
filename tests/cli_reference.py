@@ -34,6 +34,10 @@ if __name__ == "__main__":
     with run() as host:
         count = 0
         for flags in [
+            ["--auth-only","--watch-with-interval","1"], ["-l","--watch-with-interval","1"],
+            ["-d",host,"--only-print-filenames","--watch-with-interval","1"], ["--list-libraries","--watch-with-interval","0"],
+            ["--list-libraries","--watch-with-interval","1"], ["-d",host,"--dry-run","--watch-with-interval","0"],
+            ["-d",host,"--dry-run","--watch-with-interval","-1"],
             ["-d", host, "--threads-num", "3", "--dry-run"], ["-d", host, "--threads-num", "bad"],
             ["-d", host, "--ignore-indexing-state", "--dry-run"], ["-d", host, "--size=medium", "--dry-run"],
             [], ["--auth-only"], ["--list-albums"], ["-l"], ["--list-libraries"],

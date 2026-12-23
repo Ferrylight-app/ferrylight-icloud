@@ -65,7 +65,7 @@ options_log_level | --log-level | choices=['debug', 'info', 'error'] default='de
 options_no_progress_bar | --no-progress-bar | action='store_true' | subset
 options_threads_num | --threads-num | type=int default=1 | subset
 options_domain | --domain | choices=['com', 'cn'] default='com' | unsupported
-options_watch_with_interval | --watch-with-interval | type=non_negative_int default=None | unsupported
+options_watch_with_interval | --watch-with-interval | type=non_negative_int default=None | gateway subset
 options_webui_api | --webui-api | action='store_true' | unsupported
 options_password_provider | --password-provider | choices=['console', 'keyring', 'parameter', 'webui'] default=None action='append' type=lower | unsupported
 options_mfa_provider | --mfa-provider | choices=['console', 'webui'] default='console' type=lower | unsupported

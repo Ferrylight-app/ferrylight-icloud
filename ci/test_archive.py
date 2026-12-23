@@ -1,6 +1,8 @@
 """Destructive checks on a private copy of this run's actual package."""
 from pathlib import Path
 import shutil
+import io
+import tarfile
 import sys
 import tempfile
 
@@ -23,6 +25,20 @@ def test(source, sha):
             shutil.copyfile(source/path, root/path)
         gate.archive(root, sha)
         original = (root/name).read_bytes()
+        # A re-sealed archive may preserve Cargo.toml.orig but enable a build hook in Cargo.toml.
+        with tarfile.open(source/name,"r:gz") as src, tarfile.open(root/name,"w:gz") as dest:
+            for entry in src:
+                data=src.extractfile(entry).read()
+                if entry.name==gate.CRATE+"/Cargo.toml":
+                    modified=data.replace(b"build = false",b'build = "src/lib.rs"')
+                    assert modified!=data
+                    data=modified
+                    entry.size=len(data)
+                dest.addfile(entry,io.BytesIO(data))
+        (root/"SHA256SUMS").write_text("".join(
+            f"{gate.digest((root/p).read_bytes())}  {p}\n" for p in ("COMMIT", name)))
+        reject(root,sha)
+        shutil.copyfile(source/"SHA256SUMS",root/"SHA256SUMS")
         (root/name).write_bytes(original + b"bad")
         reject(root, sha)
         (root/name).write_bytes(original)

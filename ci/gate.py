@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 import tarfile
+import tomllib
 
 from contracts import FUZZ, REQUIRE, GAPS, PACKAGE, REFERENCE
 
@@ -69,6 +70,22 @@ def inventory():
         require(all(Path(p).is_file() and ".." not in Path(p).parts and not Path(p).is_absolute() for p in paths))
 
 
+def check_manifest(content):
+    # Reconstruct the approved normalized manifest for this single-package crate.
+    # This binds Cargo's operative build settings as well as Cargo.toml.orig.
+    expected = tomllib.loads(Path("Cargo.toml").read_text())
+    expected["package"].update(build=False,autolib=False,autobins=False,autoexamples=False,
+                               autotests=False,autobenches=False,readme="README.md")
+    expected["lib"] = dict(name="ferrylight_icloud",path="src/lib.rs")
+    for kind,folder in (("bin","src/bin"),("test","tests"),("example","examples")):
+        expected[kind] = [dict(name=p.stem,path=str(p)) for p in sorted(Path(folder).glob("*.rs"))]
+    for section in [expected,*expected["target"].values()]:
+        for name,value in section["dependencies"].items():
+            if isinstance(value,str):
+                section["dependencies"][name] = dict(version=value)
+    require(encode(tomllib.loads(content.decode()))==encode(expected))
+
+
 def archive(root, sha):
     name = CRATE + ".crate"
     require((root/"COMMIT").read_bytes() == (sha+"\n").encode())
@@ -86,11 +103,15 @@ def archive(root, sha):
             content = tar.extractfile(item).read()
             if path == ".cargo_vcs_info.json":
                 require(decode(content)["git"] == {"sha1": sha})
-            elif path != "Cargo.toml":
+            elif path == "Cargo.toml":
+                check_manifest(content)
+            else:
                 source = "Cargo.toml" if path == "Cargo.toml.orig" else path
                 require(not Path(source).is_absolute() and Path(source).read_bytes() == content)
         expected = {"Cargo.lock", "Cargo.toml", "Cargo.toml.orig", ".cargo_vcs_info.json", "tests/sdk.py"}
-        expected.update(str(p) for p in Path("src").rglob("*.rs"))
+        for folder in ("src","examples","tests"):
+            expected.update(str(p) for p in Path(folder).rglob("*.rs"))
+        expected.update(str(p) for p in Path("tests").glob("*.py"))
         require({CRATE+"/"+p for p in expected} <= seen)
 
 
