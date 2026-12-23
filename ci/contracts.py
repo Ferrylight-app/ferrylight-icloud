@@ -116,6 +116,6 @@ REQUIRE = {
     "fuzz": "edge_corpus cli_corpus mutations_are_deterministic_and_fail_atomically truncated_and_mutated_inputs_are_total",
     "security": "android_vault jvm_scan security_reports guards tls package_scan reference_scan",
     "platform": "device_ffi jvm_ffi offline_apk chromium android webview replay_device",
-    "performance": "paired four_runtimes",
+    "performance": "paired four_runtimes device_budget",
     "package": "archive installed network guards tls sdk mcp sync",
 }

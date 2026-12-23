@@ -4,7 +4,41 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::time::Instant;
 
+// Both revisions compile this driver. The baseline predates the libc dependency.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn counters() -> [u64; 4] {
+    #[repr(C)]
+    #[derive(Default)]
+    struct Usage {
+        times: [i64; 4],
+        data: [i64; 14],
+    }
+    extern "C" {
+        fn getrusage(who: i32, usage: *mut Usage) -> i32;
+        fn clock_gettime(id: i32, stamp: *mut [i64; 2]) -> i32;
+    }
+    let mut time = [0; 2];
+    let mut usage = Usage::default();
+    // SAFETY: Linux x86_64 ABI, writable aligned rusage and timespec of the exact size.
+    unsafe {
+        assert_eq!(getrusage(1, &mut usage), 0);
+        assert_eq!(clock_gettime(3, &mut time), 0);
+    }
+    [
+        (time[0] * 1_000_000_000 + time[1]) as u64,
+        usage.data[13] as u64,
+        usage.data[4] as u64,
+        usage.data[5] as u64,
+    ]
+}
+#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+fn counters() -> [u64; 4] {
+    panic!("Linux x86_64 only")
+}
+
 fn main() {
+    let diagnostic = std::env::args().nth(1).as_deref() == Some("--trace");
+    let mut trace = Vec::<[u64; 4]>::new();
     let template = std::fs::read_to_string("target/big.json").unwrap();
     let mut samples = Vec::new();
     let mut digest = Sha256::new();
@@ -15,9 +49,16 @@ fn main() {
     };
     for i in 0..1100 * factor {
         let input = template.replace("z0000", &format!("z{i:04}"));
+        let before = diagnostic.then(counters);
         let start = Instant::now();
         let output = read_page(input);
         let ns = start.elapsed().as_nanos() as u64;
+        if let Some(before) = before {
+            let after = counters();
+            if i >= 100 {
+                trace.push(std::array::from_fn(|j| after[j] - before[j]));
+            }
+        }
         digest.update(output.as_bytes());
         if i >= 100 * factor {
             samples.push(ns)
@@ -41,6 +82,6 @@ fn main() {
         .collect::<Vec<_>>();
     println!(
         "{}",
-        json!({"peak_KiB":peak,"switches":switches,"samples":raw,"digest":format!("{:x}",digest.finalize()),"metrics":[samples[500*factor-1],samples[950*factor-1],samples[990*factor-1],factor as f64*1e12/samples.iter().sum::<u64>() as f64,peak]})
+        json!({"trace":trace,"peak_KiB":peak,"switches":switches,"samples":raw,"digest":format!("{:x}",digest.finalize()),"metrics":[samples[500*factor-1],samples[950*factor-1],samples[990*factor-1],factor as f64*1e12/samples.iter().sum::<u64>() as f64,peak]})
     );
 }

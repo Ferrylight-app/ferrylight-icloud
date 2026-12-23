@@ -9,7 +9,11 @@ export PATH="$ANDROID_HOME/build-tools/35.0.0:$PATH"
 jar="$ANDROID_HOME/platforms/android-35/android.jar"
 git rev-parse HEAD > "$kit/REVISION"
 cp "$kit/REVISION" "$tmp/assets/"
-cp tests/offline/README.md "$kit/"
+cp tests/offline/{README.md,budget.py} "$kit/"
+python3 -B tests/offline/test_budget.py
+mkdir "$tmp/base"
+git archive 781d0d9e6de5c9c14fc67b740839247524f35e2a | tar -x -C "$tmp/base"
+cargo build --manifest-path "$tmp/base/Cargo.toml" --locked --release --lib --target x86_64-linux-android --target aarch64-linux-android
 for arch in aarch64 x86_64; do
     abi=arm64-v8a
     linker=$CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER
@@ -18,6 +22,18 @@ for arch in aarch64 x86_64; do
     json=("$out"/deps/libserde_json-*.rlib)
     test "${#json[@]}" = 1
     mkdir -p "$tmp/lib/$abi"
+    for side in base current; do
+        library="$out"
+        extra=()
+        if [[ $side == base ]]; then
+            library="$tmp/base/$out"
+            extra=(--cfg baseline)
+        fi
+        rustc --edition 2021 --target "$arch-linux-android" --crate-type cdylib -C opt-level=3 -C strip=symbols \
+          -C linker="$linker" -C link-arg=-Wl,-z,max-page-size=16384 -L "dependency=$library/deps" \
+          -L dependency="$(dirname "$(dirname "$library")")/release/deps" "${extra[@]}" \
+          --extern ferrylight_icloud="$library/libferrylight_icloud.rlib" tests/offline/timing.rs -o "$tmp/lib/$abi/libtimer_$side.so"
+    done
     rustc --edition 2021 --target "$arch-linux-android" --crate-type cdylib -C opt-level=s -C strip=symbols \
       -C linker="$linker" -C link-arg=-Wl,-z,max-page-size=16384 -L "dependency=$out/deps" -L dependency=target/release/deps \
       --extern ferrylight_icloud="$out/libferrylight_icloud.rlib" --extern serde_json="${json[0]}" \
@@ -41,7 +57,7 @@ aapt2 dump badging "$apk" > badging
 grep -Fq "package: name='org.ferrylight.lab.offline'" badging
 if grep -q '^uses-permission' badging; then exit 1; fi
 cd "$kit"
-sha256sum Ferrylight-Offline-Check.apk README.md REVISION CERTIFICATE.txt > SHA256SUMS
+sha256sum Ferrylight-Offline-Check.apk budget.py README.md REVISION CERTIFICATE.txt > SHA256SUMS
 sha256sum -c SHA256SUMS
 cat SHA256SUMS
 # Install only in this CI workflow's dedicated x86_64 emulator.
@@ -49,8 +65,8 @@ test "${GITHUB_ACTIONS:-}" = true
 test "$(adb shell getprop ro.boot.qemu | tr -d '\r')" = 1
 test "$(adb shell getprop ro.product.cpu.abi | tr -d '\r')" = x86_64
 adb install "$apk"
-python3 - <<'PY'
-import hashlib,json,subprocess,time
+python3 -B - <<'PY'
+import base64,gzip,hashlib,json,subprocess,time,budget
 from pathlib import Path
 out=[]
 for phase in ('initial','reopened'):
@@ -58,7 +74,7 @@ for phase in ('initial','reopened'):
         return subprocess.check_output(['adb',*args],text=True,timeout=25)
     adb('shell','am','force-stop','org.ferrylight.lab.offline')
     adb('logcat','-c')
-    adb('shell','am','start','-W','-n','org.ferrylight.lab.offline/.Check')
+    adb('shell','am','start','-W','-n','org.ferrylight.lab.offline/.Check',*(['--ez','timing','true'] if phase=='reopened' else []))
     for _ in range(30):
         log=adb('logcat','-d','-v','raw','-s','OfflineCheck:I')
         rows=[s for s in log.splitlines() if s.startswith('{')]
@@ -71,5 +87,18 @@ for phase in ('initial','reopened'):
 report=dict(environment="emulator",apk=hashlib.sha256(Path('Ferrylight-Offline-Check.apk').read_bytes()).hexdigest(),results=out)
 Path('../emulator.json').write_text(json.dumps(report,indent=2)+'\n')
 print(json.dumps(report))
+for _ in range(120):
+    lines=adb("logcat","-d","-v","raw","-s","OfflineTiming:I").splitlines()
+    if "end" in lines: break
+    time.sleep(.5)
+assert lines[-1]=="end"
+parts=[line for line in lines if line.startswith("part")]
+assert all(line.startswith(f"part{i}=") for i,line in enumerate(parts))
+blob=base64.b64decode("".join(line.split("=",1)[1] for line in parts),validate=True)
+raw=gzip.decompress(blob)
+data=json.loads(raw,object_pairs_hook=budget.unique)
+out=budget.audit(data,Path("REVISION").read_text().strip(),"x86_64")
+Path("../platform/device.json").write_bytes(raw)
+print("Emulator diagnostic only",out["status"])
 PY
 echo 'PASS offline universal APK on x86_64 emulator, cold and reopened'

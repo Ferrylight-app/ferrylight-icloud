@@ -63,13 +63,17 @@ class Evidence(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             log = root/"platform.log"
+            data=dict(version=1,revision=self.identity["sha"],base=gate.BASE,abi="x86_64",warmup=50,samples=200,
+                      peakKiB=100,series=[[["B" if i>=12 and (i//2+s+i)%2 else "A",[1000]*200]
+                                           for i in range(36)] for s in range(3)])
+            (root/"device.json").write_bytes(gate.encode(data))
             log.write_text("PASS JVM Kotlin and direct UniFFI, disabled bridge and missing library\nPASS Android Kotlin and direct UniFFI on x86_64 with default-off and fallback\nPASS offline universal APK on x86_64 emulator, cold and reopened\nPASS Android Keystore restart, account switch, recovery, expiry and remote revocation\nPASS Chromium offline restart and CORS\nPASS Android projection and invalid input\nPASS WebView offline cache and CORS\nPASS Android replay, changes and integrity against Linux\n")
             raw = gate.encode(gate.evidence(root,"platform", self.identity))
             (root/"report.json").write_bytes(raw)
             needs = {"platform":{"result":"success", "outputs":{"digest":gate.digest(raw)}}}
             def read():
                 return gate.consume(root, "platform", self.identity, needs)
-            self.assertEqual(read(), ["android","android_vault","chromium","device_ffi","jvm_ffi","offline_apk","replay_device","webview"])
+            self.assertEqual(read(), ["android","android_vault","chromium","device_budget","device_ffi","jvm_ffi","offline_apk","replay_device","webview"])
             needs["platform"]["result"] = "failure"
             with self.assertRaises(ValueError):
                 read()

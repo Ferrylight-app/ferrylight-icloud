@@ -16,16 +16,17 @@ from contracts import FUZZ, REQUIRE, GAPS, PACKAGE, REFERENCE
 
 sys.path.insert(0, str(Path("tests").resolve()))
 import paired
+from offline import budget
 
 BASE = "781d0d9e6de5c9c14fc67b740839247524f35e2a"
 CRATE = "ferrylight-icloud-0.1.0"
 FILES = {
     "jvm-scan": {"jvm.json", "review.sarif", "reconciliation.json"},
-    "cross": {"runtime.json","diagnostics.json"},
+    "cross": {"runtime.json","diagnostics.json","rust-trace.json"},
     "security": {"security.json", "review.sarif", "reconciliation.json"},
     "preview": {"fuzz.log", "rust.log", "package.log", "reference.log", "COMMIT", "SHA256SUMS", CRATE+".crate"},
     "performance": {"paired.json", "revisions.txt"},
-    "platform": {"platform.log"},
+    "platform": {"platform.log","device.json"},
 }
 
 
@@ -140,6 +141,7 @@ def cases(root, job, sha):
     if job == "cross":
         runtime = decode((root/"runtime.json").read_bytes())
         compare.jitter.audit(decode((root/"diagnostics.json").read_bytes()),runtime["preflight"]["cpu"])
+        compare.rust_tail.audit(decode((root/"rust-trace.json").read_bytes()))
         return compare.audit(runtime)
     if job in ("jvm-scan", "security"):
         data = decode((root/("jvm.json" if job=="jvm-scan" else "security.json")).read_bytes())
@@ -152,12 +154,13 @@ def cases(root, job, sha):
         paired.audit(decode((root/"paired.json").read_bytes()))
         return ["paired"]
     if job == "platform":
-        return transcript(root/"platform.log", {"jvm_ffi":"JVM Kotlin and direct UniFFI, disabled bridge and missing library", "device_ffi":"Android Kotlin and direct UniFFI on x86_64 with default-off and fallback", "offline_apk":"offline universal APK on x86_64 emulator, cold and reopened","android_vault":"Android Keystore restart, account switch, recovery, expiry and remote revocation", "chromium":"Chromium offline restart and CORS", "android":"Android projection and invalid input", "webview":"WebView offline cache and CORS", "replay_device":"Android replay, changes and integrity against Linux"})
+        budget.audit(decode((root/"device.json").read_bytes()),sha,"x86_64")
+        return ["device_budget"] + transcript(root/"platform.log", {"jvm_ffi":"JVM Kotlin and direct UniFFI, disabled bridge and missing library", "device_ffi":"Android Kotlin and direct UniFFI on x86_64 with default-off and fallback", "offline_apk":"offline universal APK on x86_64 emulator, cold and reopened","android_vault":"Android Keystore restart, account switch, recovery, expiry and remote revocation", "chromium":"Chromium offline restart and CORS", "android":"Android projection and invalid input", "webview":"WebView offline cache and CORS", "replay_device":"Android replay, changes and integrity against Linux"})
     archive(root, sha)
     rust = (root/"rust.log").read_text()
     names = re.findall(r"^test (\S+) \.\.\. ok$", rust, re.M)
     require("FAILED" not in rust and "test result: ok." in rust)
-    external = set(FUZZ) | set(PACKAGE) | set(REFERENCE) | {"jvm_scan", "four_runtimes", "security_reports", "device_ffi", "jvm_ffi", "archive", "offline_apk", "android_vault", "android", "chromium", "webview", "replay_device", "paired", "reference_scan", "package_scan"}
+    external = set(FUZZ) | set(PACKAGE) | set(REFERENCE) | {"device_budget", "jvm_scan", "four_runtimes", "security_reports", "device_ffi", "jvm_ffi", "archive", "offline_apk", "android_vault", "android", "chromium", "webview", "replay_device", "paired", "reference_scan", "package_scan"}
     required = set(" ".join(REQUIRE.values()).split()) - external
     require(coverage(names, required) and not external.intersection(names))
     package = dict(PACKAGE, package_scan="package diagnostic containment")

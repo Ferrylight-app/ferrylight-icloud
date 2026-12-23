@@ -295,3 +295,19 @@ The checkpoint suffix and CLI grid changes affect those trees. The loopback
 Activity, manifest, Android session test, native session bridge, certificate
 generation, platform script and workflow are unchanged. Recheck the new
 revision independently before any release.
+
+### Tail diagnostics and offline comparison
+
+The six original Rust processes remain in the cross-runtime budget. A separate
+six-process cohort records wall time, thread CPU time, involuntary switches
+and page faults per request on Linux x86_64. Instrumentation has a cost.
+Its counters help diagnose slow calls and never replace primary samples.
+Missing traces invalidate the comparison.
+
+The universal Offline Check package runs the same golden page against two
+locked builds. See tests/offline/README.md for the three-series protocol.
+CI replays the emulator report against the exact revision and ABI. The
+device_budget case establishes execution only. An unstable control remains
+inconclusive. Emulator timings cannot establish arm64 performance or independent
+per-library memory use. Physical evidence and stable comparative budgets are
+still outstanding.
