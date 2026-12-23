@@ -89,18 +89,41 @@ class Evidence(unittest.TestCase):
         run = dict(tool=dict(driver=dict(name="CodeQL",rules=[dict(id="r",properties={"security-severity":"7.0"})])),
                    results=[dict(ruleId="r")],invocations=[dict(executionSuccessful=True)])
         document = dict(version="2.1.0",runs=[run])
+        path = "tests/webview/SessionProbe.java"
+        loc = dict(physicalLocation=dict(artifactLocation=dict(uri=path),region=dict(startLine=34)))
+        run["results"][0].update(locations=[loc], message=dict(text="private-canary"))
+        run["tool"]["driver"]["rules"][0]["properties"]["security-severity"]="5.9"
+        commit = security.head()
+        run["versionControlProvenance"]=[dict(revisionId=commit)]
+        good = dict(code=dict(java=dict(sha256="e"*64,**security.sarif(document))))
+        with tempfile.TemporaryDirectory() as work:
+            root=Path(work)
+            raw=security.render(good["code"],commit)
+            self.assertNotIn(b"private-canary",raw)
+            self.assertIn(path.encode(),raw)
+            (root/"review.sarif").write_bytes(raw)
+            security.check_projection(root,good,commit)
+            for before, after in ((b'"startLine":34',b'"startLine":33'), (commit.encode(),b'f'*40),
+                                  (path.encode(), b'other.java'), (b'"ruleId":"r"',b'"ruleId":"x"')):
+                (root/"review.sarif").write_bytes(raw.replace(before,after))
+                with self.assertRaises(ValueError):
+                    security.check_projection(root,good,commit)
+        run["versionControlProvenance"]=[dict(revisionId="b"*40)]
+        with self.assertRaises(ValueError):
+            security.sarif(document)
+        del run["versionControlProvenance"]
         for score in ["7.0","9.8","NaN","-1"]:
             run["tool"]["driver"]["rules"][0]["properties"]["security-severity"]=score
             with self.assertRaises(ValueError):
                 security.sarif(document)
         run["results"]=[]
-        self.assertEqual(security.sarif(document),dict(rules=1,findings=0))
+        self.assertEqual(security.sarif(document),dict(rules=1,findings=0,alerts=[],revisionSource="checkout"))
         run["tool"]["extensions"]=[{"rules":run["tool"]["driver"].pop("rules")}]
-        self.assertEqual(security.sarif(document),dict(rules=1,findings=0))
+        self.assertEqual(security.sarif(document),dict(rules=1,findings=0,alerts=[],revisionSource="checkout"))
         run["invocations"][0]["executionSuccessful"]=False
         with self.assertRaises(ValueError):
             security.sarif(document)
-        data = dict(code={k:dict(rules=1, findings=0, sha256="e"*64) for k in security.LANGUAGES},
+        data = dict(code={k:dict(rules=1, findings=0,alerts=[], sha256="e"*64) for k in security.LANGUAGES},
                     dependency={k:dict(errors=0,warnings=0) for k in security.SCANS},
                     lock=security.sha(Path("Cargo.lock")), crates=security.inventory(),
                     secrets=dict(count=0,sha256="b"*64),deny="d"*64)
@@ -119,6 +142,23 @@ class Evidence(unittest.TestCase):
         data["secrets"]["count"]=1
         with self.assertRaises(ValueError):
             security.audit(data)
+
+    def test_independent_review(self):
+        import review
+        data = dict(repository=review.REPO, revision="a"*40, lock="a"*64, crate="b"*64)
+        accepted = dict(user=dict(id=31, type="User"), commit_id=data["revision"],
+                        state="APPROVED", author_association="MEMBER", body=review.message(data))
+        self.assertTrue(review.approved([accepted], data, 31, 32))
+        for change in (dict(state="DISMISSED"), dict(commit_id="b"*40), dict(body="LGTM"),
+                       dict(author_association="NONE"), dict(user=dict(id=31,type="Bot"))):
+            self.assertFalse(review.approved([accepted,{**accepted,**change}],data,31,32))
+        for field in ("revision","crate","lock","repository"):
+            self.assertFalse(review.approved([accepted],{**data,field:"c"*40},31,32))
+        self.assertFalse(review.approved([accepted],data,31,31))
+        self.assertFalse(review.approved([accepted],data,32,31))
+        self.assertFalse(review.approved([],data,31,32))
+        self.assertFalse(review.approved([{**accepted,"user":dict(id=review.AUTHOR_ID,type="User")}],
+                                         data,review.AUTHOR_ID,32))
 
     def test_incomplete_or_duplicate(self):
         with self.assertRaises(ValueError):

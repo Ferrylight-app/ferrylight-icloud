@@ -209,3 +209,26 @@ disabled. Both launches request two cross-origin stylesheets. The probe checks b
 interceptions and the rendered pixel (green for the allowed response, red if the denied
 response overrides it, blue if neither applied). The second launch deletes the private
 copy. Chromium separately tests JavaScript fetch, Cache Storage, offline denial and clearing.
+
+### Independent security review
+
+Both scanner artifacts include a reduced SARIF 2.1.0 report, `review.sarif`.
+It preserves rule IDs, severity, repository paths, first lines and hashes of tracked
+files. The producer compares their bytes with the Git tree. The release job repeats
+this check and rebuilds the report. The SHA-256 of each original SARIF input is
+included. No source excerpts, messages, credentials, invocation arguments or absolute
+paths are uploaded. A supplied SARIF revision must match the checkout. If CodeQL
+omits the revision, `revisionSource=checkout` identifies where the SHA came from.
+
+The release job prints a review request for a specific commit, source crate,
+lockfile and stable findings. Compare these with the scanner artifacts and inspect
+all findings independently. An administrator may designate an independent GitHub
+reviewer by numeric repository variable `SECURITY_REVIEWER_ID`. A qualifying review
+must come from that member, owner or collaborator on the same PR head. Neither the
+PR author nor the release branch author qualifies. After verifying the absence
+of unresolved high or critical findings and leaks, the reviewer can use the exact
+printed review body in a GitHub approval. Re-run the workflow after review.
+The job uses the public reviews API with no credentials. Unavailable, ambiguous,
+dismissed, stale or missing approval leaves security blocked. This mechanism only
+applies to same-repository PRs. A main-branch build cannot inherit an approval.
+Automated checks remain mandatory. No review overrides scanner failures.

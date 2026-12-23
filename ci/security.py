@@ -5,6 +5,9 @@ import math
 from pathlib import Path
 import re
 import sys
+import subprocess
+import os
+from urllib.parse import unquote, urlsplit
 import tomllib
 
 LANGUAGES = {"rust", "actions", "javascript", "python"}
@@ -27,9 +30,72 @@ def inventory():
     return crates
 
 
+def head():
+    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    require(os.getenv("EXPECTED_SHA", commit) == commit)
+    return commit
+
+
+def location(run, loc, commit):
+    physical = loc["physicalLocation"]
+    ref = physical["artifactLocation"]
+    if "uri" not in ref:
+        index = ref["index"]
+        require(type(index) is int and index >= 0)
+        ref = run["artifacts"][index]["location"]
+    url = urlsplit(ref["uri"])
+    require(url.scheme in ("", "file") and not (url.netloc or url.query or url.fragment))
+    path = Path(unquote(url.path))
+    if path.is_absolute():
+        path = path.relative_to(Path.cwd())
+    require(re.fullmatch(r"[a-zA-Z0-9_./-]+", str(path)) and ".." not in path.parts)
+    require(path.resolve() == Path.cwd()/path and path.is_file())
+    raw = subprocess.check_output(["git", "show", f"{commit}:{path}"], stderr=subprocess.DEVNULL)
+    line = physical["region"]["startLine"]
+    require(type(line) is int and 0 < line <= len(raw.splitlines()))
+    require(raw == path.read_bytes())
+    return [str(path), line, hashlib.sha256(raw).hexdigest()]
+
+
+def projection(code, commit):
+    runs = []
+    for lang, row in sorted(code.items()):
+        results = []
+        for rule, severity, positions in row["alerts"]:
+            locations = [dict(physicalLocation=dict(artifactLocation=dict(uri=path),
+                         region=dict(startLine=line)), properties=dict(fileSha256=digest))
+                         for path, line, digest in positions]
+            results.append(dict(ruleId=rule, message=dict(text="Security review"),
+                                properties={"security-severity": str(severity)}, locations=locations))
+        runs.append(dict(tool=dict(driver=dict(name="CodeQL")),
+                         versionControlProvenance=[dict(revisionId=commit,
+                             repositoryUri="https://github.com/Ferrylight-app/ferrylight-icloud")],
+                         properties=dict(language=lang, inputSarifSha256=row["sha256"],
+                                         revisionSource=row["revisionSource"]), results=results))
+    return dict(version="2.1.0", runs=runs)
+
+
+def check_projection(root, data, commit):
+    require(commit == head())
+    for row in data["code"].values():
+        require(row["revisionSource"] in ("checkout", "sarif"))
+        for _, _, positions in row["alerts"]:
+            for path, line, digest in positions:
+                loc = dict(physicalLocation=dict(artifactLocation=dict(uri=path), region=dict(startLine=line)))
+                require(location({}, loc, commit) == [path, line, digest])
+    require((root/"review.sarif").read_bytes() == render(data["code"], commit))
+
+
+def render(code, commit):
+    return json.dumps(projection(code, commit), sort_keys=True, allow_nan=False, separators=(",", ":")).encode()
+
+
 def sarif(report):
     require(report["version"] == "2.1.0")
     run, = report["runs"]
+    commit = head()
+    revisions = [item["revisionId"] for item in run.get("versionControlProvenance", []) if "revisionId" in item]
+    require(all(rev == commit for rev in revisions))
     driver = run["tool"]["driver"]
     require(driver["name"] == "CodeQL")
     groups = [driver, *run["tool"].get("extensions", [])]
@@ -45,20 +111,24 @@ def sarif(report):
         require(not any(row.get("level") == "error" for row in inv.get("toolExecutionNotifications", [])))
     rules = {rule["id"]: rule for rule in definitions}
     require(len(rules) == len(definitions))
+    alerts = []
     blocked = False
     for hit in run["results"]:
         rule = rules[hit["ruleId"]]
         props = rule.get("properties", {})
         score = float(props.get("security-severity", 0))
         if re.fullmatch(r"[a-zA-Z0-9._/-]+", hit["ruleId"]):
-            lines = [loc.get("physicalLocation", {}).get("region", {}).get("startLine")
-                     for loc in hit.get("locations", [])]
-            print("rule", hit["ruleId"], score, "lines", [n for n in lines if type(n) is int])
+            positions = [location(run, loc, commit) for loc in hit.get("locations", [])]
+            require(positions)
+            print("rule", hit["ruleId"], score, positions)
+            alerts.append([hit["ruleId"], score, positions])
         blocked |= not (math.isfinite(score) and 0 <= score < 7)
         blocked |= hit.get("level", rule.get("defaultConfiguration", {}).get("level")) == "error"
         blocked |= "security" in props.get("tags", []) and "security-severity" not in props
     require(not blocked)
-    return dict(rules=len(rules), findings=len(run["results"]))
+    require(len(alerts) == len(run["results"]))
+    return dict(rules=len(rules), findings=len(alerts), alerts=sorted(alerts),
+                revisionSource="sarif" if revisions else "checkout")
 
 
 def collect(root, jvm=False):
@@ -79,9 +149,20 @@ def collect(root, jvm=False):
                 secrets=dict(count=len(leaks), sha256=sha(scan)), deny=sha(root / "deny.jsonl"))
 
 
+def audit_alerts(row):
+    require(len(row["alerts"]) == row["findings"])
+    for rule, severity, positions in row["alerts"]:
+        require(re.fullmatch(r"[a-zA-Z0-9._/-]+", rule))
+        require(type(severity) in (float, int) and 0 <= severity < 7)
+        require(positions)
+        for path, line, digest in positions:
+            require(type(line) is int and line > 0 and re.fullmatch("[a-f0-9]{64}", digest))
+
+
 def audit_jvm(data):
     require(set(data["code"])=={"java"})
     row=data["code"]["java"]
+    audit_alerts(row)
     require(type(row["rules"]) is int and row["rules"]>0)
     require(type(row["findings"]) is int and row["findings"]>=0)
     require(re.fullmatch("[a-f0-9]{64}",row["sha256"]))
@@ -95,6 +176,7 @@ def audit(data):
     for row in data["dependency"].values():
         require(row["errors"] == 0 and row["warnings"] == 0)
     for report in data["code"].values():
+        audit_alerts(report)
         require(type(report["rules"]) is int and report["rules"] > 0)
         require(type(report["findings"]) is int and report["findings"] >= 0)
     require(data["secrets"]["count"] == 0)
@@ -108,4 +190,7 @@ if __name__ == "__main__":
     result = collect(Path(sys.argv[1]),jvm)
     print("CodeQL coverage", sorted(result["code"]))
     (audit_jvm if jvm else audit)(result)
+    out = Path(sys.argv[2]).parent
+    (out/"review.sarif").write_bytes(render(result["code"], head()))
+    check_projection(out, result, head())
     Path(sys.argv[2]).write_text(json.dumps(result, sort_keys=True))

@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tarfile
 import tomllib
+import review
 import security
 import compare
 
@@ -19,9 +20,9 @@ import paired
 BASE = "781d0d9e6de5c9c14fc67b740839247524f35e2a"
 CRATE = "ferrylight-icloud-0.1.0"
 FILES = {
-    "jvm-scan": {"jvm.json"},
+    "jvm-scan": {"jvm.json", "review.sarif"},
     "cross": {"runtime.json"},
-    "security": {"security.json"},
+    "security": {"security.json", "review.sarif"},
     "preview": {"fuzz.log", "rust.log", "package.log", "reference.log", "COMMIT", "SHA256SUMS", CRATE+".crate"},
     "performance": {"paired.json", "revisions.txt"},
     "platform": {"platform.log"},
@@ -138,10 +139,10 @@ def fuzz_cases(log):
 def cases(root, job, sha):
     if job == "cross":
         return compare.audit(decode((root/"runtime.json").read_bytes()))
-    if job == "jvm-scan":
-        return security.audit_jvm(decode((root/"jvm.json").read_bytes()))
-    if job == "security":
-        return security.audit(decode((root/"security.json").read_bytes()))
+    if job in ("jvm-scan", "security"):
+        data = decode((root/("jvm.json" if job=="jvm-scan" else "security.json")).read_bytes())
+        security.check_projection(root, data, sha)
+        return (security.audit_jvm if job=="jvm-scan" else security.audit)(data)
     if job == "performance":
         driver = digest(Path("examples/measure.rs").read_bytes())
         require((root/"revisions.txt").read_text().splitlines() == [BASE, sha, driver+"  examples/measure.rs"])
@@ -198,21 +199,29 @@ def main():
         with open(os.environ["GITHUB_OUTPUT"], "a") as out:
             print("digest="+digest(raw), file=out)
         return 0
-    actual, invalid = [], []
+    actual, invalid, roots = [], [], {}
     for job in FILES:
         try:
             who = identity()
             root = Path("evidence") / f"{job}-{who['sha']}-{who['attempt']}"
             actual.extend(consume(root, job, who, decode(os.environ["PRODUCERS"])))
+            roots[job] = root
         except (ValueError, KeyError, TypeError, IndexError, OSError, tarfile.TarError, OverflowError) as err:
             print("Rejected", job, type(err).__name__)
             invalid.append(job)
+    gaps = dict(GAPS)
+    if {"preview", "security", "jvm-scan"} <= roots.keys():
+        try:
+            if review.check(who, roots):
+                del gaps["security"]
+        except (ValueError, KeyError, TypeError, OSError, review.http.client.HTTPException):
+            print("Independent review unavailable")
     pending = []
     for group, rule in REQUIRE.items():
         required = set(rule.split())
-        if not coverage(actual, required) or group in GAPS:
+        if not coverage(actual, required) or group in gaps:
             pending.append(group)
-            print(group, sorted(required - set(actual)), GAPS.get(group, ""))
+            print(group, sorted(required - set(actual)), gaps.get(group, ""))
         else:
             print("Verified", group)
     print("Missing contracts:", len(pending), ", ".join(pending))

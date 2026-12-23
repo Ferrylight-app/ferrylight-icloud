@@ -300,4 +300,5 @@ jobs:
       - run: python3 -B ci/gate.py
         if: always()
         env:
+          SECURITY_REVIEWER_ID: ${{ vars.SECURITY_REVIEWER_ID }}
           PRODUCERS: ${{ toJSON(needs) }}
