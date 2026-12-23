@@ -491,6 +491,12 @@ fn run(o: Options) -> Result<(), Error> {
             .filter(|a| !a.hidden && !a.deleted)
             .collect();
         rows.sort_by_key(|a| std::cmp::Reverse(a.date));
+        if has("--refresh")
+            && has("--test-ca")
+            && std::env::var("FL_CATALOG_PROGRESS").as_deref() == Ok("1")
+        {
+            eprintln!("catalog {}", rows.len());
+        }
         println!("{}", serde_json::json!(rows));
         return Ok(());
     }

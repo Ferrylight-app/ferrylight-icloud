@@ -13,12 +13,46 @@ CASES = [
 ]
 
 
-def run(command, args):
+EXTRA = [
+    ["--version"],
+    ["help"],
+    ["-h"],
+    ["session", "--help"],
+    ["session", "status"],
+    ["session", "login", "--help"],
+    ["live-check", "--help"],
+    ["contract-check", "--help"],
+    ["contract-check", "--session", "missing"],
+    ["live-check", "--write", "out"],
+    ["live-check", "--storage", "x"],
+    ["login", "missing"],
+    ["live-check", "--albums", "--people"],
+    ["live-check", "--relogin", "--storage"],
+    ["session", "logout"],
+    ["contract-check", "--session", "missing", "--upload", "missing"],
+    ["--help", "x"],
+    ["live-check", "--timeline"],
+    ["live-check", "--upload", "missing"],
+]
+EDGES = [["live-check",op,*suffix] for op in ("--album-create","--album-add","--write")
+         for suffix in ([],["f"],["f","value"],["f","value","since"],["f","value","since","extra"],
+                        ["empty"],["empty","foo"],["abc","--bad"])]
+
+
+def run(command, args, setup=False):
     with tempfile.TemporaryDirectory() as work:
+        path=Path(work)
+        if setup:
+            (path/"empty").mkdir()
+            (path/"invalid").write_bytes(b"{}")
         result=subprocess.run([str(Path(command).resolve(strict=True)),*args],cwd=work,
                               env={"HOME":work,"PATH":"/usr/bin:/bin"},stdin=subprocess.DEVNULL,
                               capture_output=True,timeout=20)
-        assert not list(Path(work).iterdir())
+        if setup:
+            assert sorted(x.name for x in path.iterdir())==["empty","invalid"]
+            assert not list((path/"empty").iterdir()) and (path/"invalid").read_bytes()==b"{}"
+        else:
+            assert not list(path.iterdir())
         return result.returncode,result.stdout,result.stderr
 
 
@@ -70,8 +104,19 @@ if __name__=="__main__":
     assert len(sys.argv) in (2,3)
     fixture(sys.argv[1])
     exact=0
-    for args in CASES:
+    from observations import MOBILE,observation,save
+    reference=json.loads(Path("tests/mobile_reference.json").read_bytes())
+    assert reference["source"]==MOBILE and [r["args"] for r in reference["rows"]]==CASES+EXTRA+EDGES
+    for i,args in enumerate(EXTRA+EDGES,start=len(CASES)):
+        result=run(sys.argv[1],["--mobile",*args],i>=len(CASES)+len(EXTRA))
+        candidate=observation((*result,[]))
+        expected=reference["rows"][i]["result"]
+        save(dict(group="mobile_cli",case="argv."+str(i),source=MOBILE,reference=expected,candidate=candidate))
+        assert candidate==expected,i
+    for i,args in enumerate(CASES):
         result=run(sys.argv[1],["--mobile",*args])
+        save(dict(group="mobile_cli",case="argv."+str(i),source=MOBILE,
+                  reference=reference["rows"][i]["result"],candidate=observation((*result,[]))))
         expected=(0,True,False) if args==["--help"] else (1 if args==["session","login"] else 2,False,True)
         assert shape(result)==expected
         if args==["--help"]:

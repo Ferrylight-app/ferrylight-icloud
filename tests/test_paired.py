@@ -29,7 +29,7 @@ class Controls(unittest.TestCase):
                 validate(dict(data, metrics=metrics))
 
     def test_full_report_is_recomputed(self):
-        measurement = dict(elapsed_ns=1000000, cpu_ns=990000, samples=[100]*5000, metrics=[100, 100, 100, 10000000, 4000], peak_KiB=4000, digest=EXPECTED)
+        measurement = dict(preemptions=0, minor_faults=1, major_faults=0, elapsed_ns=1000000, cpu_ns=990000, samples=[100]*5000, metrics=[100, 100, 100, 10000000, 4000], peak_KiB=4000, digest=EXPECTED)
         rounds = {key: [dict(left=measurement, right=measurement,
                              order=["left", "right"] if i % 2 == 0 else ["right", "left"])
                         for i in range(PAIRS)] for key in ROUNDS}

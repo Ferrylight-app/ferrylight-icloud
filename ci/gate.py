@@ -16,6 +16,7 @@ from contracts import FUZZ, REQUIRE, GAPS, PACKAGE, REFERENCE
 
 sys.path.insert(0, str(Path("tests").resolve()))
 import paired
+import parity
 from offline import budget
 
 BASE = "781d0d9e6de5c9c14fc67b740839247524f35e2a"
@@ -24,8 +25,8 @@ FILES = {
     "jvm-scan": {"jvm.json", "review.sarif", "reconciliation.json"},
     "cross": {"runtime.json","diagnostics.json","rust-trace.json"},
     "security": {"security.json", "review.sarif", "reconciliation.json"},
-    "preview": {"fuzz.log", "rust.log", "package.log", "reference.log", "COMMIT", "SHA256SUMS", CRATE+".crate"},
-    "performance": {"paired.json", "revisions.txt"},
+    "preview": {"comparisons.jsonl","fuzz.log", "rust.log", "package.log", "reference.log", "COMMIT", "SHA256SUMS", CRATE+".crate"},
+    "performance": {"paired.json", "revisions.txt", "control-trace.json"},
     "platform": {"platform.log","device.json"},
 }
 
@@ -151,6 +152,7 @@ def cases(root, job, sha):
     if job == "performance":
         driver = digest(Path("examples/measure.rs").read_bytes())
         require((root/"revisions.txt").read_text().splitlines() == [BASE, sha, driver+"  examples/measure.rs"])
+        compare.rust_tail.audit(decode((root/"control-trace.json").read_bytes()))
         paired.audit(decode((root/"paired.json").read_bytes()))
         return ["paired"]
     if job == "platform":
@@ -160,12 +162,12 @@ def cases(root, job, sha):
     rust = (root/"rust.log").read_text()
     names = re.findall(r"^test (\S+) \.\.\. ok$", rust, re.M)
     require("FAILED" not in rust and "test result: ok." in rust)
-    external = set(FUZZ) | set(PACKAGE) | set(REFERENCE) | {"stable_cross", "device_budget", "jvm_scan", "four_runtimes", "security_reports", "device_ffi", "jvm_ffi", "archive", "offline_apk", "android_vault", "android", "chromium", "webview", "replay_device", "paired", "reference_scan", "package_scan"}
+    external = set(FUZZ) | set(PACKAGE) | set(REFERENCE) | {"parity_mobile_cli","parity_options","parity_automation","stable_cross", "device_budget", "jvm_scan", "four_runtimes", "security_reports", "device_ffi", "jvm_ffi", "archive", "offline_apk", "android_vault", "android", "chromium", "webview", "replay_device", "paired", "reference_scan", "package_scan"}
     required = set(" ".join(REQUIRE.values()).split()) - external
     require(coverage(names, required) and not external.intersection(names))
     package = dict(PACKAGE, package_scan="package diagnostic containment")
     reference = dict(REFERENCE, reference_scan="reference diagnostic containment")
-    return fuzz_cases(root/"fuzz.log") + names + ["archive"] + transcript(root/"package.log", package) + transcript(root/"reference.log", reference)
+    return parity.cases(root,decode,sha) + fuzz_cases(root/"fuzz.log") + names + ["archive"] + transcript(root/"package.log", package) + transcript(root/"reference.log", reference)
 
 
 def identity():
@@ -222,16 +224,21 @@ def main():
                 del gaps["security"]
         except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError, review.http.client.HTTPException):
             print("Independent review unavailable")
-    pending = []
-    for group, rule in REQUIRE.items():
-        required = set(rule.split())
-        if not coverage(actual, required) or group in gaps:
-            pending.append(group)
-            print(group, sorted(required - set(actual)), gaps.get(group, ""))
-        else:
-            print("Verified", group)
-    print("Missing contracts:", len(pending), ", ".join(pending))
+    pending = adjudicate(actual,gaps)
     return int(bool(invalid or pending))
+
+
+def adjudicate(actual,gaps):
+    pending=[]
+    for group, rule in REQUIRE.items():
+        required=set(rule.split())
+        if not coverage(actual,required) or group in gaps:
+            pending.append(group)
+            print(group, sorted(required-set(actual)),gaps.get(group,""))
+        else:
+            print("Verified",group)
+    print("Missing contracts:",len(pending),", ".join(pending))
+    return pending
 
 
 if __name__ == "__main__":

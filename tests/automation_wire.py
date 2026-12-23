@@ -127,6 +127,7 @@ def exercise(root,port):
     tls.minimum_version = ssl.TLSVersion.TLSv1_3
     tls.load_cert_chain(root/"cert",root/"key")
     auth=[]
+    reject=False
     enable_tls=False
     class SMTP(socketserver.StreamRequestHandler):
         def handle(self):
@@ -152,6 +153,9 @@ def exercise(root,port):
                 if line.startswith(b"AUTH PLAIN "):
                     assert isinstance(self.connection,ssl.SSLSocket)
                     assert base64.b64decode(line.split()[2])==b"\0fixture@example.invalid\0"+mail_secret.encode()
+                    if reject:
+                        self.wfile.write(b"535 denied\r\n")
+                        continue
                     auth.append(True)
                     self.wfile.write(b"235 authenticated\r\n")
                     continue
@@ -192,7 +196,34 @@ def exercise(root,port):
             assert not auth
             enable_tls=True
             assert invoke(secure,1,smtp=True)==b"Session unavailable\n"
+            reject=True
+            assert invoke(secure,1,smtp=True)==b"Automation failed\n"
+            reject=False
             assert auth==[True] and len(messages)==2 and mail_secret.encode() not in messages[1]
+            if os.environ.get("COMPARE_REFERENCE")=="1":
+                from unittest.mock import patch
+                import logging
+                import email.utils
+                from icloudpd.email_notifications import send_2sa_notification
+                from observations import compare
+                def receipt(raw):
+                    msg=email.message_from_bytes(raw)
+                    assert email.utils.parsedate_to_datetime(msg["Date"]).utcoffset().total_seconds()==0
+                    del msg["Date"]
+                    return sorted(msg.items()),msg.get_payload().replace("\r\n","\n").rstrip("\n")
+                for i,key in enumerate(("smtp","smtp-auth")):
+                    with patch("smtplib.SMTP") as sink:
+                        send_2sa_notification(logging.getLogger(), "fixture-login",
+                                "fixture@example.invalid" if i else None,mail_secret if i else None,
+                                "127.0.0.1",server.server_address[1],not i,
+                                "target@example.invalid","source@example.invalid")
+                        send=sink.return_value.sendmail
+                        send.assert_called_once()
+                        expected=receipt(send.call_args.args[2].encode())
+                        observed=receipt(messages[i])
+                        assert expected==observed
+                        assert sink.return_value.login.call_count==i
+                        compare("automation",key+".success",(0,"","",expected),(0,"","",observed))
             script.write_text("#!/bin/sh\nsleep 30\n")
             assert invoke(hook,1)==b"Automation failed\n"
             script.chmod(0o755)
@@ -295,13 +326,50 @@ def watch(root,owner,canary,select):
                     time.sleep(.04)
                 raise AssertionError(state)
             until("retry",0)
+            token=re.search(b'value="([a-zA-Z0-9_-]+)"',request("/"))[1]
+            request("/resume",b"resume="+token,"http://outside.invalid",403)
+            request("/cancel",b"resume="+token,url,403)
+            request("/resume",b"resume="+b"."*len(token),url,403)
             select("ok")
+            resumed=request("/resume",b"resume="+token,url)
+            assert resumed==b"Ok"
             until("idle",2)
             once([],1)
             token=re.search(b'value="([a-zA-Z0-9_-]+)"',request("/"))[1]
             request("/",b"cancel="+token,"http://outside.invalid",403)
             request("/",b"approve="+token,url,403)
-            request("/",b"cancel="+token,url)
+            status=json.loads(request("/api/status"))
+            total=status["progress"]["photos_count"]
+            assert total>0 and status["progress"]["photos_counter"]==total
+            assert status["progress"]["photos_percent"]==100
+            activity=json.loads(request("/api/activity"))
+            for limit in ("0","-1","bad","999"):
+                assert activity==json.loads(request("/api/activity?limit="+limit))=={"total":0,"files":[]}
+            cancelled=request("/cancel",b"cancel="+token,url)
+            assert cancelled==b"Ok"
+            if os.environ.get("COMPARE_REFERENCE")=="1":
+                from icloudpd.server import create_app
+                from icloudpd.status import StatusExchange
+                from types import SimpleNamespace
+                import logging
+                from observations import compare
+                state=StatusExchange()
+                state.set_global_config(SimpleNamespace(webui_api=True))
+                progress=state.get_progress()
+                progress.waiting=1
+                progress.photos_count=total
+                progress.photos_counter=total
+                client=create_app(logging.getLogger("offline"),state).test_client()
+                for key,value in (("status",status),("activity",activity)):
+                    response=client.get("/api/"+key)
+                    assert response.status_code==200 and response.json==value
+                    compare("automation",key+".success",(0,"","",[response.status_code,response.json]),
+                            (0,"","",[200,value]))
+                for key,value in (("resume",resumed),("cancel",cancelled)):
+                    response=client.post("/"+key)
+                    assert getattr(progress,key) and response.status_code==200 and response.data==value
+                    compare("automation",key+".success",(0,response.data,"",[response.status_code]),
+                            (0,value,"",[200]))
             out,err=child.communicate(timeout=6)
             assert child.returncode==130 and not out and b"retry 0" in err and b"idle 2" in err
             assert canary.encode() not in err

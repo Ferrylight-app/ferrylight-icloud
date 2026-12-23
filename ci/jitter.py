@@ -38,6 +38,8 @@ def summary(data):
         rows=[r for pair in data["pairs"] for r in pair if r["mode"]==mode]
         p99=[sorted(r["samples"])[989] for r in rows]
         slow=[(d,t) for row in rows for d,t in sorted(zip(row["samples"],row["traces"]))[-10:]]
+        cpu=[sorted(t[0] for t in r["traces"])[989] for r in rows]
+        print(mode,"thread CPU p99 ns",cpu,"CV %",round(100*statistics.pstdev(cpu)/statistics.mean(cpu),2))
         print(mode, "p99 ns", p99, "CV %", round(100*statistics.pstdev(p99)/statistics.mean(p99),2),
               "slowest 60 with GC/switch/fault/off CPU>10%", sum(t[1]>0 for d,t in slow),
               sum(t[2]>0 for d,t in slow), sum(t[3]>0 for d,t in slow), sum(t[0]<d*.9 for d,t in slow))

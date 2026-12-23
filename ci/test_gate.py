@@ -301,6 +301,72 @@ class Evidence(unittest.TestCase):
         self.assertFalse(review.approved([{**accepted,"user":dict(id=review.AUTHOR_ID,type="User")}],
                                          data,review.AUTHOR_ID,32))
 
+    def test_comparison_requires_exact_coverage(self):
+        import parity
+        from observations import sample
+        from copy import deepcopy
+        rows=[]
+        for key in parity.required()["automation"]:
+            status=1 if key.endswith(".error") else 0
+            rows.append(sample("automation",key,(status,b"out",b"err",["local"]), (status,b"out",b"err",["local"])))
+        self.assertEqual(parity.qualify(rows),["parity_automation"])
+        self.assertEqual(parity.qualify(rows[:-1]),[])
+        for name,value in (("code",2),("out","a"*64),("err","f"*64),("effects","1"*64)):
+            altered=deepcopy(rows)
+            altered[0]["candidate"][name]=value
+            self.assertEqual(parity.qualify(altered),[])
+        for invalid in [rows*2,[dict(rows[0],source="self")], [dict(rows[0],case="unknown")],
+                        [dict(rows[0],candidate={"status":"pass"})]]:
+            with self.assertRaises(ValueError):
+                parity.qualify(invalid)
+
+    def test_synthetic_reachability_all_35(self):
+        # Exercise the decision path without recording or uploading evidence.
+        import parity
+        from observations import sample
+        import contextlib
+        import io
+        complete=set(" ".join(gate.REQUIRE.values()).split())
+        rows=[]
+        for group,keys in parity.required().items():
+            complete.remove("parity_"+group)
+            for key in keys:
+                result=(2 if key.endswith(".error") else 0,b"result",b"",[key])
+                rows.append(sample(group,key,result,result))
+        from unittest.mock import patch
+        sha=self.identity["sha"]
+        gold=gate.decode(Path("tests/mobile_reference.json").read_bytes())
+        for row in rows:
+            row["revision"]=sha
+            if row["case"].startswith("argv."):
+                row["reference"]=row["candidate"]=gold["rows"][int(row["case"][5:])]["result"]
+        with tempfile.TemporaryDirectory() as work:
+            root=Path(work)
+            def load(items):
+                (root/"comparisons.jsonl").write_bytes(b"\n".join(map(gate.encode,items)))
+                return parity.cases(root,gate.decode,sha)
+            with self.assertRaises(ValueError):
+                load([dict(rows[0],revision="b"*40)])
+            with self.assertRaises(ValueError):
+                load([dict(next(v for v in rows if v["case"]=="argv.0"),reference={})])
+            with contextlib.redirect_stdout(io.StringIO()):
+                cases=sorted(complete)+load(rows)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            def producer(root,job,who,needs):
+                return cases if job=="preview" else []
+            with patch.object(gate,"consume",producer), patch.object(gate,"identity",return_value=self.identity), \
+                    patch.dict(os.environ,{"PRODUCERS":"{}"}),patch.object(gate.sys,"argv",["gate.py"]), \
+                    patch.object(gate.review,"check",return_value=True):
+                self.assertEqual(gate.main(),0)
+            self.assertEqual(out.getvalue().count("Verified "),35)
+            for key,group in [("parity_"+g,g) for g in parity.required().keys()]+[
+                    ("paired","performance"),("stable_cross","performance"),("device_budget","performance")]:
+                self.assertEqual(gate.adjudicate([v for v in cases if v!=key],{}),[group])
+            self.assertEqual(gate.adjudicate(cases,gate.GAPS),["security"])
+        for identity in ("sha","run","attempt","repository"):
+            with self.assertRaises(ValueError):
+                self.verify(identity={**self.identity,identity:"stale"})
+
     def test_cross_noise_and_trace(self):
         runs=[[dict(name=name,metrics=[1]*5) for name in gate.compare.ORDER] for _ in range(6)]
         self.assertEqual(gate.compare.instability(runs),[])

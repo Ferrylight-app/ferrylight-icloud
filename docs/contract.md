@@ -334,3 +334,36 @@ The cross job seals descriptive samples even when noisy. Acceptance separately
 requires stable_cross. A population CV above 10% across the six processes in any
 of p50, p95, p99, throughput or peak RSS for any runtime or either control
 withholds this case. It cannot replace native A/A or the repeated A/B budget.
+
+### Differential admission
+
+[Observed differences and missing cases](parity.md) describe the starting revision.
+[The validator](../ci/parity.py) enumerates the required pairs independently
+of observed cases. The reference stage runs the pinned downloader against isolated
+data. For the private mobile CLI, only public synthetic arguments and hashes of
+isolated observations are checked in. The manifest digest is pinned independently.
+This is replay against a fixed reference, with a fresh candidate execution.
+New mobile scenarios require a new isolated reference observation.
+
+Each JSONL record identifies the checkout, reference, group and case. The four
+observations are exit code and SHA-256 of stdout, stderr and serialized effects.
+The engine substitutes a common temporary directory name in output. Effects
+include media opens or file inventories as appropriate. HTTP checks compare
+status and JSON or body. Mail checks compare parsed headers and body after
+validating the date and normalizing line endings. For these API calls code zero
+denotes normal function completion. Transport authorization, failure and retry
+assertions also run separately. No message bodies or login data enter the artifact.
+A mismatch withholds the group even if every invocation ran. Missing, duplicate,
+malformed or stale evidence cannot produce a complete result. Check the preview
+and release-contract logs for individual case names and differing fields.
+The synthetic reachability test substitutes producer results only inside the
+unit test process. It cannot emit workflow evidence.
+
+The workflow and fixture context were reevaluated for comparison capture,
+localhost mail and dashboard tests, and post-measurement diagnostics. The
+SessionProbe, session endpoint, test trust configuration and binding lock
+are unchanged. Independent review remains scoped to its exact revision.
+The paired job collects six instrumented baseline traces after all three primary
+series on the same core. Control and candidate process counters cover the whole
+invocation. The cross job reports thread CPU and wall p99 variation separately.
+Neither diagnostic replaces primary samples or changes the 10% limit.

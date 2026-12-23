@@ -51,7 +51,7 @@ jobs:
         run: |
           out="target/preview-$EXPECTED_SHA"
           python3 -B ci/test_archive.py "$out" "$EXPECTED_SHA"
-          cp target/{rust,reference,package,fuzz}.log "$out/"
+          cp target/{rust,reference,package,fuzz}.log target/comparisons.jsonl "$out/"
           python3 -B ci/gate.py record preview "$out"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -103,7 +103,7 @@ jobs:
       - id: seal
         run: |
           mkdir target/results
-          cp target/{paired.json,revisions.txt} target/results
+          cp target/{paired.json,revisions.txt,control-trace.json} target/results
           python3 -B ci/gate.py record performance target/results
           cp target/results/report.json target/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -112,6 +112,7 @@ jobs:
           name: performance-${{ env.EXPECTED_SHA }}-${{ github.run_attempt }}
           path: |
             target/paired.json
+            target/control-trace.json
             target/revisions.txt
             target/report.json
           if-no-files-found: error

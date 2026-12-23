@@ -117,7 +117,7 @@ impl Options {
     fn has(&self, key: &str) -> bool {
         self.get(key).is_some()
     }
-    fn parse(args: Vec<String>) -> Result<Vec<Self>, ()> {
+    fn parse(args: Vec<String>) -> Result<Vec<Self>, Option<String>> {
         let mut defaults = Self::default();
         let mut global = BTreeMap::new();
         let mut users = Vec::<Self>::new();
@@ -161,7 +161,7 @@ impl Options {
                             && v.len() <= 4096
                             && !v.chars().any(char::is_control)
                     })
-                    .ok_or(())?,
+                    .ok_or(None)?,
                 "--logout"
                 | "--auth-only"
                 | "--allow-loopback"
@@ -184,7 +184,7 @@ impl Options {
                 {
                     String::new()
                 }
-                _ => return Err(()),
+                _ => return Err(None),
             };
             if matches!(
                 key,
@@ -200,7 +200,7 @@ impl Options {
                 && !matches!(value.as_str(), "original" | "medium" | "thumb" | "adjusted")
                 && !(key == "--size" && value == "alternative")
             {
-                return Err(());
+                return Err(None);
             }
             if matches!(
                 key,
@@ -212,13 +212,13 @@ impl Options {
                     | "--only-print-filenames"
             ) {
                 if global.insert(key.to_owned(), value).is_some() {
-                    return Err(());
+                    return Err(None);
                 }
                 continue;
             }
             if key == "--username" {
                 if users.len() >= 64 {
-                    return Err(());
+                    return Err(None);
                 }
                 users.push(Self::default());
             }
@@ -232,13 +232,13 @@ impl Options {
                 }
                 _ => {
                     if o.values.insert(key.to_owned(), value).is_some() {
-                        return Err(());
+                        return Err(None);
                     }
                 }
             }
         }
         if users.is_empty() || (users.len() > 1 && defaults.has("--session")) {
-            return Err(());
+            return Err(None);
         }
         let mut owners = HashSet::new();
         let mut destinations = Vec::<PathBuf>::new();
@@ -257,46 +257,80 @@ impl Options {
                 }
             }
             o.sizes = sizes;
-            o.validate()?;
-            if !owners.insert(o.get("--username").ok_or(())?.to_owned()) {
-                return Err(());
+            if let Some(reason) = o.conflict() {
+                return Err(Some(reason));
+            }
+            o.validate().map_err(|_| None)?;
+            if !owners.insert(o.get("--username").ok_or(None)?.to_owned()) {
+                return Err(None);
             }
             if multiple {
                 if o.has("--logout") {
-                    return Err(());
+                    return Err(None);
                 }
                 for path in ROOTS.iter().filter_map(|k| o.get(k)) {
-                    let path = fs::canonicalize(path).map_err(|_| ())?;
+                    let path = fs::canonicalize(path).map_err(|_| None)?;
                     if destinations
                         .iter()
                         .any(|d| d.starts_with(&path) || path.starts_with(d))
                     {
-                        return Err(());
+                        return Err(None);
                     }
                     destinations.push(path);
                 }
                 if let Some(path) = o.get("--session") {
-                    if !sessions.insert(fs::canonicalize(path).map_err(|_| ())?) {
-                        return Err(());
+                    if !sessions.insert(fs::canonicalize(path).map_err(|_| None)?) {
+                        return Err(None);
                     }
                 }
             }
         }
         Ok(users)
     }
+    // Conflict messages are built only from recognized flags. Never echo values.
+    fn conflict(&self) -> Option<String> {
+        if self.has("--skip-photos") && self.has("--skip-videos") {
+            return Some("Only one of --skip-videos and --skip-photos can be used at a time for each configuration".into());
+        }
+        for (dir, skip) in [
+            ("--live-photo-directory", "--skip-live-photos"),
+            ("--screenshot-directory", "--skip-screenshots"),
+            ("--video-directory", "--skip-videos"),
+        ] {
+            if self.has(dir) && self.has(skip) {
+                return Some(format!(
+                    "{dir} can't be combined with {skip} or --prune-orphans"
+                ));
+            }
+        }
+        if self.has("--xmp-sidecar-only")
+            && (self.has("--until-found") || self.has("--only-print-filenames"))
+        {
+            return Some(concat!("--xmp-sidecar-only cannot be combined with --prune-orphans, --delete-after-download, ",
+                "--keep-icloud-recent-days, --until-found or --only-print-filenames").into());
+        }
+        if self
+            .get("--watch-with-interval")
+            .and_then(|v| v.parse::<u32>().ok())
+            .is_some_and(|v| v > 0)
+            && [
+                "--list-albums",
+                "--list-libraries",
+                "--auth-only",
+                "--only-print-filenames",
+            ]
+            .iter()
+            .any(|k| self.has(k))
+        {
+            return Some(concat!("--watch-with-interval is not compatible with --list-albums, --list-libraries, ",
+                "--only-print-filenames, and --auth-only").into());
+        }
+        None
+    }
+
     fn validate(&mut self) -> Result<(), ()> {
         let o = self;
-        if [
-            ("--live-photo-directory", "--skip-live-photos"),
-            ("--video-directory", "--skip-videos"),
-            ("--screenshot-directory", "--skip-screenshots"),
-            ("--xmp-sidecar-only", "--until-found"),
-            ("--xmp-sidecar-only", "--set-exif-datetime"),
-            ("--xmp-sidecar-only", "--only-print-filenames"),
-        ]
-        .iter()
-        .any(|(a, b)| o.has(a) && o.has(b))
-        {
+        if o.has("--xmp-sidecar-only") && o.has("--set-exif-datetime") {
             return Err(());
         }
         if !matches!(
@@ -327,7 +361,6 @@ impl Options {
             || (o.has("--session") != o.has("--allow-loopback"))
             || !o.has("--username")
             || o.albums.len() > 100
-            || (o.has("--skip-photos") && o.has("--skip-videos"))
         {
             return Err(());
         }
@@ -884,8 +917,12 @@ fn main() -> ExitCode {
         }
     }
     match Options::parse(args) {
-        Err(()) => {
-            eprintln!("Invalid arguments");
+        Err(message) => {
+            if let Some(reason) = message {
+                println!("{reason}");
+            } else {
+                eprintln!("Invalid arguments");
+            }
             ExitCode::from(2)
         }
         Ok(options) => match run(options) {

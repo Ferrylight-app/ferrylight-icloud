@@ -11,6 +11,10 @@ source "$dir/venv/bin/activate"
 python -m pip install --only-binary=:all: --no-deps -r tests/reference.lock
 export PYTHONPATH="$dir/upstream/src"
 if [[ ${1:-} == compare ]]; then python -B ci/compare.py; exit 0; fi
+test "$(git -C "$dir/upstream" rev-parse HEAD)" = "$ref"
+export FL_COMPARISONS="$PWD/target/comparisons.jsonl"
+: >"$FL_COMPARISONS"
+python -B tests/mobile_contract.py target/debug/ferrylight-cloud >/dev/null
 python -B tests/reference.py target/debug/ferrylight-replay
 python -B tests/sidecars.py target/debug/ferrylight-replay
 python -B tests/reference_options.py

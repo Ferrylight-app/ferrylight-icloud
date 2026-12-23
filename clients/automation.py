@@ -4,7 +4,9 @@ import fcntl
 import hashlib
 import threading
 import contextlib
-from email.message import EmailMessage
+from datetime import datetime, timezone
+from email.utils import format_datetime
+import math
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import locale
@@ -124,6 +126,11 @@ def approval(a,feed=None):
             if a.webui_api and self.path=="/status":
                 return self.respond(200,json.dumps(feed.snapshot if feed else {"status":"waiting"},
                                                    separators=(",",":")).encode(),"application/json")
+            if a.webui_api and feed and self.path=="/api/status":
+                return self.respond(200,json.dumps(feed.status()).encode(),"application/json")
+            if a.webui_api and feed and self.path.split("?",1)[0]=="/api/activity":
+                # A catalog refresh never downloads media.
+                return self.respond(200,b'{"total":0,"files":[]}',"application/json")
             if self.path!="/":
                 return self.respond(404)
             if feed:
@@ -132,22 +139,30 @@ def approval(a,feed=None):
                                 for i,item in enumerate(state.get("profiles",[])))
                 return self.respond(200,('<!doctype html><title>Offline sync</title><p>'+
                         state["status"]+' '+str(state["cycles"])+'</p><ol>'+details+'</ol><form method="post">'+
+                        '<button name="resume" value="'+token+'">Resume</button>'
                         '<button name="cancel" value="'+token+'">Stop</button></form>').encode(),"text/html")
             self.respond(200,('<!doctype html><title>Offline fixture</title><form method="post">'
                         '<button name="approve" value="'+token+'">Run synthetic check</button>'
+                        '<button name="resume" value="'+token+'">Resume</button>'
                         '<button name="cancel" value="'+token+'">Cancel</button></form>').encode(),"text/html")
 
         def do_POST(self):
-            if (self.path!="/" or self.headers.get_all("Host")!=[host] or
+            paths=("/","/resume","/cancel") if feed else ("/",)
+            if (self.path not in paths or self.headers.get_all("Host")!=[host] or
                     self.headers.get_all("Origin")!=["http://"+host] or self.headers.get("Transfer-Encoding") or
                     self.headers.get_all("Content-Type")!=["application/x-www-form-urlencoded"] or
                     self.headers.get_all("Content-Length") not in ([str(len(token)+8)],[str(len(token)+7)])):
                 return self.respond(403)
             body=self.rfile.read(int(self.headers["Content-Length"]))
-            for action in (("cancel",) if feed else ("approve","cancel")):
+            for action in (("resume","cancel") if feed else ("approve","cancel")):
+                if self.path not in ("/","/"+action):
+                    continue
                 if secrets.compare_digest(body,(action+"="+token).encode()):
                     if feed:
-                        feed.stop.set()
+                        if action=="cancel":
+                            feed.stop.set()
+                        feed.resume.set()
+                        return self.respond(200,b"Ok")
                     self.server.decision=action
                     return self.respond(200,b"Complete")
             self.respond(403)
@@ -201,11 +216,13 @@ def notify(a,mail_secret):
         except (OSError,ValueError,subprocess.TimeoutExpired):
             failed=True
     if a.notification_email:
-        msg=EmailMessage()
-        msg["From"]=a.notification_email_from or a.notification_email
-        msg["To"]=a.notification_email
-        msg["Subject"]="Synthetic second factor expired"
-        msg.set_content("The local test requires a new sign-in.")
+        sender=a.notification_email_from or (
+            f"iCloud Photos Downloader <{a.smtp_username}>" if a.smtp_username else a.notification_email)
+        date=format_datetime(datetime.now(timezone.utc))
+        msg=(f"From: {sender}\nTo: {a.notification_email}\n"
+             f"Subject: icloud_photos_downloader: Two step authentication has expired\nDate: {date}\n\n"
+             f"Hello,\n\n{a.username}'s two-step authentication has expired for the icloud_photos_downloader script.\n"
+             "Please log in to your server and run the script manually to update two-step authentication.")
         with smtplib.SMTP(a.smtp_host,a.smtp_port,local_hostname="localhost",timeout=3) as client:
             if not a.smtp_no_tls:
                 context = ssl.create_default_context(cafile=a.test_ca)
@@ -213,7 +230,7 @@ def notify(a,mail_secret):
                 client.starttls(context=context)
             if a.smtp_username:
                 client.login(a.smtp_username,mail_secret)
-            client.send_message(msg)
+            client.sendmail(sender,a.notification_email,msg)
     if failed:
         raise ValueError()
 
@@ -222,10 +239,26 @@ class Feed:
     def __init__(self):
         self.stop=threading.Event()
         self.ready=threading.Event()
+        self.resume=threading.Event()
+        self.deadline=0
+        self.counts=(0,0)
         self.snapshot={"status":"starting","cycles":0}
 
 
-def sync_once(cmd,env,stop):
+    def status(self):
+        waiting=max(0,math.ceil(self.deadline-time.monotonic()))
+        running=self.snapshot["status"]=="reading"
+        count,current=self.counts
+        return dict(state="syncing" if running else "waiting" if waiting else "idle",
+                    status="no_input_needed",error=None,downloaded_total=0,
+                    progress=dict(photos_count=count,photos_counter=current,
+                                  photos_percent=round(100/count*current) if count else 0,
+                                  last_message="",waiting_seconds=waiting))
+
+
+def sync_once(cmd,env,feed):
+    stop=feed.stop
+    env=dict(env,FL_CATALOG_PROGRESS="1")
     with subprocess.Popen(cmd,env=env,stdin=subprocess.DEVNULL,stderr=subprocess.PIPE,
                           stdout=subprocess.DEVNULL,start_new_session=True) as child:
         end=time.monotonic()+60
@@ -234,6 +267,10 @@ def sync_once(cmd,env,stop):
                 try:
                     _,errors=child.communicate(timeout=.1)
                     if not child.returncode:
+                        if not re.fullmatch(rb"catalog [0-9]{1,10}\n",errors):
+                            return "failed"
+                        total=int(errors.split()[1])
+                        feed.counts=(total,total)
                         return "idle"
                     return {b"Expired":"expired",b"Retry":"retry"}.get(errors.strip(),"failed")
                 except subprocess.TimeoutExpired:
@@ -265,21 +302,25 @@ def watch(a, jobs, mail_secret):
             for i,(profile,env,cmd) in enumerate(jobs):
                 if states[i]["status"] in ("expired","failed"):
                     continue
+                feed.counts=(0,0)
                 progress(i,"reading")
-                status=sync_once([*cmd,"--cache",profile.directory,"--refresh"],env,feed.stop)
+                status=sync_once([*cmd,"--cache",profile.directory,"--refresh"],env,feed)
                 if feed.stop.is_set():
                     return 130
                 progress(i,status)
                 if status=="expired":
                     try:
-                        notify(a,mail_secret)
+                        notify(profile,mail_secret)
                     except (ValueError,OSError,subprocess.TimeoutExpired):
                         progress(i,"failed")
             if not a.watch_with_interval:
                 return int(any(s["status"]!="idle" for s in states))
             if all(s["status"] in ("expired","failed") for s in states):
                 return 1
-            feed.stop.wait(a.watch_with_interval)
+            feed.deadline=time.monotonic()+a.watch_with_interval
+            feed.resume.wait(a.watch_with_interval)
+            feed.deadline=0
+            feed.resume.clear()
         return 130
     finally:
         feed.stop.set()
@@ -374,9 +415,9 @@ def run():
         if a.directory:
             return watch(a,jobs,mail_secret)
         status=0
-        for (_,env,cmd),item in zip(jobs,inputs):
+        for (profile,env,cmd),item in zip(jobs,inputs):
             try:
-                result=authenticate(a,env,cmd[0],cmd[1:],item,mail_secret)
+                result=authenticate(profile,env,cmd[0],cmd[1:],item,mail_secret)
             except (OSError,ValueError,subprocess.TimeoutExpired):
                 print("Automation failed",file=sys.stderr)
                 result=1

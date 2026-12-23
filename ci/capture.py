@@ -28,6 +28,8 @@ def capture(stage):
     if result.returncode:
         # Never pass arbitrary diagnostics or command escapes through to the runner.
         sys.exit(f"{stage} failed with status {result.returncode}. Reproduce with bash ci/{stage}.sh")
+    if stage == "reference":
+        scan(Path("target/comparisons.jsonl").read_bytes(), values)
     if stage == "package":
         root = Path("target") / ("preview-" + os.environ["EXPECTED_SHA"])
         for path in root.iterdir():

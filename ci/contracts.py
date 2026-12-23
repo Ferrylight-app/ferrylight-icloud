@@ -52,6 +52,7 @@ PACKAGE = {
     "installed": "installed archive CLI and SDK checks complete",
 }
 REFERENCE = {
+    "engine_conflicts":"216 engine combinations and eight exact conflict diagnostics without IO",
     "engine": "pinned CLI engine streams, status, indexing, media, disk and restart",
     "ref_mirror": MIRROR,
     "malformed_options": "173 malformed invocations across native clients and fixture adapters",
@@ -74,14 +75,9 @@ REFERENCE = {
     "reference_tls": TLS, "reference_sync": WRITE,
 }
 
-# Every remaining gap requires an independent validator. A matching string in a
-# report cannot satisfy it. Remove a gap only together with its executable test.
+# Comparisons are earned only by the sealed observation validator.
 GAPS = {
-    "mobile_cli": "Compare command output and statuses against the isolated mobile runner",
-    "options": "Compare effects and exit codes for all 66 options and conflicts",
-    "automation": "Complete authenticated notifications, progress, UI and retry behavior",
     "security": "Verify complete scans, fixture disposition and any configured additional approval",
-    "performance": "Repeat equal-work Kotlin, binding, native and upstream budgets with stable controls",
 }
 
 REQUIRE = {
@@ -106,9 +102,9 @@ REQUIRE = {
     "retention": "retention_https debug_retention_https retention_only_plans_complete_old_items",
     "cleanup": "cleanup_https debug_cleanup_https no_cleanup_without_two_complete_scans_and_unchanged_unique_copy",
     "offline": "cache cache_reference transfer::directory::linux::tests::state_replacement_crashes paired_upload_resume_and_uncertain_commit",
-    "mobile_cli": "mobile_https debug_mobile_https mobile_fixture mobile_shapes session_commands debug_session_commands cli_list_read_verify_and_reject",
-    "options": "engine installed_options mirror ref_mirror malformed_options jpeg selection reference_options retention_flags debug_retention_flags routing unsupported ref_batch batch watch flags parser predicates combos modes reference_tls tests::offset_boundaries",
-    "automation": "profiles debug_profiles dual_watch debug_dual_watch dashboard debug_dashboard automation_wire debug_automation_wire batch watch cancellation_reaps_a_stalled_request_without_revoking_the_session",
+    "mobile_cli": "parity_mobile_cli mobile_https debug_mobile_https mobile_fixture mobile_shapes session_commands debug_session_commands cli_list_read_verify_and_reject",
+    "options": "parity_options engine_conflicts engine installed_options mirror ref_mirror malformed_options jpeg selection reference_options retention_flags debug_retention_flags routing unsupported ref_batch batch watch flags parser predicates combos modes reference_tls tests::offset_boundaries",
+    "automation": "parity_automation profiles debug_profiles dual_watch debug_dual_watch dashboard debug_dashboard automation_wire debug_automation_wire batch watch cancellation_reaps_a_stalled_request_without_revoking_the_session",
     "isolation": ("guards network tls checkpoint_keys_partition_identical_resources_by_owner_and_origin "
                   "rejects_misbound_origins_and_sessions_before_io client::cloud::tests::reusing_a_profile_name_does_not_authorize_an_old_snapshot"),
     "redaction": "package_scan reference_scan guards tls failures_never_contain_payload_and_do_not_advance",

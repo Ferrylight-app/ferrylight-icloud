@@ -26,6 +26,9 @@ def measure(executable):
     after = resource.getrusage(resource.RUSAGE_CHILDREN)
     result["elapsed_ns"] = time.monotonic_ns() - start
     result["cpu_ns"] = int(1e9*(after.ru_utime+after.ru_stime-before.ru_utime-before.ru_stime))
+    result["preemptions"]=after.ru_nivcsw-before.ru_nivcsw
+    result["minor_faults"]=after.ru_minflt-before.ru_minflt
+    result["major_faults"]=after.ru_majflt-before.ru_majflt
     return validate(result)
 
 
@@ -99,6 +102,9 @@ def audit_series(report, index):
                 validate(row[side])
                 if any(type(row[side][k]) is not int or row[side][k] <= 0 for k in ("elapsed_ns", "cpu_ns")):
                     raise ValueError("missing process counters")
+                for counter in ("preemptions","minor_faults","major_faults"):
+                    if type(row[side][counter]) is not int or row[side][counter]<0:
+                        raise ValueError("invalid process counters")
         summary[key] = summarize(rows)
     status, reasons = assess(summary)
     if summary != report["summary"] or report["outcome"] != ["pass", "regression", "inconclusive"][status] or report["reasons"] != reasons:
@@ -213,6 +219,10 @@ def suite(base, candidate, output):
         bundle["series"].append(report)
         bundle["statuses"].append(status)
         Path(output).write_text(json.dumps(bundle))
+    # Do not instrument or alter any primary timing. Probe the same baseline
+    # after all rounds on the same core, including after a noisy measurement.
+    import rust_tail
+    rust_tail.collect(base,Path(output).with_name("control-trace.json"))
     return max(bundle["statuses"])
 
 

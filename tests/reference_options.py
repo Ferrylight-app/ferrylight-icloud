@@ -59,6 +59,7 @@ with tempfile.TemporaryDirectory() as work:
 import os
 import subprocess
 import sys
+from observations import compare
 
 with tempfile.TemporaryDirectory() as work:
     root=Path(work)
@@ -83,10 +84,21 @@ with tempfile.TemporaryDirectory() as work:
                     args=["--client",str(root/"absent"),"--test-ca",str(root/"no-ca"),"-u","fixture-login"]
                     args.extend(["--auth-only"] if adapter=="automation" else ["-d",work,"--dry-run"])
                 commands.append([sys.executable,"-I",str(Path("clients/"+adapter+".py").resolve()),*args])
+            output,errors=io.StringIO(),io.StringIO()
+            with contextlib.redirect_stderr(errors),contextlib.redirect_stdout(output), \
+                    patch.object(sys,"argv",["icloudpd",*initial,*bad]), \
+                    patch("socket.socket.connect",side_effect=AssertionError("network")):
+                try:
+                    code=cli.cli()
+                except SystemExit as exc:
+                    code=exc.code
+            assert code==2
             for cmd in commands:
                 p=subprocess.run(cmd+bad,env=env,cwd=work,capture_output=True,stdin=subprocess.DEVNULL,timeout=10)
                 assert p.returncode==2 and not p.stdout and p.stderr==b"Invalid arguments\n",alias
                 assert not list(root.iterdir())
                 runs+=1
+            compare("options",alias+".error",(code,output.getvalue(),errors.getvalue(),[]),
+                    (p.returncode,p.stdout,p.stderr,sorted(v.name for v in root.iterdir())))
     assert runs==173,runs
     print("PASS 173 malformed invocations across native clients and fixture adapters")
