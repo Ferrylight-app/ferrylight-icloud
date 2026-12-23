@@ -270,14 +270,59 @@ pub(crate) fn fixture(now: i64) -> Result<(String, Vec<u8>, String), Error> {
     quant[0] = 0;
     segment(219, &quant);
     segment(192, &[8, 0, 240, 1, 64, 1, 1, 17, 0]);
-    for id in [0, 16] {
-        let mut huffman = [0; 18];
-        huffman[0] = id;
-        huffman[1] = 1;
-        segment(196, &huffman);
-    }
+    // Give each upload a distinct image even when generated in the same
+    // second. Each 8x8 tile has a DC value of +256 or -256 and no AC terms.
+    use std::hash::{BuildHasher, RandomState};
+    let tiles = RandomState::new();
+    let mut dc = [0; 20];
+    dc[2] = 3; // Two-bit Huffman codes for categories 0, 9 and 10.
+    dc[17..].copy_from_slice(&[0, 9, 10]);
+    segment(196, &dc);
+    let mut ac = [0; 18];
+    ac[0] = 16;
+    ac[1] = 1; // End of block.
+    segment(196, &ac);
     segment(218, &[1, 1, 0, 0, 63, 0]);
-    image.extend([0; 40 * 30 * 2 / 8]);
+    let mut previous = 0i32;
+    let mut bits = 0_u32;
+    let mut used = 0;
+    for tile in 0..40 * 30 {
+        let current = if tiles.hash_one(tile) & 1 == 0 {
+            256
+        } else {
+            -256
+        };
+        let delta = current - previous;
+        previous = current;
+        let (prefix, len) = match delta.abs() {
+            0 => (0, 0),
+            256 => (1, 9),
+            _ => (2, 10),
+        };
+        let magnitude = if delta < 0 {
+            (1 << len) - 1 + delta
+        } else {
+            delta
+        };
+        bits = (bits << (len + 3)) | (prefix << (len + 1)) | ((magnitude as u32) << 1);
+        used += len + 3;
+        while used >= 8 {
+            used -= 8;
+            let byte = (bits >> used) as u8;
+            image.push(byte);
+            if byte == 255 {
+                image.push(0)
+            }
+        }
+    }
+    if used > 0 {
+        let pad = 8 - used;
+        let byte = ((bits << pad) | ((1 << pad) - 1)) as u8;
+        image.push(byte);
+        if byte == 255 {
+            image.push(0)
+        }
+    }
     image.extend([255, 217]);
     Ok((name, image, format!("{capture}\n")))
 }

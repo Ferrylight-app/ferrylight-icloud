@@ -36,7 +36,7 @@ def auth_options(cmd,invoke,flags,hook,wire,marker,messages,root):
         trace=invocation([*cmd,*extras],fixture)
         browser="--webui-api" in options
         result=invoke(extras,web="approve" if browser else "",channel=channel,smtp="--smtp-password" in options,capture=True)
-        assert bool(result[1])==browser
+        assert result[1]==b""
         assert not messages and not marker.exists() and wire.history.count("fixture/finish")==1
         status,out,errors,seen,baseline=oracle(["--auth-only","--adp-web-access",*extras],
                                                owner="fixture-login",fixture=fixture)
@@ -146,6 +146,10 @@ def browser(adapter):
     from icloudpd.server import create_app
     from icloudpd.status import StatusExchange,Status
 
+    for endpoint in ("/password","/code"):
+        for accepted in (False,True):
+            body=adapter.acknowledgement(endpoint,"<script>&",accepted)
+            assert b"&lt;script&gt;&amp;" in body and b"<script>" not in body
     for key in ("status.error","activity.error","resume.error","cancel.error",
                 "approval.success","approval.error","mfa.success","mfa.error",
                 "progress.success","progress.error"):
@@ -168,7 +172,7 @@ def browser(adapter):
         progress.photos_count=9
         progress.photos_counter=4
         client=create_app(logging.Logger("offline"),state).test_client()
-        args=SimpleNamespace(webui_host="127.0.0.1",webui_api=enabled,mfa_provider="webui" if name=="mfa" else "console")
+        args=SimpleNamespace(username=state.get_current_user(),webui_host="127.0.0.1",webui_api=enabled,mfa_provider="webui" if name=="mfa" else "console")
         feed=None if authentication else adapter.Feed()
         if feed:
             feed.snapshot=dict(status="reading",cycles=0)
@@ -289,6 +293,12 @@ def cycles(cmd,more,mirror,other,select):
             p=subprocess.run(args,input=b"{}",capture_output=True,timeout=20)
             code,stdout,stderr=p.returncode,p.stdout,p.stderr
             assert bool(code)!=positive,key
+            if key=="providers.error":
+                assert code==2 and b"<redacted>" in stdout and not stderr
+                hostile=os.urandom(16).hex()+"\nexample@example.invalid"
+                rejected=subprocess.run([*args[:-1],hostile],input=b"{}",capture_output=True,timeout=10)
+                assert (rejected.returncode,rejected.stdout,rejected.stderr)==(code,stdout,stderr)
+                assert not calls[start:]
         assert state()==before
         with tempfile.TemporaryDirectory() as work:
             reference=["-d",work,"--dry-run","--no-progress-bar",*flags]

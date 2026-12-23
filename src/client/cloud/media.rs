@@ -22,6 +22,55 @@ fn suffix(name: &str, extra: &str) -> String {
 }
 
 impl<S: Store> Cloud<S> {
+    /// Exercise a pinned synthetic account and verify a credential-free
+    /// thumbnail transfer in memory before permitting a contract upload.
+    pub fn test_contract(&mut self) -> Result<Value, Error> {
+        if self.ca.is_none() {
+            return Err(Error::Denied);
+        }
+        let zones = self.libraries()?;
+        let mut primary = zones
+            .iter()
+            .filter(|z| z.database() == "private" && z.name() == "PrimarySync");
+        let z = primary.next().ok_or(Error::Missing)?;
+        if primary.next().is_some() {
+            return Err(Error::Conflict);
+        }
+        let snapshot = self.snapshot(z, false)?;
+        let mut visible = snapshot.items().filter(|a| !a.hidden && !a.deleted);
+        let id = &visible.next().ok_or(Error::Missing)?.id;
+        let plan = self
+            .plans(z, std::slice::from_ref(id), "thumb")?
+            .pop()
+            .ok_or(Error::Missing)?;
+        let size = plan.resource.size;
+        if size > 1024 * 1024 || self.client.requests >= 1024 {
+            return Err(Error::Limit);
+        }
+        self.client.requests += 1;
+        let response = self.client.range_request(
+            &plan.path,
+            0,
+            size,
+            self.ca.as_deref(),
+            self.media.as_ref(),
+        )?;
+        if response.code != 206
+            || response.range.as_deref() != Some(&format!("bytes 0-{}/{size}", size - 1))
+        {
+            return Err(Error::Range);
+        }
+        self.client.check()?;
+        if response.body.len() != size
+            || format!("{:x}", Sha256::digest(&response.body)) != plan.resource.sha256
+        {
+            return Err(Error::Conflict);
+        }
+        Ok(
+            json!({"status":"ok","libraries":zones.len(),"visible":visible.count()+1,"thumbnailBytes":size}),
+        )
+    }
+
     /// Optional host policy. Never derive this authority from a server response.
     pub fn pin_media_host(
         &mut self,
@@ -167,6 +216,7 @@ impl<S: Store> Cloud<S> {
             .to_string(),
         );
         let plans = self.plans(z, ids, version)?;
+        dir.bind_scope(&scope, false)?;
         match dir.read("ferrylight.scope", 32)? {
             None => dir.publish(
                 "ferrylight.scope",

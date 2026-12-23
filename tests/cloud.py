@@ -74,7 +74,10 @@ class Handler(BaseHTTPRequestHandler):
         if mode=="zone-timeout":
             self.close_connection=True
             return
-        if mode=="operations" and op!="zones/list":
+        if mode in ("ok","operations","media-bad","media-short","media-redirect") and op=="records/lookup" and "records" in data and (
+                data["records"][0]["recordName"] in ("a","master-a")):
+            out=media_wire.lookup(data,mode,server.server_port,signature)
+        elif mode=="operations" and op!="zones/list" and not (op=="records/query" and "query" in data):
             assert db=="private"
             out=operations.answer(op,data,zone)
             if out is None:
@@ -232,7 +235,7 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
     import automation_wire
     automation_wire.exercise(root,server.server_port)
     mode="operations"
-    operations.exercise(root,owner,canary)
+    operations.exercise(root,owner,canary,calls)
     mode="ok"
     run("--list-libraries", ca="foreign", code=1)
     assert not calls
@@ -247,14 +250,32 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
             assert not p.stderr and calls
         return p.stdout
     assert mobile("live-check")==run("--list-libraries")=="PrimarySync\nSharedSync\n"
-    assert not mobile("contract-check","--session",owner)
+    media_wire.requests.clear()
+    report=json.loads(mobile("contract-check","--session",owner))
+    assert report==dict(status="ok",libraries=2,visible=2,thumbnailBytes=len(media_wire.SMALL))
+    assert media_wire.requests==[(0,len(media_wire.SMALL)-1)]
+    for mode in ("media-bad","media-short","media-redirect","busy","marker"):
+        invalid=[sys.argv[1],"--mobile","contract-check","--session",owner,"-u",owner,"--test-ca",str(root/"ca")]
+        p=subprocess.run(invalid,capture_output=True,timeout=12)
+        assert p.returncode==1 and not p.stdout and signature.encode() not in p.stderr
+        dest=root/"incoming"
+        upload=["--upload",str(dest),"--confirm-write"]
+        count=operations.commits
+        p=subprocess.run(invalid[:-4]+upload+invalid[-4:],input=b'{"names":["video"]}',capture_output=True,timeout=12)
+        assert p.returncode==1 and not p.stdout and signature.encode() not in p.stderr
+        assert operations.commits==count and not any(op.endswith("assets/reserve") for op,_ in calls)
+    mode="ok"
+    media_wire.lookups.clear()
+    media_wire.requests.clear()
     import mobile_positive
     if mobile_positive.active():
         calls.clear()
         proc,context=mobile_positive.run("contract",sys.argv[1],["contract-check","--session",owner],
                                          ["-u",owner,"--test-ca",str(root/"ca")])
-        assert calls and all(action.endswith("zones/list") for action,_ in calls)
-        mobile_positive.record(proc,context,restore=True)
+        assert json.loads(proc.stdout)==report and media_wire.requests==[(0,len(media_wire.SMALL)-1)]
+        mobile_positive.record(proc,context,restore=mobile_positive.restored(calls),media=len(media_wire.requests))
+        media_wire.lookups.clear()
+        media_wire.requests.clear()
     mobile("contract-check","--session","bob",code=2)
     mobile("live-check","--album-add","album","a",code=2)
     mobile("live-check","--album-add","album","a","--logout","--confirm-write",code=2)
@@ -343,10 +364,12 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
     wire.compare(run)
     assert mobile("live-check","--albums")==run("--list-albums")
     if mobile_positive.active():
+        calls.clear()
         proc,context=mobile_positive.run("albums",sys.argv[1],["live-check","--albums"],
                                          ["-u",owner,"--test-ca",str(root/"ca")])
+        restored=mobile_positive.restored(calls)
         assert proc.stdout.decode()==run("--list-albums")
-        mobile_positive.record(proc,context)
+        mobile_positive.record(proc,context,restore=restored)
     run("--library","not-here","--crawl",code=1)
     mode="zone-timeout"
     run("--inspect-libraries",code=1)

@@ -80,6 +80,29 @@ def qualify(rows,verbose=False):
     return ["parity_"+g for g in matrix if seen[g]==matrix[g] and not mismatches[g]]
 
 
+def mobile_inputs(key,args):
+    result=["interactive-synthetic-v1",args]
+    if key=="large-video.success":
+        from video_fixture import sample
+        checksum=hashlib.sha256(sample()).hexdigest()
+        require(checksum=="87af7ee73a7163f6543a443ee723de684538f9e969c71d651d1c6029748956d5")
+        result.append(checksum)
+    return result
+
+
+def check_effects(key,effects,digest):
+    require(type(effects) is dict)
+    expected={"session","restore","range","upload","modify"}
+    if key=="large-video.success":
+        expected.add("sha256")
+        require(effects.get("sha256")==mobile_inputs(key,[])[-1])
+    require(set(effects)==expected)
+    require(all(type(effects[k]) is bool for k in ("session","restore")))
+    require(all(type(effects[k]) is int and 0<=effects[k]<=1024 for k in ("range","upload","modify")))
+    raw=json.dumps(effects,sort_keys=True,allow_nan=False).encode()
+    require(hashlib.sha256(raw).hexdigest()==digest)
+
+
 def mobile_reference(decode):
     def pinned(name,expected):
         raw=Path("tests/"+name+".json").read_bytes()
@@ -91,17 +114,17 @@ def mobile_reference(decode):
     more=pinned("mobile_pairs","f84c7bd5c716fcbe2b0ac2f4038738da277c5c88e116c8de3d755e4baf305543")
     entries={"argv."+str(i):(r["args"],r["result"],r["run"]) for i,r in enumerate(oracle["rows"])}
     entries.update({key:(args,more["results"][key],more["runs"][key]) for key,args in more["commands"].items()})
-    positive=pinned("mobile_positive","83de6c1a97e7bed54f68c95cf8ad9bb11b8e27f224d638b917cae09cde67519c")
+    positive=pinned("mobile_positive","d2d386a0539b5cafbc75d8705e95e1fa4d3b1817dcb9dcab3b339df8edc1ecec")
     require(positive["binary"]=="184e3809ce69ebdcb13653c81006c86ed8845ae87f9dfb9d97d96dab45672dee")
     require(positive["archive"]=="3e5a8486d4251fcf9220df6844f96da7645d3137af70d2f4ee453975974b9417")
-    names="session login relogin storage people albums album-create since album-add contract contract-upload write"
+    names="session login relogin storage people albums album-create since album-add contract contract-upload write large-video"
     require(set(positive["rows"])=={name+".success" for name in names.split()})
     for key,entry in positive["rows"].items():
         args=entry["args"]
-        require(args==more["commands"][key] and entry["result"]["code"]==0)
-        require(entry["run"]["inputs"]==fingerprint(["interactive-synthetic-v1",args]))
-        raw=json.dumps(entry["effects"],sort_keys=True,allow_nan=False).encode()
-        require(entry["result"]["effects"]==hashlib.sha256(raw).hexdigest())
+        command="contract-upload.success" if key=="large-video.success" else key
+        require(args==more["commands"][command] and entry["result"]["code"]==0)
+        require(entry["run"]["inputs"]==fingerprint(mobile_inputs(key,args)))
+        check_effects(key,entry["effects"],entry["result"]["effects"])
         entries[key]=(args,entry["result"],entry["run"])
     require(set(entries)==required()["mobile_cli"])
     return entries
@@ -132,8 +155,9 @@ def cases(root,decode,sha):
             args,result,record=oracle[key]
             require(row["reference"]==result and runs[0]==record)
             canonical=["--mobile",*args]
-            if record["inputs"]==fingerprint(["interactive-synthetic-v1",args]):
-                if key.split(".")[0] in ("album-create","since","album-add","write","contract-upload"):
+            if record["inputs"]==fingerprint(mobile_inputs(key,args)):
+                check_effects(key,row.pop("observed",None),row["candidate"]["effects"])
+                if key.split(".")[0] in ("album-create","since","album-add","write","contract-upload","large-video"):
                     canonical.append("--confirm-write")
                 canonical.extend(["-u","$PROFILE","--test-ca","$CA"])
                 require(runs[1]["flags"]==[x for x in canonical if x.startswith("-")])

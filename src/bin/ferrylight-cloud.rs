@@ -30,6 +30,7 @@ mod filter;
 use filter::{matches_name, timestamp};
 
 struct Options {
+    contract: bool,
     request: Option<Vec<u8>>,
     fixture: Option<&'static str>,
     values: BTreeMap<String, String>,
@@ -277,6 +278,7 @@ fn parse(args: Vec<String>) -> Result<Options, ()> {
     Ok(Options {
         fixture: None,
         request: None,
+        contract: false,
         excludes,
         albums,
         downloads,
@@ -304,6 +306,13 @@ fn run(o: Options) -> Result<(), Error> {
         o.values.get("--test-ca").map(Into::into),
         Cancellation::default(),
     )?;
+    if o.contract {
+        let report = cloud.test_contract()?;
+        if !has("--test-operation") {
+            println!("{report}");
+            return Ok(());
+        }
+    }
     if has("--test-refresh") {
         return cloud.test_refresh();
     }
@@ -590,7 +599,9 @@ fn mobile_fixture(args: &[String]) -> Result<Options, ()> {
         }
         ["contract-check", "--session", profile] if profile == user => {
             suffix.push("--auth-only".into());
-            return parse(suffix);
+            let mut options = parse(suffix)?;
+            options.contract = true;
+            return Ok(options);
         }
         ["live-check", "--album-create", folder, title, since, "--confirm-write"] => {
             serde_json::json!({"op":"album_create","folder":folder,"title":title,"since":since})
@@ -614,7 +625,9 @@ fn mobile_fixture(args: &[String]) -> Result<Options, ()> {
                 dir.to_string(),
             ];
             cmd.extend(suffix);
-            return command(cmd);
+            let mut options = command(cmd)?;
+            options.contract = prefix[0] == "contract-check";
+            return Ok(options);
         }
         _ => return Err(()),
     };
@@ -652,7 +665,7 @@ fn mobile(args: &[String]) -> ExitCode {
     };
     match words.as_slice() {
         ["--help"] => {
-            println!("{usage}\nLegacy --write-big-video requires a live terminal and is unavailable.\nFor local HTTPS append -u PROFILE --test-ca PATH. Use a disposable vault.\nSession actions: login, status, refresh, logout. contract-check uses the profile name.\nAppend --confirm-write before the profile for album creation, album membership or uploads.\nUpload names are supplied as a JSON names array on stdin.\nNoninteractive compatibility mode. Interactive login and changes to live libraries are unavailable.\n{HELP}");
+            println!("{usage}\n--write-big-video is a separate generator script option. Use contract-check --session PROFILE --upload DIR for synthetic MP4 files.\nFor local HTTPS append -u PROFILE --test-ca PATH. Use a disposable vault.\nSession actions: login, status, refresh, logout. contract-check reads a snapshot and verifies a thumbnail before optional upload.\nAppend --confirm-write before the profile for album creation, album membership or uploads.\nUpload names are supplied as a JSON names array on stdin.\nNoninteractive compatibility mode. Interactive login and changes to live libraries are unavailable.\n{HELP}");
             ExitCode::SUCCESS
         }
         ["session","login"] => failure(1,"Session login failed; previous stored snapshot retained. Stop sources before recovery."),
@@ -672,6 +685,8 @@ fn mobile(args: &[String]) -> ExitCode {
         ["fixtures",dir] if operand(dir) => {
             match ferrylight_icloud::transfer::write_fixture(dir.as_ref()){
                 Ok(name)=>{println!("{name}");ExitCode::SUCCESS}
+                Err(Error::Conflict)=>failure(1,"Fixture already exists"),
+                Err(Error::UnsafePath|Error::Denied)=>failure(1,"Fixture destination must be a private directory"),
                 Err(_)=>failure(1,"Fixture publication failed"),
             }
         }

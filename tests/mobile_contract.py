@@ -85,6 +85,10 @@ def fixture(binary):
         assert b"Exif\0\0" in image and b"+05:00\0" in image
         assert b"\xff\xc0\0\x0b\x08\x00\xf0\x01\x40" in image
         assert datetime.fromtimestamp(created-86400+18000,timezone.utc).strftime("%Y:%m:%d %H:%M:%S").encode() in image
+        p=invoke("fixtures","another")
+        assert p.returncode==0 and not p.stderr
+        another=(root/"another"/p.stdout.decode().strip()).read_bytes()
+        assert image.split(b"\xff\xda",1)[1]!=another.split(b"\xff\xda",1)[1]
         (root/"alias").symlink_to(dest)
         for arg in ("sample","alias","../untrusted/missing"):
             p=invoke("fixtures",arg)

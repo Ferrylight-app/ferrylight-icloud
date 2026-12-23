@@ -141,7 +141,10 @@ require separate evidence.
 ## Linux publication boundary
 
 Use a private per-account directory. The fetch CLI binds it to a digest of origin, owner and zone
-in ferrylight.scope before saving data. Changing any of these requires a different directory.
+in the Linux directory attribute `user.ferrylight.scope` before saving data. Changing any of these
+requires a different directory. Preserve user attributes on backup and restore. New destinations
+require xattr support. Existing ferrylight.scope files remain binding and any disagreement blocks
+publication. The adapter adds ownership metadata even when the file inventory matches upstream.
 Directory handles pin each component without following links. Publication uses a synced 0600 inode,
 exclusive link and directory sync. On filesystems without anonymous temporary files, a crash may
 leave a private .fl-*.tmp file. Such files never count as a checkpoint or a completed download.

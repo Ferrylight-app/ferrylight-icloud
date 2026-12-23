@@ -108,7 +108,8 @@ with tempfile.TemporaryDirectory() as work:
             if "action='store_true'" not in contract:
                 assert (p.stdout,p.stderr)==(output.getvalue().encode(),errors.getvalue().encode()),alias
             else:
-                assert not p.stdout and p.stderr==b"Invalid arguments\n"
+                assert not p.stderr and p.stdout.endswith(b": ignored explicit argument '<redacted>'\n")
+                assert p.stdout.partition(b":")[0]==output.getvalue().encode().partition(b":")[0]
             compare("options",alias+".error",(code,output.getvalue(),errors.getvalue(),[]),
                     (p.returncode,p.stdout,p.stderr,sorted(v.name for v in root.iterdir())),baseline,trial)
     assert runs==173,runs
@@ -123,5 +124,9 @@ with tempfile.TemporaryDirectory() as work:
         for alias in aliases.split():
             cmd=[sys.executable,"-I",str(Path("clients/downloader.py").resolve()),work,"gateway","-u","alice"]
             p=subprocess.run(cmd+[alias+"="+canary],env=env,cwd=work,capture_output=True,stdin=subprocess.DEVNULL,timeout=10)
-            assert (p.returncode,p.stdout,p.stderr)==(2,b"",b"Invalid arguments\n")
+            assert p.returncode==2 and canary.encode() not in p.stdout+p.stderr
+            if "action='store_true'" in contract:
+                assert b"ignored explicit argument '<redacted>'" in p.stdout and not p.stderr
+            else:
+                assert (p.stdout,p.stderr)==(b"",b"Invalid arguments\n")
             assert not list(root.iterdir())

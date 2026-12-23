@@ -36,8 +36,9 @@ def validate(args):
         flag,sep,value=arg.partition("=")
         if flag in SWITCHES:
             if sep:
-                # The reference echoes the rejected value. It may be a secret.
-                raise ValueError()
+                # Preserve the parser's stream and option label without
+                # disclosing the rejected value, even for an empty operand.
+                return "argument "+LABEL.get(flag,flag)+": ignored explicit argument '<redacted>'"
         elif flag in VALUES:
             if not sep:
                 value=next(cursor,None)
@@ -72,6 +73,23 @@ def main(args):
     root=Path(directory)
     if not root.is_absolute() or mode not in ("gateway","cloud","automation","retention","mirror"):
         raise ValueError()
+    if flags in (["--help"],["-h"]):
+        print("usage: downloader.py BIN_DIRECTORY",mode,"[OPTIONS]")
+        print("Ferrylight offline adapter. Compatibility target icloudpd 1.36.2.")
+        print("Option inventory by backend. Only documented combinations are supported.")
+        inventory=Path(__file__).resolve().parents[1]/"docs/options.md"
+        for line in inventory.read_text(encoding="utf-8").splitlines()[7:]:
+            _,aliases,syntax,backend=line.split(" | ")
+            print(f"  {aliases:<36} {syntax}  [{backend}]")
+        return 0
+    if flags==["--version"]:
+        # Report this package's version, never a placeholder upstream build.
+        import tomllib
+        manifest=Path(__file__).resolve().parents[1]/"Cargo.toml"
+        with manifest.open("rb") as stream:
+            package=tomllib.load(stream)["package"]
+        print(f'{package["name"]} {package["version"]} (compatibility target icloudpd 1.36.2)')
+        return 0
     reason=validate(flags)
     if reason:
         print(reason)

@@ -255,7 +255,16 @@ impl Options {
                 }
             }
         }
-        if users.is_empty() || (users.len() > 1 && defaults.has("--session")) {
+        // An explicit sequence of auth probes for a single owner can
+        // safely reuse one session. Each probe reacquires the lease.
+        let repeated_probe = users.len() > 1
+            && users.iter().all(|u| {
+                u.get("--username") == users[0].get("--username")
+                    && u.has("--auth-only")
+                    && !u.has("--session")
+                    && u.values == users[0].values
+            });
+        if users.is_empty() || (users.len() > 1 && defaults.has("--session") && !repeated_probe) {
             return Err(None);
         }
         let mut owners = HashSet::new();
@@ -280,10 +289,10 @@ impl Options {
                 return Err(Some(reason));
             }
             o.validate().map_err(|_| None)?;
-            if !owners.insert(o.get("--username").ok_or(None)?.to_owned()) {
+            if !repeated_probe && !owners.insert(o.get("--username").ok_or(None)?.to_owned()) {
                 return Err(None);
             }
-            if multiple {
+            if multiple && !repeated_probe {
                 if o.has("--logout") {
                     return Err(None);
                 }
@@ -528,23 +537,6 @@ fn partial(dir: &Directory, name: &str, size: usize) -> Result<Vec<u8>, Error> {
     Ok(raw)
 }
 
-fn bind(dir: &Directory, scope: &[u8], read_only: bool) -> Result<(), Error> {
-    let key = "ferrylight.scope";
-    match dir.read(key, 32)? {
-        Some(data) if data == scope => Ok(()),
-        Some(_) => Err(Error::Scope),
-        None if read_only => Ok(()),
-        None => dir.publish(
-            key,
-            &Resource {
-                size: scope.len(),
-                sha256: format!("{:x}", Sha256::digest(scope)),
-            },
-            scope,
-        ),
-    }
-}
-
 fn save(root: &Directory, name: &str, bytes: &[u8]) -> Result<(), Error> {
     let mut raw = Sha256::digest(bytes).to_vec();
     raw.extend_from_slice(bytes);
@@ -692,7 +684,7 @@ fn pass(o: &Options, probes: &Probes) -> Result<(), Error> {
                 continue;
             }
             let dir = Directory::open(Path::new(root))?;
-            bind(&dir, &client.destination_scope(&catalog)?, dry)?;
+            dir.bind_scope(&client.destination_scope(&catalog)?, dry)?;
             outputs.insert(root, dir);
         }
     }

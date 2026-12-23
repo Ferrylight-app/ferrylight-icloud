@@ -1,5 +1,7 @@
 """Use the pinned CLI engine, replacing the account boundary with an isolated library."""
 import itertools
+import os
+import json
 from observations import compare,digest
 from pathlib import Path
 import subprocess
@@ -122,7 +124,11 @@ with net.run() as host:
                 (p.returncode,p.stdout,p.stderr,dict(files=inventory("rust"),media=sum(bool(r) for _,_,r in net.calls))),baseline,trial)
         for folder in ("rust","reference"):
             entries={p.name for p in (root/folder).iterdir()}
-            assert entries==({"asset.JPG","ferrylight.scope"} if folder=="rust" else {"asset.JPG"}),entries
+            assert entries=={"asset.JPG"},entries
+            if folder=="rust":
+                origin=json.loads((root/"session").read_bytes())["origin"]
+                expected=digest(json.dumps([origin,"alice","PrimarySync"],separators=(",",":")).encode())
+                assert os.getxattr(root/folder,"user.ferrylight.scope").hex()==expected
             assert (root/folder/"asset.JPG").read_bytes()==net.blob
     assert len(cases)==36
     print("PASS pinned CLI engine streams, status, indexing, media, disk and restart")
@@ -181,6 +187,11 @@ with net.run() as host:
         p=subprocess.run([*gateway,flag],stdin=subprocess.DEVNULL,text=True,capture_output=True,timeout=10)
         status,out,err,seen,baseline=oracle([flag])
         assert not seen and not net.calls
+        assert p.returncode==0 and not p.stderr and "icloudpd 1.36.2" in p.stdout
+        if flag=="--version":
+            assert "ferrylight-icloud" in p.stdout and "abcdefgh" not in p.stdout
+        else:
+            assert all(row.split(" | ")[1] in p.stdout for row in Path("docs/options.md").read_text().splitlines()[7:])
         compare("options",flag+".success",(status,out,err,seen),(p.returncode,p.stdout,p.stderr,net.calls),baseline,trial)
 
     # These probes are intentionally allowed to disagree. The gate must
@@ -198,7 +209,13 @@ with net.run() as host:
         status,out,err,seen,baseline=oracle(flags)
         assert before=={str(p.relative_to(root)):p.read_bytes() for p in root.rglob("*") if p.is_file()}
         effects=[]
-        if name=="repeat":
+        if name=="duplicate-owner":
+            assert (p.returncode,p.stdout,p.stderr)==(status,out,err)==(0,"","")
+            assert len(net.calls)==2
+            for path,auth,_ in net.calls:
+                assert auth=="Bearer "+net.secret and path=="/libraries"
+                effects.append("alice")
+        elif name=="repeat":
             assert (p.returncode,p.stdout,p.stderr)==(status,out,err)==(0,"","")
             assert len(net.calls)==1 and net.calls[0][1]=="Bearer "+net.secret
             effects.append("alice")

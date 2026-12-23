@@ -11,6 +11,9 @@ pub struct Directory {
 
 #[cfg(not(target_os = "linux"))]
 impl Directory {
+    pub fn bind_scope(&self, _: &[u8], _: bool) -> Result<(), Error> {
+        Err(Error::UnsafePath)
+    }
     pub(crate) fn stream(
         &self,
         _: &[String],
@@ -136,6 +139,61 @@ mod linux {
         }
     }
     impl Directory {
+        /// Pin the destination identity without adding a non-media file to
+        /// new gallery directories. Keep legacy markers authoritative too.
+        pub fn bind_scope(&self, scope: &[u8], read_only: bool) -> Result<(), Error> {
+            if scope.len() != 32 {
+                return Err(Error::Invalid);
+            }
+            let old = self.read("ferrylight.scope", 32)?;
+            if old.as_deref().is_some_and(|s| s != scope) {
+                return Err(Error::Scope);
+            }
+            let name = c"user.ferrylight.scope";
+            let mut stored = [0u8; 32];
+            // SAFETY: the live directory owns the fd, name is NUL terminated,
+            // and the kernel writes at most the length of the stack buffer.
+            let n = unsafe {
+                libc::fgetxattr(
+                    self.dir.as_raw_fd(),
+                    name.as_ptr(),
+                    stored.as_mut_ptr().cast(),
+                    stored.len(),
+                )
+            };
+            if n >= 0 {
+                return if n == 32 && stored == scope {
+                    Ok(())
+                } else {
+                    Err(Error::Scope)
+                };
+            }
+            let err = std::io::Error::last_os_error();
+            match err.raw_os_error() {
+                Some(libc::ENODATA) => (),
+                Some(libc::ENOTSUP) if old.is_some() => return Ok(()),
+                _ => return Err(Error::Scope),
+            }
+            if read_only || old.is_some() {
+                return Ok(());
+            }
+            // SAFETY: all inputs remain live until the syscall returns. The
+            // create-only flag prevents two owners racing to replace a claim.
+            let rc = unsafe {
+                libc::fsetxattr(
+                    self.dir.as_raw_fd(),
+                    name.as_ptr(),
+                    scope.as_ptr().cast(),
+                    scope.len(),
+                    libc::XATTR_CREATE,
+                )
+            };
+            if rc != 0 {
+                return Err(Error::Scope);
+            }
+            self.dir.sync_all().map_err(io)
+        }
+
         /// Descend only into numeric capture date components through pinned descriptors.
         pub fn dated(&self, relative: &str, create: bool) -> Result<Option<Self>, Error> {
             use std::os::unix::fs::DirBuilderExt;

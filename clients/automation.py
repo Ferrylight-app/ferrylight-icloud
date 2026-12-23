@@ -23,8 +23,15 @@ import sys
 import time
 
 
+PROVIDERS=("console","keyring","parameter","webui")
+
+
 class Arguments(argparse.ArgumentParser):
     def error(self, message):
+        if message.startswith("argument --password-provider: invalid choice:"):
+            print("argument --password-provider: invalid choice: '<redacted>' (choose from "
+                  +", ".join(map(repr, PROVIDERS))+")")
+            self.exit(2)
         self.exit(2, "Invalid arguments\n")
 
 
@@ -44,7 +51,7 @@ def parse():
     parser.add_argument("--log-level", choices=["debug","info","error"], default="debug")
     parser.add_argument("--use-os-locale", action="store_true")
     parser.add_argument("--adp-web-access", action="store_true")
-    parser.add_argument("--password-provider", choices=["console","webui","parameter","keyring"], action="append")
+    parser.add_argument("--password-provider", choices=PROVIDERS, action="append")
     parser.add_argument("--mfa-provider", choices=["console","webui"], default="console")
     parser.add_argument("--mfa-no-auto-push", action="store_true")
     parser.add_argument("--webui-host", choices=["127.0.0.1"], default="127.0.0.1")
@@ -106,6 +113,32 @@ def parse():
     return a
 
 
+# Adapted from the MIT-licensed icloudpd acknowledgement templates.
+# See clients/icloudpd-LICENSE.md. This adapter accepts only synthetic
+# approval, never a password or an MFA code from the browser.
+def acknowledgement(action,profile,accepted):
+    import html
+    name=html.escape(profile,quote=True)
+    if not accepted:
+        kind="password" if action=="/password" else "Two-Factor Code"
+        return ("<div>\n"
+                "    <fieldset>\n"
+                f"        <legend>Authentication - {name}</legend>\n"
+                f"        <label class=\"form-label\">Wrong {kind} for {name}</label>\n"
+                "    </fieldset>\n"
+                "</div>").encode()
+    kind="Password" if action=="/password" else "Code"
+    body=("<div id=\"zone\">\n"
+                "    <div class=\"col-12\">\n"
+                f"        <label for=\"smt\" class=\"form-label\">{kind} submitted and being checked for {name}</label>\n"
+                "    </div>\n"
+                "    <div class=\"col-12\">\n"
+                "        <button id=\"smt\" hx-get=\"/status\" hx-trigger=\"load delay:5s\" hx-target=\"#zone\" class=\"btn btn-primary\">Refresh</button>\n"
+                "    </div>\n"
+                "</div>")
+    return (body if action=="/password" else body+" ").encode()
+
+
 def approval(a,feed=None):
     # This UI never requests or returns credentials. A short-lived token is local to this run.
     token=secrets.token_urlsafe(32)
@@ -161,7 +194,9 @@ def approval(a,feed=None):
                     self.headers.get_all("Content-Length") not in (["0"],[str(len(token)+8)],[str(len(token)+7)])):
                 return self.respond(403)
             if self.headers["Content-Length"]=="0":
-                return self.respond(400 if self.path==approval_path and not feed else 403)
+                if self.path==approval_path and not feed:
+                    return self.respond(400,acknowledgement(self.path,a.username,False),"text/html")
+                return self.respond(403)
             body=self.rfile.read(int(self.headers["Content-Length"]))
             for action in (("resume","cancel") if feed else ("approve","cancel")):
                 route=approval_path if action=="approve" else "/"+action
@@ -174,14 +209,20 @@ def approval(a,feed=None):
                         feed.resume.set()
                         return self.respond(200,b"Ok")
                     self.server.decision=action
+                    if self.path==approval_path:
+                        return self.respond(200,acknowledgement(self.path,a.username,True),"text/html")
                     return self.respond(200,b"Complete")
             self.respond(403)
 
-    with HTTPServer((a.webui_host,0),Handler) as server:
+    # Quiet mode has a documented rendezvous port, as in the downloader.
+    # Fail on a collision rather than connecting to another process.
+    quiet=getattr(a,"log_level",None)=="error"
+    with HTTPServer((a.webui_host,8080 if quiet else 0),Handler) as server:
         server.handle_error=lambda *_: None
         server.decision=None
         host=f"127.0.0.1:{server.server_port}"
-        print("http://"+host,flush=True)
+        if not quiet:
+            print("http://"+host,flush=True)
         if feed:
             server.timeout=.2
             feed.ready.set()

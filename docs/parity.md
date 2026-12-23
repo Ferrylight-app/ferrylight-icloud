@@ -13,8 +13,8 @@ Only synthetic data and disposable services are allowed.
   coordinates and follows a directory symlink. Rust omits coordinates and rejects
   symlink writes. These differences must remain visible.
 * Loopback login uses a profile and synthetic proof. Relogin refreshes the session.
-  Contract checking reads zones or uploads explicitly named synthetic parts. The
-  mobile session file, full check shape and large video are absent.
+  Contract checking reads zones, pages and a thumbnail before optional upload.
+  The mobile session file and full write sequence are absent.
   A supplied album retry cursor is checked against the current zone before creation.
   A unique surviving match is reused, ambiguous or incomplete results fail closed.
 * Missing evidence includes matching successful and failed interactive sessions,
@@ -136,9 +136,9 @@ watch actions, swallowed notification failures and cancellation statuses
 remain subject to the same differential checks.
 
 After the six normal cross-runtime series, six additional cohorts each
-launch four JVMs in alternating order. They pair ping (boundary call) and
-echo (UTF-8 round trip) with default tiered compilation and a C1-only
-diagnostic. Each JVM keeps its 1,000 observations after 100 warmups in
+launch six JVMs in alternating order. They pair ping (boundary call) and
+echo (UTF-8 round trip) with default tiered compilation, C1 only and
+synchronous compilation (-Xbatch). Each JVM keeps its 1,000 observations after 100 warmups in
 `ffi-cost.json`. The gate recomputes all metrics and checks the payload
 digests and cohort order. These data help diagnose JVM warmup effects.
 Only the original unmodified series determine the 10% stability decision.
@@ -158,7 +158,7 @@ Kotlin 2.4.21 on Java 21 rebuilt a byte-identical CLI JAR
 (`184e3809ce69ebdcb13653c81006c86ed8845ae87f9dfb9d97d96dab45672dee`).
 An isolated JVM agent supplied a synthetic HTTP transport and temporary
 session backing. The command ran in a fresh terminal with socket operations
-denied. Twelve successful command observations include exact stream hashes
+denied. Thirteen successful command observations include exact stream hashes
 and counters for storage, validation, range, upload and mutation events.
 The original noninteractive refusals remain mandatory controls.
 Public CI checks frozen reference digests and runs the candidate against
@@ -168,8 +168,13 @@ paths differ. For example, an account refresh does not reproduce an
 interactive login and a zone lookup does not prove a media range read.
 
 The large video switch belongs to a separate integration script. The direct
-CLI invocation still fails and remains blocked. Independently exercising
-the script's local generator cannot supply a passing command result.
+CLI invocation still fails and is retained as a separate negative control.
+The positive case uses the CLI contract upload with a 1,049,353 byte
+synthetic H.264 MP4. Both transports measured the received bytes. The
+input digest and receiver digest are required independently. This tests
+a bounded video transfer only. The restore field records an authenticated
+session validation event. Missing evidence is invalid even for false.
+These event counts do not establish equality of the authentication protocols.
 JPEG byte counts can vary between reference launches.
 
 ## Outcome and timing checks

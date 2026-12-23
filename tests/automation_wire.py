@@ -33,8 +33,24 @@ def exercise(root,port):
                     proc.stdin.write(data)
                     proc.stdin.close()
                     proc.stdin=None
-                    banner=proc.stdout.readline()
-                    url=banner.decode().strip()
+                    if "--log-level" in extra and extra[extra.index("--log-level")+1]=="error":
+                        import time
+                        banner=b""
+                        url="http://127.0.0.1:8080"
+                        deadline=time.monotonic()+5
+                        # Require a listener owned by the launched process before
+                        # sending even a synthetic browser request.
+                        while True:
+                            assert proc.poll() is None and time.monotonic()<deadline
+                            sockets={s.split()[9] for s in Path("/proc/net/tcp").read_text().splitlines()[1:]
+                                     if s.split()[1]=="0100007F:1F90" and s.split()[3]=="0A"}
+                            if sockets and any(os.path.realpath(f).endswith("socket:["+inode+"]")
+                                               for inode in sockets for f in Path(f"/proc/{proc.pid}/fd").iterdir()):
+                                break
+                            time.sleep(.025)
+                    else:
+                        banner=proc.stdout.readline()
+                        url=banner.decode().strip()
                     assert re.fullmatch("http://127[.]0[.]0[.]1:[0-9]+",url)
                     def request(path,expected,body=None,**headers):
                         http=httpclient(url[7:],timeout=3)

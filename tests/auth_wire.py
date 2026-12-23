@@ -141,11 +141,21 @@ def exercise(root,port):
                         approve=True,trust=True,resend=False,port=port)
             result = subprocess.run(args,input=json.dumps(body).encode() if name=="login" else b"",
                                     capture_output=True,timeout=10)
-            assert result.returncode==expected and not result.stdout
+            if positional=="aliases" and name=="status" and not expected:
+                # A session alone is insufficient for a contract check.
+                # This server deliberately returns no private library.
+                assert result.returncode==1 and result.stderr==b"Missing\n" and not result.stdout
+            else:
+                assert result.returncode==expected and not result.stdout
             assert all(not v or v.encode() not in result.stderr for v in (proof,current,frame,access,"fixture-code"))
             trace.append((result.returncode,result.stdout,result.stderr,tuple(history)))
         traces.append(trace)
-    assert traces[0]==traces[1]==traces[2]==traces[3]
+    assert traces[0]==traces[1]==traces[2]
+    for step,base,alias in zip(actions,traces[0],traces[3],strict=True):
+        if step[0]=="status" and not step[-1]:
+            assert base[3]==alias[3] and base[3]
+        else:
+            assert base==alias
     import mobile_positive as mobile
     if mobile.active():
         for key,args in [("session",["session","login"]),("login",["login",profile]),

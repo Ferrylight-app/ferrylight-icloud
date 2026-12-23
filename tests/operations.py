@@ -117,7 +117,8 @@ def answer(op, data, zone):
     return reply
 
 
-def exercise(root, owner, canary):
+def exercise(root, owner, canary, calls):
+    import media_wire
     global fault
     cmd=[sys.argv[1],"-u",owner,"--test-ca",str(root/"ca"),"--test-operation"]
     def run(op,code=0,problem="",directory=None,**kw):
@@ -155,9 +156,10 @@ def exercise(root, owner, canary):
     if pairs.active():
         fault="paired"
         participants.clear()
+        calls.clear()
         proc,context=pairs.run("storage",cmd[0],["live-check","--storage"],cmd[1:-1])
         assert json.loads(proc.stdout)==dict(used=42,capacity=100,available=58,participants=[])
-        pairs.record(proc,context)
+        pairs.record(proc,context,restore=pairs.restored(calls))
     participants[:]=["new"]
     assert run("account")["participants"]==["new"]
     participants.append("new")
@@ -210,13 +212,14 @@ def exercise(root, owner, canary):
                 db["album"]=row("album","CPLAlbum",name="Other",members=[])
                 for item in ("first","second"):
                     db[item]=row(item,hidden=False,deleted=False)
+                calls.clear()
                 proc,context=pairs.run(case,cmd[0],["live-check",*args,"--confirm-write"],cmd[1:-1])
                 assert len(feed)==1
                 if case=="album-add":
                     assert db["album"]["fields"]["members"]==["first","second"]
                 else:
                     assert db[json.loads(proc.stdout)["album"]]["fields"]==dict(name="Summer",parent="folder",members=[])
-                pairs.record(proc,context,modify=len(feed))
+                pairs.record(proc,context,restore=pairs.restored(calls),modify=len(feed))
         finally:
             feed[:]=old_feed
             db.clear()
@@ -273,9 +276,10 @@ def exercise(root, owner, canary):
                   crop="crop",sha256=digest(b"art"),title=k.title())
     result=run("people")
     if pairs.active():
+        calls.clear()
         proc,context=pairs.run("people",cmd[0],["live-check","--people"],cmd[1:-1])
         assert json.loads(proc.stdout)==result
-        pairs.record(proc,context)
+        pairs.record(proc,context,restore=pairs.restored(calls))
     assert len(result)==3 and {p["kind"] for p in result}=={"person","pet","memory"}
     assert all(p["members"]==["visible"] and p["art"]=="YXJ0" for p in result)
     db["pet"]["fields"]["cover"]="missing"
@@ -308,23 +312,34 @@ def exercise(root, owner, canary):
     assert mobile("contract-check","--session",owner,"--upload",str(folder),body=body)=="Duplicate"
     mobile("contract-check","--session","bob","--upload",str(folder),body=body,code=2)
     assert (folder/"photo").read_bytes()==original and (folder/"video").read_bytes()==b"movie"
+    media_wire.requests.clear()
+    media_wire.lookups.clear()
     if pairs.active():
+        from video_fixture import sample
         for key,name,args in [
             ("write","ferrylight-live-a.jpg",["live-check","--write"]),
             ("contract-upload","one.jpg",["contract-check","--session",owner,"--upload"]),
+            ("large-video","sample.mp4",["contract-check","--session",owner,"--upload"]),
         ]:
             media=root/key
             media.mkdir(mode=0o700)
-            (media/name).write_bytes(b"synthetic")
+            stream=sample() if key=="large-video" else b"synthetic"
+            (media/name).write_bytes(stream)
             if key=="write":
                 (media/"capture-epoch").write_text("1700000000")
             slots.clear()
             before=commits
+            calls.clear()
             proc,context=pairs.run(key,cmd[0],[*args,str(media),"--confirm-write"],cmd[1:-1],
                                    json.dumps(dict(names=[name])).encode())
             assert json.loads(proc.stdout)=="Uploaded" and commits==before+1
-            assert len(slots)==1 and next(iter(slots.values()))[1]==[b"synthetic"]
-            pairs.record(proc,context,upload=commits-before)
+            received=next(iter(slots.values()))[1]
+            assert len(slots)==1 and received==[stream] and (media/name).read_bytes()==stream
+            assert media_wire.requests==([] if key=="write" else [(0,len(media_wire.SMALL)-1)])
+            pairs.record(proc,context,restore=pairs.restored(calls),upload=commits-before,
+                         media=len(media_wire.requests),content=digest(received[0]) if key=="large-video" else None)
+            media_wire.requests.clear()
+            media_wire.lookups.clear()
     print("PASS mobile profile reads, atomic membership, lost album reply and upload replay")
     print("PASS HTTPS paired upload, resumed chunks, quota, lost commit and duplicate suppression")
 

@@ -235,7 +235,10 @@ a snapshot refresh. A watch interval in seconds repeats the latter operation.
 Retryable reads wait for the next interval. Expiry stops that profile and triggers
 the configured notification. Use `--webui-api` to print the loopback dashboard
 address with read-only progress and nonce-protected cancellation. SIGTERM exits
-130 and reaps an active child. No remote browser mode is supported.
+130 and reaps an active child. Quiet Web UI mode (`--log-level error`) uses
+127.0.0.1:8080 without printing the address. Reserve this port on an isolated
+test host before use. The provider acknowledgement pages adapt public
+icloudpd templates under the MIT license in clients/icloudpd-LICENSE.md. No remote browser mode is supported.
 
 Repeated `--password-provider` values define fallback order. Keyring probes the
 existing disposable vault. Parameter requires `-p -` and reads the fixture proof
@@ -274,7 +277,9 @@ offline diagnostic behavior.
 * `login PROFILE` and `session login` use the fixture challenge JSON on stdin.
   Use `session status`, `session refresh` or `session logout` for lifecycle checks.
   `live-check --relogin` exercises refresh. `contract-check --session PROFILE`
-  verifies the stored session by reading its zones.
+  verifies the stored session by reading zones, scanning the private library
+  and verifying a bounded thumbnail range against the declared size and SHA-256.
+  A read failure stops the check before any upload.
 * `live-check` lists libraries. Add `--albums`, `--storage` or `--people`
   to select a read.
 * `live-check --album-create FOLDER TITLE --confirm-write` derives a stable
@@ -286,5 +291,5 @@ offline diagnostic behavior.
   `{"names":["photo","video"]}` on stdin. The transfer cap is 16 MiB per part.
 
 These fixture actions use a normalized protocol. Live login, legacy snapshot
-import, timestamp-based album probing, large video and live mutations remain
+import, the external large video generator and live mutations remain
 unsupported. The help explicitly reports these boundaries.

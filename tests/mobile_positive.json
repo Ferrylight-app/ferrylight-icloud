@@ -336,6 +336,38 @@
         "upload": 2,
         "modify": 0
       }
+    },
+    "large-video.success": {
+      "args": [
+        "contract-check",
+        "--session",
+        "snapshot",
+        "--upload",
+        "media"
+      ],
+      "run": {
+        "execution": "92d2cc3c4f09f787a7d3645a6159f63b",
+        "argv": "62dbe2a9b7dedf8c2b67f01684b38193278f71bb9c62a8dc27e99b2815a8fd14",
+        "inputs": "81f2ad4435df198b89caa1b6c3f13053df146fbcd51a2c4aee6d77e54ccf9474",
+        "flags": [
+          "--session",
+          "--upload"
+        ]
+      },
+      "result": {
+        "code": 0,
+        "out": "94ed59f08d6266d7fc72c238b1b6df49682c6c228799f709b3fdb3e5f755774c",
+        "err": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "effects": "04dca399f346055e5a7fc694d0f32fbace86b6778c7a74147712181c56b89c50"
+      },
+      "effects": {
+        "session": false,
+        "restore": true,
+        "range": 1,
+        "upload": 1,
+        "modify": 0,
+        "sha256": "87af7ee73a7163f6543a443ee723de684538f9e969c71d651d1c6029748956d5"
+      }
     }
   }
 }

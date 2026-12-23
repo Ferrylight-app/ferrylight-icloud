@@ -195,6 +195,18 @@ def run(exercise=False):
                 for bad in ["","[]" ,"x"*65537,json.dumps([probe,probe]),json.dumps([["alice","http://127.0.0.1:1024",secret]])]:
                     refused=subprocess.run(cmd,input=bad,text=True,capture_output=True,timeout=6)
                     assert refused.returncode==1 and not refused.stdout and secret not in refused.stderr and not calls
+                # Reuse is limited to serial probes for one account. No
+                # session borrowing, logout, or cross-profile destinations.
+                base=[sys.argv[1],"--allow-loopback","--session",str(session)]
+                for tail in (["--logout"],["--list-libraries"],["--auth-only","--session",str(session)]):
+                    p=subprocess.run(base+["-u","alice","--auth-only","-u","alice",*tail],
+                                     input=probes(),capture_output=True,text=True,timeout=10)
+                    assert p.returncode==2 and not calls and session.exists()
+                for user in ("alice","bob"):
+                    p=subprocess.run(base+["-u",user,"--auth-only"]*3,input=probes(),capture_output=True,text=True,timeout=10)
+                    assert p.returncode==int(user!="alice") and len(calls)==(3 if user=="alice" else 0)
+                    assert all(token=="Bearer "+secret for _,token,_ in calls)
+                    calls.clear()
                 from xml.etree import ElementTree
                 original=blob
                 blob=JPEG
@@ -380,7 +392,23 @@ def run(exercise=False):
                 other.mkdir()
                 cli("-d", str(other), user="bob")
                 assert (other / target.name).read_bytes() == blob and target.read_bytes() == blob
-                assert (other / "ferrylight.scope").read_bytes() != (root / "ferrylight.scope").read_bytes()
+                attr="user.ferrylight.scope"
+                scope=os.getxattr(other,attr)
+                assert len(scope)==32 and scope!=os.getxattr(root,attr)
+                (other/"ferrylight.scope").write_bytes(b"x"*32)
+                cli("-d",str(other),user="bob",code=1)
+                (other/"ferrylight.scope").unlink()
+                for bad in (b"",b"x"*31,b"x"*33):
+                    os.setxattr(other,attr,bad)
+                    cli("-d",str(other),user="bob",code=1)
+                    assert os.getxattr(other,attr)==bad
+                os.setxattr(other,attr,scope)
+                legacy=root/"legacy"
+                legacy.mkdir(mode=0o700)
+                (legacy/"ferrylight.scope").write_bytes(scope)
+                cli("-d",str(legacy),user="bob")
+                assert (legacy/target.name).read_bytes()==blob
+                assert (legacy/"ferrylight.scope").read_bytes()==scope
                 provision()
                 target.write_bytes(b"occupied")
                 cli(*args, code=1)

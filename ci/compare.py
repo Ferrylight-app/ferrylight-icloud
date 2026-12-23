@@ -80,7 +80,7 @@ def audit(data):
 
 def cohort(i):
     # Independent JVMs, alternating compiler treatment and payload order.
-    cells=[(name,tier) for name in ("ping","echo") for tier in ("default","c1")]
+    cells=[(name,tier) for name in ("ping","echo") for tier in ("default","c1","batch")]
     return cells if i%2==0 else cells[::-1]
 
 
@@ -123,7 +123,7 @@ def ffi_cost(java,cpu):
         data["series"].append(batch)
         for name,tier in cohort(i):
             require(os.sched_getaffinity(0)=={cpu})
-            args=[] if tier=="default" else ["-XX:TieredStopAtLevel=1"]
+            args={"default":[],"c1":["-XX:TieredStopAtLevel=1"],"batch":["-Xbatch"]}[tier]
             row=json.loads(subprocess.check_output([java[0],*args,*java[1:],name],timeout=150))
             row.update(name=name,tier=tier,metrics=metrics(row))
             batch.append(row)

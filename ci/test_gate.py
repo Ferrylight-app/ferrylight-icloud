@@ -356,6 +356,22 @@ class Evidence(unittest.TestCase):
             with self.assertRaises(ValueError):
                 parity.qualify(bad)
 
+    def test_explicit_session_observations(self):
+        import hashlib
+        import json
+        from mobile_positive import restored
+        self.assertFalse(restored([]))
+        self.assertTrue(restored([("private/zones/list",{})]))
+        def check(**attrs):
+            d=dict(session=False,range=0,upload=0,modify=0,**attrs)
+            sha=hashlib.sha256(json.dumps(d,sort_keys=True).encode()).hexdigest()
+            gate.parity.check_effects("storage.success",d,sha)
+            return sha
+        self.assertNotEqual(check(restore=False),check(restore=True))
+        for args in ({},{"restore":None},{"restore":1},{"restore":"false"}):
+            with self.assertRaises(ValueError):
+                check(**args)
+
     def test_ffi_diagnostic_integrity(self):
         from unittest.mock import patch
         import compare

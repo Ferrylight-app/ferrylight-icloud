@@ -14,11 +14,11 @@ def run(key, binary, args, suffix, payload=b""):
     normalized=list(args)
     if normalized[-1]=="--confirm-write":
         normalized.pop()
-    if key in ("contract","contract-upload","login"):
+    if key in ("contract","contract-upload","login","large-video"):
         slot=1 if key=="login" else 2
         assert normalized[slot]==suffix[1]
         normalized[slot]="snapshot"
-    if key in ("contract-upload","write"):
+    if key in ("contract-upload","write","large-video"):
         assert Path(normalized[-1]).is_dir()
         normalized[-1]="media"
     assert normalized==golden["args"]
@@ -26,18 +26,31 @@ def run(key, binary, args, suffix, payload=b""):
     if args[-1]=="--confirm-write":
         canonical.append("--confirm-write")
     canonical.extend(["-u","$PROFILE","--test-ca","$CA"])
-    trace=invocation(canonical,["interactive-synthetic-v1",normalized])
+    inputs=["interactive-synthetic-v1",normalized]
+    if key=="large-video":
+        from observations import digest
+        inputs.append(digest((Path(args[-2])/"sample.mp4").read_bytes()))
+    trace=invocation(canonical,inputs)
     cmd=[binary,*concrete]
     p=subprocess.run(cmd,input=payload,capture_output=True,timeout=20)
     assert p.args==cmd and p.returncode==0,key
     return p,(key,golden,trace)
 
 
-def record(result,context,session=False,restore=False,media=0,upload=0,modify=0):
+def restored(calls):
+    # Only the HTTPS server appends requests, after checking the exact
+    # scoped session cookie. A failed command cannot be recorded by run().
+    return any(action=="private/zones/list" for action,_ in calls)
+
+
+def record(result,context,*,restore,session=False,media=0,upload=0,modify=0,content=None):
     key,entry,trace=context
     effects=dict(session=session,restore=restore,range=media,upload=upload,modify=modify)
+    assert type(restore) is bool
+    if content is not None:
+        effects["sha256"]=content
     value=observation((result.returncode,result.stdout,result.stderr,effects))
-    save(dict(group="mobile_cli",case=key+".success",source=MOBILE,reference=entry["result"],candidate=value),
+    save(dict(group="mobile_cli",case=key+".success",source=MOBILE,reference=entry["result"],candidate=value,observed=effects),
          entry["run"],trace)
 
 
