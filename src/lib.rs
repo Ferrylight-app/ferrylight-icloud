@@ -1,6 +1,7 @@
 //! Offline MAIN-phase page projection. No client, cookie jar, filesystem or runtime.
 pub mod albums;
 pub mod library;
+mod metadata;
 pub mod scan;
 pub mod transfer;
 pub mod upload;

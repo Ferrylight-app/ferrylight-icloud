@@ -34,9 +34,10 @@ fn run() -> Result<Value, Error> {
     while let Some(key) = args.next() {
         let key = key.into_string().map_err(|_| Error::Invalid)?;
         let value = match key.as_str() {
-            "--list-albums" | "--skip-photos" | "--skip-videos" | "--list-libraries"
-            | "--dry-run" => String::new(),
-            "--album" | "--library" | "--size" | "--id" | "--directory" | "--name" => args
+            "--metadata" | "--list-albums" | "--skip-photos" | "--skip-videos"
+            | "--list-libraries" | "--dry-run" => String::new(),
+            "--collection" | "--album" | "--library" | "--size" | "--id" | "--directory"
+            | "--name" => args
                 .next()
                 .and_then(|s| s.into_string().ok())
                 .filter(|s| !s.is_empty() && !s.starts_with('-'))
@@ -53,6 +54,15 @@ fn run() -> Result<Value, Error> {
             && flags
                 .keys()
                 .any(|k| !matches!(k.as_str(), "--list-albums" | "--library")))
+        || (get("--metadata").is_some()
+            && (get("--id").is_none()
+                || ["--size", "--directory", "--dry-run"]
+                    .iter()
+                    .any(|k| get(k).is_some())))
+        || !matches!(
+            get("--collection"),
+            None | Some("visible" | "favorites" | "hidden" | "recently-deleted")
+        )
         || (get("--skip-photos").is_some() && get("--skip-videos").is_some())
         || (get("--directory").is_some() != get("--name").is_some())
         || (get("--id").is_none()
@@ -89,12 +99,19 @@ fn run() -> Result<Value, Error> {
         || false,
     )?;
     if get("--list-albums").is_some() {
-        return Ok(json!(catalog.albums().collect::<Vec<_>>()));
+        return Ok(json!(catalog
+            .albums()
+            .map(
+                |a| json!({"id":a.id,"name":a.name,"parent":a.parent,"folder":a.members.is_none()})
+            )
+            .collect::<Vec<_>>()));
     }
     let mut ids: Vec<&str> = match get("--album") {
         Some(album) => catalog.members(album)?.iter().map(String::as_str).collect(),
         None => catalog.ids().collect(),
     };
+    let collection = get("--collection").unwrap_or("visible");
+    ids.retain(|id| catalog.in_collection(id, collection) == Ok(true));
     ids.retain(|id| match catalog.kind(id) {
         Some("image") => get("--skip-photos").is_none(),
         Some("video") => get("--skip-videos").is_none(),
@@ -105,6 +122,9 @@ fn run() -> Result<Value, Error> {
     };
     if !ids.contains(&id) {
         return Err(Error::Missing);
+    }
+    if get("--metadata").is_some() {
+        return catalog.metadata(id);
     }
     let resource = catalog.resource(id, get("--size").unwrap_or("original"))?;
     if get("--dry-run").is_some() {

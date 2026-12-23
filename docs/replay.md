@@ -69,3 +69,17 @@ The final state rejects unknown members, duplicate memberships, missing parents,
 Use `--list-albums` to list both folders and albums. Select one ordered membership with
 `--album trip` using its ID. Use either `--skip-videos` or `--skip-photos` to filter by primary kind.
 The same selection restricts `--id` downloads. These commands do not change any remote album.
+
+## Visibility and metadata
+
+Use `--collection visible` (default), `favorites`, `hidden` or `recently-deleted`.
+Asset fields `isHidden`, `isDeleted` and `isFavorite` are wrappers with integer value 0 or 1.
+Deleted overrides hidden. Both are excluded from visible and favorites. A deletion tombstone
+removes the record entirely. Listing albums omits member IDs. Raw Catalog callers choose visibility explicitly.
+
+`--id a --metadata` prints a normalized JSON summary without downloading any bytes.
+The asset fields assetDate and timeZoneOffset carry integer values in UTC epoch milliseconds and seconds respectively.
+localMillis adds the offset for wall-clock display. The optional location value is an object containing lat and lon in degrees.
+Location is sensitive. Omit it unless required. The CLI does not decode proprietary location blobs.
+Rating is -1 for hidden or deleted, 5 for favorites and null otherwise.
+The reference test compares 24 projections against upstream metadata, including negative epochs, non-hour offsets and zero latitude.

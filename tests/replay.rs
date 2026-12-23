@@ -120,3 +120,31 @@ fn resume_binary_fixture_without_disk_access() {
     m["partial"] = json!([256]);
     assert_eq!(run(&args, &m.to_string()), Err("Invalid".into()));
 }
+
+#[test]
+fn visibility_metadata_and_smart_filters() {
+    let mut m: Value = serde_json::from_str(DATA).unwrap();
+    let row = &mut m["libraries"][1]["pages"][0]["changes"][0];
+    row["asset"]["isFavorite"] = json!({"value":1});
+    row["asset"]["assetDate"] = json!({"value":-1});
+    row["asset"]["timeZoneOffset"] = json!({"value":3600});
+    row["asset"]["location"] = json!({"value":{"lat":0.0,"lon":0.0}});
+    let selection = ["--library", "SharedSync-test", "--collection", "favorites"];
+    assert_eq!(run(&selection, &m.to_string()).unwrap(), json!(["a"]));
+    let args = ["--library", "SharedSync-test", "--id", "a", "--metadata"];
+    let meta = run(&args, &m.to_string()).unwrap();
+    assert_eq!(meta["rating"], 5);
+    assert_eq!(meta["localMillis"], 3599999);
+    assert_eq!(meta["latitude"], 0.0);
+    assert_eq!(meta["longitude"], 0.0);
+    for (flag, collection) in [("isHidden", "hidden"), ("isDeleted", "recently-deleted")] {
+        m["libraries"][1]["pages"][0]["changes"][0]["asset"][flag] = json!({"value":1});
+        assert_eq!(run(&selection, &m.to_string()).unwrap(), json!([]));
+        assert_eq!(run(&args, &m.to_string()), Err("Missing".into()));
+        let mut explicit = args.to_vec();
+        explicit.extend(["--collection", collection]);
+        assert_eq!(run(&explicit, &m.to_string()).unwrap()["rating"], -1);
+    }
+    m["libraries"][1]["pages"][0]["changes"][0]["asset"]["isHidden"] = json!({"value":"0"});
+    assert_eq!(run(&args, &m.to_string()), Err("Invalid".into()));
+}

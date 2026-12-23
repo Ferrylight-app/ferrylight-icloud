@@ -101,6 +101,17 @@ impl Catalog {
         self.items.get(id)?["kind"].as_str()
     }
 
+    pub fn in_collection(&self, id: &str, collection: &str) -> Result<bool, Error> {
+        crate::metadata::matches(
+            &self.items.get(id).ok_or(Error::Missing)?["asset"],
+            collection,
+        )
+    }
+
+    pub fn metadata(&self, id: &str) -> Result<Value, Error> {
+        crate::metadata::extract(&self.items.get(id).ok_or(Error::Missing)?["asset"])
+    }
+
     /// Replay one or more complete transactions. A failure rolls back the whole call.
     pub fn refresh(
         &mut self,
@@ -157,6 +168,9 @@ impl Catalog {
                         || !row["asset"].is_object())
                 {
                     return Err(Error::Invalid);
+                }
+                if !deleted {
+                    crate::metadata::matches(&row["asset"], "visible")?;
                 }
                 staged.insert(id, (!deleted).then_some(row));
             }
