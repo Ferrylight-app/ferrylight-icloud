@@ -4,6 +4,7 @@ import copy
 import hashlib
 import unittest
 import gate
+from capture import scan
 
 
 class Evidence(unittest.TestCase):
@@ -15,6 +16,12 @@ class Evidence(unittest.TestCase):
 
     def verify(self, raw=None, anchor=None, identity=None):
         return gate.verify(raw or self.raw, anchor or self.anchor, identity or self.identity, "preview")
+
+    def test_canary_encodings(self):
+        for value in (b"secret", b"c2VjcmV0", b"736563726574", rb"\u0073\u0065\u0063\u0072\u0065\u0074"):
+            with self.assertRaises(ValueError):
+                scan(b"error: "+value, [b"secret"])
+        scan(b"masked", [b"secret"])
 
     def test_exact_run(self):
         self.assertEqual(self.payload, self.verify())
@@ -37,13 +44,13 @@ class Evidence(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             log = root/"platform.log"
-            log.write_text("PASS Chromium offline restart and CORS\nPASS Android projection and invalid input\n")
+            log.write_text("PASS Chromium offline restart and CORS\nPASS Android projection and invalid input\nPASS WebView offline cache and CORS\n")
             raw = gate.encode(gate.evidence(root,"platform", self.identity))
             (root/"report.json").write_bytes(raw)
             needs = {"platform":{"result":"success", "outputs":{"digest":gate.digest(raw)}}}
             def read():
                 return gate.consume(root, "platform", self.identity, needs)
-            self.assertEqual(read(), ["android","chromium"])
+            self.assertEqual(read(), ["android","chromium","webview"])
             needs["platform"]["result"] = "failure"
             with self.assertRaises(ValueError):
                 read()

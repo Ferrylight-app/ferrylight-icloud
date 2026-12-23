@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="test.projection">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <application android:allowBackup="false" android:usesCleartextTraffic="false">
+        <activity android:name=".Probe" android:exported="true"/>
+    </application>
+</manifest>

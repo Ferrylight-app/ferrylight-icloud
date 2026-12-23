@@ -33,7 +33,7 @@ mobile_cli | session login, storage, albums, people, upload, write probes | scop
 options | global and per-user options, repeated groups | parity of defaults, conflicts, stdout, stderr, status | reject invalid combinations before IO | pending | [19 parser statuses](../tests/cli_reference.py) and [11 behavioral cases](../tests/behavior.py) | Complete option combinations and output parity
 automation | watch, threads, progress, SMTP, scripts, web UI | bounded workers, explicit notifications | cancellation, interval, provider errors | pending | [Inventory only](../docs/options.md) | Watch, workers, SMTP, scripts and UI
 isolation | two accounts with overlapping IDs and zones | isolate caches, credentials, temp files and retries | refuse cross-owner access | run report | [Reject wrong session and foreign catalog](../tests/client.rs) | Revalidate on each SHA and attempt
-redaction | sentinel secrets in headers, payloads, paths, errors | no leaks in logs, reports or artifacts | fail closed on unknown error | pending | [Sentinel on errors and reflected JSON](../tests/network.py) | Full artifact and diagnostic review
+redaction | sentinel secrets in headers, payloads, paths, errors | no leaks in logs, reports or artifacts | fail closed on unknown error | run report | [Sentinel on errors and reflected JSON](../tests/network.py) | Check both streams and archive contents on each attempt
 paths | absolute, traversal, symlinks, device names | writes under chosen root only | reject escaping or racing links | run report | [Private stable root, no replacement](../tests/transfer.rs) | Revalidate on each SHA and attempt
 redirects | allowed hosts, redirects, DNS, credentials | HTTPS allowlist, strip credentials | reject private destinations, downgrade and loops | run report | [Direct TLS, wrong CA, expiry, hostname and redirects](../tests/cloud.py) | Revalidate on each SHA and attempt
 resources | hostile pages, bodies, retries, deadlines | cap bytes, depth, concurrency and backoff | cancel promptly, no partial success | pending | [Timeout, byte and retry bounds](../tests/network.py) | Sustained concurrency and stress
@@ -106,5 +106,12 @@ provide independent signing or authorize publication.
 The Linux path and integrity checks cover seven process exit points through directory sync, parent
 replacement and replay. Power-loss tests on other filesystems are outside the supported writer.
 The network tests use separate CLI processes, private mock profiles and a disposable Secret Service.
-The platform runner checks Chromium cache reuse and CORS, two Android targets and a standalone emulator
+The platform runner checks Chromium cache reuse and CORS, two Android targets, isolated WebView cache and CORS and a standalone emulator
 consumer. No mobile app source or account material is required.
+
+[Capture](../ci/capture.py) supplies disposable canaries for the network and vault fixtures.
+It checks both process streams, file names and unpacked archive members before exposing a fixed list
+of successful test lines. Unknown output cannot be relayed as diagnostics. Only these jobs receive
+canaries. Rust harness output and performance and platform data have no access to the fixtures'
+runtime credentials. [Archive fault checks](../ci/test_archive.py) corrupt the package, checksums
+and source revision independently in a temporary copy before the preview can be sealed.

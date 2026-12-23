@@ -1,0 +1,18 @@
+<!doctype html>
+<script>
+(async () => {
+    const cache = await caches.open("probe");
+    const api = "https://data.invalid/";
+    const denied = await fetch(api+"deny").then(()=>false, err=>err.name==="TypeError");
+    if (!denied) throw Error();
+    await cache.add(api+"allow");
+    const offline = new Promise(resolve=>window.addEventListener("offline",resolve,{once:true}));
+    console.log("CACHE_READY");
+    await offline;
+    const value = await (await cache.match(api+"allow")).json();
+    if (navigator.onLine || value.items[0].id!=="Ridge" || value.next!=="r:5") throw Error();
+    await caches.delete("probe");
+    if (await caches.match(api+"allow")) throw Error();
+    console.log("OFFLINE_OK");
+})().catch(()=>console.log("PROBE_FAILED"));
+</script>

@@ -107,15 +107,17 @@ def cases(root, job, sha):
         paired.audit(decode((root/"paired.json").read_bytes()))
         return ["paired"]
     if job == "platform":
-        return transcript(root/"platform.log", {"chromium":"Chromium offline restart and CORS", "android":"Android projection and invalid input"})
+        return transcript(root/"platform.log", {"chromium":"Chromium offline restart and CORS", "android":"Android projection and invalid input", "webview":"WebView offline cache and CORS"})
     archive(root, sha)
     rust = (root/"rust.log").read_text()
     names = re.findall(r"^test (\S+) \.\.\. ok$", rust, re.M)
     require("FAILED" not in rust and "test result: ok." in rust)
-    external = set(PACKAGE) | set(REFERENCE) | {"archive", "android", "chromium", "paired"}
+    external = set(PACKAGE) | set(REFERENCE) | {"archive", "android", "chromium", "webview", "paired", "reference_scan", "package_scan"}
     required = set(" ".join(REQUIRE.values()).split()) - external
     require(coverage(names, required) and not external.intersection(names))
-    return names + ["archive"] + transcript(root/"package.log", PACKAGE) + transcript(root/"reference.log", REFERENCE)
+    package = dict(PACKAGE, package_scan="package diagnostic containment")
+    reference = dict(REFERENCE, reference_scan="reference diagnostic containment")
+    return names + ["archive"] + transcript(root/"package.log", package) + transcript(root/"reference.log", reference)
 
 
 def identity():

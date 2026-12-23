@@ -15,6 +15,7 @@ if os.environ.get("FERRYLIGHT_TEST_VAULT") != "disposable":
 calls = []
 mode = "ok"
 owner = "alice"
+canary = os.getenv("FL_VAULT", "synthetic-secret")
 
 
 def asset(key):
@@ -35,7 +36,7 @@ class Handler(BaseHTTPRequestHandler):
         data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         assert self.headers["Content-Type"] == "text/plain"
         assert not self.headers.get("Authorization")
-        assert self.headers["Cookie"] == f"X-APPLE-WEBAUTH-TOKEN=synthetic-secret-{owner}"
+        assert self.headers["Cookie"] == f"X-APPLE-WEBAUTH-TOKEN={canary}-{owner}"
         assert self.path.startswith("/database/1/com.apple.photos.cloud/production/")
         action = self.path.split("/production/")[1]
         calls.append((action, data))
@@ -49,7 +50,7 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             return
         if mode == "echo":
-            out = {"zones":[{"zoneID":{"zoneName":"synthetic-secret-" + owner}}]}
+            out = {"zones":[{"zoneID":{"zoneName":canary + "-" + owner}}]}
         elif op == "records/modify":
             assert db == "private" and data["zoneID"] == zone and data["atomic"] is True
             assert data["operations"] == [{"operationType":"update","record":{"recordName":"b","recordType":"CPLAsset",
@@ -128,7 +129,7 @@ def openssl(*args):
 
 def provision(name, profile):
     session = dict(owner=profile, origin=f"https://localhost:{server.server_port}",
-                   expires=int(time.time()) + 600, token="synthetic-secret-" + profile)
+                   expires=int(time.time()) + 600, token=canary + "-" + profile)
     subprocess.run(["secret-tool", "store", "--label=fixture", "application", "ferrylight-cloud-test", "profile", name],
                    check=True, input=json.dumps(session), text=True)
 
@@ -138,7 +139,7 @@ def run(*args, code=0, ca="ca"):
     result = subprocess.run([sys.argv[1], "-u", owner, "--test-ca", str(root / ca), *args],
                             timeout=12, capture_output=True, text=True)
     assert result.returncode == code, (mode, code, result.stderr)
-    assert not any(v in result.stderr + result.stdout for v in ("synthetic-secret", "opaque", "t0", "t1", "t2"))
+    assert not any(v in result.stderr + result.stdout for v in (canary, "opaque", "t0", "t1", "t2"))
     if code:
         assert not result.stdout
     return result.stdout

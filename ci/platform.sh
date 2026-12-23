@@ -16,7 +16,7 @@ cargo build --locked --release --bin ferrylight-page --target x86_64-linux-andro
 echo no | avdmanager create avd --name test --package "$image" --force
 if [[ ! -w /dev/kvm ]]; then sudo setfacl -m "u:$(id -un):rw" /dev/kvm; fi
 emulator @test -no-window -no-snapshot -no-boot-anim -no-audio -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
-trap 'adb emu kill || true' EXIT
+trap 'if [[ $? != 0 ]]; then tail -40 "$RUNNER_TEMP/emulator.log"; fi; timeout 10 adb emu kill || true' EXIT
 timeout 240 adb wait-for-device
 timeout 300 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 3; done'
 adb push target/x86_64-linux-android/release/ferrylight-page /data/local/tmp/projection
@@ -30,3 +30,4 @@ for case in json.load(open("fixtures/pages.json")) + [dict(input=None, expected=
     assert json.loads(result.stdout) == case["expected"]
 print("PASS Android projection and invalid input")
 PY
+bash ci/webview.sh

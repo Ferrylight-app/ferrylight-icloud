@@ -8,11 +8,12 @@ import tempfile
 import threading
 import time
 import uuid
+import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-secret = uuid.uuid4().hex
-second = uuid.uuid4().hex
+secret = os.getenv("FL_FIRST", uuid.uuid4().hex)
+second = os.getenv("FL_SECOND", uuid.uuid4().hex)
 blob = bytes(range(256)) * 65
 calls = []
 mode = "ok"

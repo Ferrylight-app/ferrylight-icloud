@@ -44,11 +44,10 @@ GAPS = {
     "mobile_cli": "Compare command output and statuses against the isolated mobile runner",
     "options": "Compare effects and exit codes for all 66 options and conflicts",
     "automation": "Exercise watch interruption, worker shutdown, notifications and hooks",
-    "redaction": "Audit complete hosted logs and all extracted artifacts for runtime canaries",
     "resources": "Stress concurrent cancellation against aggregate byte and process limits",
     "fuzz": "Run sustained coverage-guided parser fuzzing and replay findings",
     "security": "Verify independent review and high/critical issue disposition",
-    "platform": "Run WebView offline/CORS and compare device UniFFI with Kotlin",
+    "platform": "Compare device UniFFI with Kotlin",
     "performance": "Repeat equal-work Kotlin, binding, native and upstream budgets on dedicated hardware",
 }
 
@@ -79,7 +78,7 @@ REQUIRE = {
     "automation": "cancellation_reaps_a_stalled_request_without_revoking_the_session",
     "isolation": ("guards network tls checkpoint_keys_partition_identical_resources_by_owner_and_origin "
                   "rejects_misbound_origins_and_sessions_before_io client::cloud::tests::reusing_a_profile_name_does_not_authorize_an_old_snapshot"),
-    "redaction": "guards tls failures_never_contain_payload_and_do_not_advance",
+    "redaction": "package_scan reference_scan guards tls failures_never_contain_payload_and_do_not_advance",
     "paths": ("guards rejects_symlink_ancestors_and_parent_escape publish_only_verified_bytes_without_clobbering "
               "transfer::directory::linux::tests::pinned_root_survives_replacement"),
     "redirects": "guards tls network client::tests::address_is_pinned_before_connections",
@@ -88,7 +87,7 @@ REQUIRE = {
                   "corrupt_partial_cannot_commit publish_only_verified_bytes_without_clobbering network"),
     "fuzz": "mutations_are_deterministic_and_fail_atomically truncated_and_mutated_inputs_are_total",
     "security": "guards tls",
-    "platform": "chromium android",
+    "platform": "chromium android webview",
     "performance": "paired",
     "package": "archive installed network guards tls sdk mcp sync",
 }
