@@ -83,7 +83,8 @@ def fixture(binary):
         image=(dest/name).read_bytes()
         assert image.startswith(b"\xff\xd8\xff\xe1") and image.endswith(b"\xff\xd9")
         assert b"Exif\0\0" in image and b"+05:00\0" in image
-        assert b"\xff\xc0\0\x0b\x08\x00\xf0\x01\x40" in image
+        assert bytes.fromhex("ffc000110800f0014003012200021101031101") in image
+        assert bytes.fromhex("ffda000c03010002000300003f00") in image
         assert datetime.fromtimestamp(created-86400+18000,timezone.utc).strftime("%Y:%m:%d %H:%M:%S").encode() in image
         p=invoke("fixtures","another")
         assert p.returncode==0 and not p.stderr

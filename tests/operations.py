@@ -12,6 +12,8 @@ import threading
 db = {}
 feed = []
 slots = {}
+replays = {}
+duplicates = 0
 fault = ""
 commits = 0
 participants = ["guest"]
@@ -27,7 +29,7 @@ def row(key, record_type="CPLAsset", tag="v1", **fields):
 
 
 def answer(op, data, zone):
-    global commits, fault
+    global commits, fault, duplicates
     assert data["zoneID"] == zone
     reply = dict(zoneID=zone, owner="alice")
     if fault=="foreign":
@@ -95,6 +97,23 @@ def answer(op, data, zone):
             elif fault=="duplicate-missing" and done:
                 reply["complete"]=False
             reply["offsets"]=[len(p) for p in parts] if fault!="range" else [99999999,0]
+            if done and data.get("duplicateOnly"):
+                replays[key]=[bytearray() for _ in parts]
+        elif op=="assets/append" and data.get("duplicateOnly"):
+            index=data["index"]
+            buf=replays[key][index]
+            assert done and data["offset"]==len(buf)
+            buf.extend(base64.b64decode(data["bytes"],validate=True))
+            assert buf==parts[index][:len(buf)]
+            reply.update(index=index,offset=len(buf),duplicateOnly=True)
+            if fault=="duplicate-offset":
+                reply["offset"]+=1
+        elif op=="assets/commit" and data.get("duplicateOnly"):
+            assert done and replays.pop(key)==parts
+            duplicates+=1
+            reply["duplicate"]=fault!="duplicate-denied"
+            if fault=="duplicate-lost":
+                return None
         elif op=="assets/append":
             index=data["index"]
             assert not done and data["offset"]==len(parts[index])
@@ -314,11 +333,18 @@ def exercise(root, owner, canary, calls):
     body=json.dumps(dict(names=["video"])).encode()
     count=commits
     assert mobile("live-check","--write",str(folder),body=body)=="Duplicate"
+    for problem in ("duplicate-offset","duplicate-denied","duplicate-lost"):
+        fault=problem
+        calls.clear()
+        mobile("live-check","--write",str(folder),body=body,code=1)
+        assert commits==count
+        assert sum(op.endswith("assets/commit") for op,_ in calls)==int(problem!="duplicate-offset")
     fault="duplicate-check"
     calls.clear()
     mobile("live-check","--write",str(folder),body=body,code=1)
     assert [op for op,_ in calls if "assets/" in op]==["private/assets/reserve"]*2
     fault=""
+    replays.clear()
     assert commits==count
     summary=mobile("contract-check","--session",owner,"--upload",str(folder),body=body)
     assert summary["status"]=="ok" and commits==count and "validate HTTP 200" in summary["shape"]
@@ -341,6 +367,7 @@ def exercise(root, owner, canary, calls):
                 (media/"capture-epoch").write_text("1700000000")
             slots.clear()
             before=commits
+            prior_duplicates=duplicates
             calls.clear()
             proc,context=pairs.run(key,cmd[0],[*args,str(media),"--confirm-write"],cmd[1:-1],
                                    json.dumps(dict(names=[name])).encode())
@@ -350,9 +377,14 @@ def exercise(root, owner, canary, calls):
             probes=2 if key=="write" else 1
             assert media_wire.requests==[(0,len(media_wire.SMALL)-1)]*probes
             reservations=[d for op,d in calls if op.endswith("assets/reserve")]
-            assert len(reservations)==probes and all(r==reservations[0] for r in reservations)
-            assert sum(op.endswith("assets/commit") for op,_ in calls)==1
-            pairs.record(proc,context,restore=pairs.restored(calls),upload=commits-before,
+            assert len(reservations)==probes
+            assert all(r["manifest"]==reservations[0]["manifest"] for r in reservations)
+            assert duplicates-prior_duplicates==probes-1
+            submissions=[d for op,d in calls if op.endswith("assets/commit")]
+            assert len(submissions)==probes
+            assert [d.get("duplicateOnly",False) for d in submissions]==[False]+[True]*(probes-1)
+            assert commits-before==1 and not replays
+            pairs.record(proc,context,restore=pairs.restored(calls),upload=len(submissions),
                          media=len(media_wire.requests),content=digest(received[0]) if key=="large-video" else None)
             media_wire.requests.clear()
             media_wire.lookups.clear()

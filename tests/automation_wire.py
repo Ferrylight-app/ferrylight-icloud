@@ -76,6 +76,9 @@ def exercise(root,port):
                 if os.getenv("FL_OPTION_LOG") and "--mfa-no-auto-push" in extra and "webui" in extra:
                     assert out==b"--mfa-no-auto-push cannot be combined with --mfa-provider webui, which always sends the prompt to your devices\n"
                     assert not err and proc.returncode==code==2
+                elif code==1 and out:
+                    assert proc.returncode==code and not err
+                    assert re.fullmatch(rb"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} ERROR    expired\n",out)
                 else:
                     assert proc.returncode==code and not out,(code,proc.returncode)
                 assert all(not x or x.encode() not in err for x in (wire.proof,wire.frame,wire.current,mail_secret,"fixture-code"))
@@ -86,7 +89,7 @@ def exercise(root,port):
                 if capture:
                     stdout=re.sub(rb":[0-9]+$",b":$PORT",banner)+out if web else out
                     return proc.returncode,stdout,err
-                return err
+                return out or err
             finally:
                 if proc.poll() is None:
                     proc.kill()
@@ -220,7 +223,7 @@ def exercise(root,port):
             invoke(flags,1)
             assert not messages
             plain_trace=invocation([*cmd,*flags,"--smtp-no-tls",*hook],"expiry")
-            assert invoke([*flags,"--smtp-no-tls",*hook],1)==b"expired\n"
+            assert invoke([*flags,"--smtp-no-tls",*hook],1).endswith(b" ERROR    expired\n")
             assert marker.read_bytes()==b"ok" and len(messages)==1
             msg=messages[0]
             assert b"target@example.invalid" in msg and b"source@example.invalid" in msg
@@ -231,7 +234,7 @@ def exercise(root,port):
             assert not auth
             enable_tls=True
             secure_trace=invocation([*cmd,*secure],"expiry")
-            assert invoke(secure,1,smtp=True)==b"expired\n"
+            assert invoke(secure,1,smtp=True).endswith(b" ERROR    expired\n")
             reject=True
             assert invoke(secure,1,smtp=True)==b"Automation failed\n"
             reject=False
@@ -263,7 +266,7 @@ def exercise(root,port):
                         compare("automation",key+".success",(0,"","",expected),(0,"","",observed),ref_trace,[plain_trace,secure_trace][i])
             for exit_code in (3,19):
                 script.write_text(f"#!/bin/sh\nexit {exit_code}\n")
-                assert invoke(hook,1)==b"expired\n"
+                assert invoke(hook,1).endswith(b" ERROR    expired\n")
             script.write_text("#!/bin/sh\nsleep 30\n")
             assert invoke(hook,1)==b"Automation failed\n"
             script.chmod(0o755)
@@ -274,7 +277,7 @@ def exercise(root,port):
             script.chmod(0o700)
             script.write_text("#!/bin/sh\nprintf once >> "+str(marker)+"\n")
             implicit=[*flags[:4],"--smtp-password","-","--smtp-username","fixture@example.invalid"]
-            assert invoke(implicit,1,smtp=True)==b"expired\n"
+            assert invoke(implicit,1,smtp=True).endswith(b" ERROR    expired\n")
             assert auth==[True]*3 and len(messages)==4 and mail_secret.encode() not in messages[3]
             assert b"From: iCloud Photos Downloader <fixture@example.invalid>" in messages[3]
             assert b"To: fixture@example.invalid" in messages[3]
@@ -323,7 +326,9 @@ def watch(root,owner,canary,select):
     once(["-u","bob","-d",str(mirror),"--cookie-directory",str(lease)],2)
     once(["-u","alice","-d",str(other),"--cookie-directory",str(lease)],2)
     select("watch-unavailable")
-    assert once(["--no-progress-bar","--log-level","error"],1)==b"unavailable\n"
+    result=subprocess.run(cmd+["--no-progress-bar","--log-level","error"],input=b"{}",capture_output=True,timeout=20)
+    assert result.returncode==1 and not result.stderr
+    assert re.fullmatch(rb"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} ERROR    unavailable\n",result.stdout)
     assert not list(mirror.iterdir())
     select("pair-retry")
     with subprocess.Popen(cmd+more+["--webui-api","--watch-with-interval","1"],stdin=subprocess.DEVNULL,

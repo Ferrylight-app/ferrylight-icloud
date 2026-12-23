@@ -1,6 +1,7 @@
 """Use the pinned CLI engine, replacing the account boundary with an isolated library."""
 import contextlib
 import io
+import logging
 import sys
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -60,7 +61,12 @@ def oracle(flags,user="-u",owner="alice",fixture=JPEG_INPUT,failure=None,photo=N
         if "--prune-orphans" in flags:
             shared["SharedSync-one"]=SimpleNamespace(**dict(vars(library),library_type="shared",zone_id={"zoneName":"SharedSync-one"}))
         return SimpleNamespace(photos=SimpleNamespace(session=SimpleNamespace(get=media),private_libraries={"PrimarySync":library},shared_libraries=shared))
-    with patch.object(engine,"serve_app",return_value=None), \
+    # basicConfig binds the first stdout handler for the process lifetime.
+    # Give every invocation its own handlers so earlier redirected streams
+    # cannot swallow diagnostics or change tqdm's choice of output stream.
+    with patch.object(logging.root,"handlers",[]), \
+         patch.object(logging.getLogger("icloudpd"),"handlers",[]), \
+         patch.object(engine,"serve_app",return_value=None), \
          patch.object(engine,"authenticator",side_effect=login), \
          patch("socket.socket.connect",side_effect=AssertionError("unexpected network")), \
          patch("socket.getaddrinfo",side_effect=AssertionError("unexpected DNS")), \

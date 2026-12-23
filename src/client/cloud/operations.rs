@@ -281,10 +281,7 @@ impl<S: Store> Cloud<S> {
                 let receipt = upload::send(&mut adapter, &account, "PrimarySync", &data, || false)?;
                 if verify_write {
                     let manifest = adapter.manifest.clone().ok_or(Error::Integrity)?;
-                    match adapter.reserve(&manifest)? {
-                        Slot::Complete(actual) if actual == manifest => {}
-                        _ => return Err(Error::Integrity),
-                    }
+                    adapter.verify_duplicate(&manifest, &data)?;
                     self.test_contract()?;
                 }
                 Ok(json!(format!("{receipt:?}")))
@@ -518,6 +515,39 @@ struct Reservation<'a, S> {
     manifest: Option<Manifest>,
 }
 impl<S: Store> Reservation<'_, S> {
+    // A second media submission is confined to the loopback probe. A
+    // missing prior asset must never turn this into a new publication.
+    fn verify_duplicate(&mut self, manifest: &Manifest, parts: &[&[u8]]) -> Result<(), Error> {
+        let reservation = self.request(
+            "assets/reserve",
+            json!({"manifest":manifest,"duplicateOnly":true}),
+        )?;
+        if reservation["complete"] != true {
+            return Err(Error::Integrity);
+        }
+        for (index, part) in parts.iter().enumerate() {
+            let mut offset = 0;
+            for chunk in part.chunks(65536) {
+                let result=self.request("assets/append",json!({
+                    "index":index,"offset":offset,"bytes":STANDARD.encode(chunk),"duplicateOnly":true
+                }))?;
+                offset += chunk.len();
+                if result["index"] != index
+                    || result["offset"] != offset
+                    || result["duplicateOnly"] != true
+                    || result["complete"] != true
+                {
+                    return Err(Error::Range);
+                }
+            }
+        }
+        let receipt = self.request("assets/commit", json!({"duplicateOnly":true}))?;
+        if receipt["complete"] != true || receipt["duplicate"] != true {
+            return Err(Error::Integrity);
+        }
+        Ok(())
+    }
+
     fn request(&mut self, path: &str, mut body: Value) -> Result<Value, Error> {
         let manifest = self.manifest.as_ref().ok_or(Error::Invalid)?;
         let key = hash(json!(manifest).to_string().as_bytes());

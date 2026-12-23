@@ -29,7 +29,11 @@ PROVIDERS=("console","keyring","parameter","webui")
 class Arguments(argparse.ArgumentParser):
     def error(self, message):
         if message.startswith("argument --password-provider: invalid choice:"):
-            print("argument --password-provider: invalid choice: '<redacted>' (choose from "
+            public=("true","false","yes","no","on","off","0","1",
+                    "valid","invalid","good","bad","unknown","none")
+            prefix="argument --password-provider: invalid choice: "
+            word=next((v for v in public if message.startswith(prefix+repr(v)+" ")),"<redacted>")
+            print(prefix+repr(word)+" (choose from "
                   +", ".join(map(repr, PROVIDERS))+")")
             self.exit(2)
         self.exit(2, "Invalid arguments\n")
@@ -349,6 +353,14 @@ def sync_once(cmd,env,feed):
                 child.wait()
 
 
+def diagnostic(a,message):
+    if a.webui_api:
+        # stdout carries the control URL.
+        print(message,file=sys.stderr,flush=True)
+    else:
+        print(time.strftime("%Y-%m-%d %H:%M:%S"),"ERROR   ",message,flush=True)
+
+
 def watch(a, jobs, mail_secret):
     feed=Feed()
     worker=None
@@ -358,9 +370,13 @@ def watch(a, jobs, mail_secret):
         states[i]=dict(status=status,cycles=cycles)
         feed.snapshot=dict(states[i],profiles=states.copy())
         # Disabling progress must not hide a failed refresh. Never print
-        # the profile, server response, or request details.
+        # arbitrary account identifiers, server responses or request details.
         if status=="retry":
-            print("unavailable",file=sys.stderr,flush=True)
+            diagnostic(a,"unavailable")
+            if a.watch_with_interval:
+                aliases={"alice":"alice","bob":"bob","fixture-login":"fixture-login"}
+                alias=aliases.get(jobs[i][0].username,"<redacted>")
+                diagnostic(a,f"Error processing user {alias}, continuing with next user...")
         if not a.no_progress_bar and a.log_level!="error":
             print(status,cycles,file=sys.stderr,flush=True)
     try:
@@ -524,7 +540,7 @@ def authenticate(a,env,binary,args,data,mail_secret):
     if p.returncode and p.stderr.strip()==b"Expired":
         if not notify(a,mail_secret) and not getattr(a,"hook_failed",False):
             raise ValueError()
-        print("expired",file=sys.stderr)
+        diagnostic(a,"expired")
     elif a.log_level!="error" or p.returncode:
         print("Session unavailable" if p.returncode else "Session active",file=sys.stderr)
     return p.returncode

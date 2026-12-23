@@ -296,8 +296,12 @@ offline diagnostic behavior.
   `{"names":["photo","video"]}` on stdin. The transfer cap is 16 MiB per part.
   A live-check fixture write probes the library and thumbnail before and
   after upload. It resubmits the same immutable manifest for reservation
-  and requires confirmation that the object already exists. An ambiguous
-  acknowledgment stops the check without retransmitting bytes.
+  and requires confirmation that the object already exists. Only the
+  loopback probe then transfers the same bytes in duplicate-only mode.
+  The server compares every offset and byte and accepts a second commit
+  only as a duplicate. Missing, lost and inconsistent receipts stop the
+  probe. The number of submissions and number of publications are tested
+  separately. Ordinary uploads still skip already complete objects.
 
 These fixture actions use a normalized protocol. Live login, legacy snapshot
 import, the external large video generator and live mutations remain

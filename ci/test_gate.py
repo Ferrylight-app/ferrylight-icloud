@@ -372,11 +372,38 @@ class Evidence(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check(**args)
 
+    def test_functional_is_separate_and_narrow(self):
+        import compatibility as c
+        logs=c.log_digests(0,1)
+        stamp="1970-01-01 00:00:00 ERROR    "
+        line=stamp+"unavailable\n"+stamp+"Error processing user alice, continuing with next user...\n"
+        ref=dict(code=130,out=c.digest(line),err=c.digest(""),effects="1"*64)
+        row=dict(group="automation",case="retry.success",reference=ref,candidate=ref.copy())
+        check=lambda: c.compatible(row,logs,"1.2.3")
+        self.assertTrue(check())
+        row["candidate"]["out"]=c.digest(line.replace("00:00:00","00:00:01"))
+        self.assertTrue(check())
+        for changed in ("",line.replace("alice","bob"),line.replace("00:00:00","00:00:02"),
+                        line.replace("ERROR","DEBUG"),line.splitlines()[0]+"\n",line+"secret"):
+            row["candidate"]["out"]=c.digest(changed)
+            self.assertFalse(check())
+        for key,value in (("err",c.digest(line)),("effects","0"*64),("code",1)):
+            row["candidate"]=dict(ref,**{key:value})
+            self.assertFalse(check())
+        ref.update(code=0,out=c.digest("version:0.0.1, commit sha:abcdefgh, commit timestamp:Fri Feb 13 23:31:30 2009 UTC\n"))
+        row.update(group="options",case="--version.success",candidate=ref.copy())
+        self.assertFalse(check())
+        row["candidate"]["out"]=c.digest("ferrylight-icloud 1.2.3 (compatibility target icloudpd 1.36.2)\n")
+        self.assertTrue(check())
+        self.assertFalse(c.compatible(row,logs,"1.2.4"))
+        row["case"]="--help.success"
+        self.assertFalse(check())
+
     def test_ffi_diagnostic_integrity(self):
         from unittest.mock import patch
         import compare
         digests={"ping":"1"*64,"echo":"2"*64}
-        data=dict(template=compare.TEMPLATE,cpu=3,series=[],traces=[])
+        data=dict(template=compare.TEMPLATE,cpu=3,series=[],traces=[],scheduling=[])
         for i in range(6):
             batch=[]
             for name,tier in compare.cohort(i):
@@ -384,10 +411,16 @@ class Evidence(unittest.TestCase):
                 row["metrics"]=compare.metrics(row)
                 batch.append(row)
             data["series"].append(batch)
+            data["scheduling"].append([dict(name=n,passes=[
+                dict(warmup=w,digest=digests[n],samples=[[10,5]]*1000) for w in (100,1200)]) for n in compare.trace_order(i)])
             data["traces"].append([dict(name=n,digest=digests[n],trace=[[10,8,0,0]]*1000)
                                    for n in compare.trace_order(i)])
         with patch.object(compare,"controls",return_value=digests):
             compare.audit_ffi(data,3)
+            warm=data["scheduling"][0][1]["passes"][1]
+            for field,value in (("warmup",100),("digest","3"*64),("samples",[]),("samples",[[1,-1]]*1000)):
+                with patch.dict(warm,{field:value}), self.assertRaises(ValueError):
+                    compare.audit_ffi(data,3)
             traced=data["traces"][1][0]
             for field,value in (("name","ping"),("digest","3"*64),("trace",[]),("trace",[[1,-1,0,0]]*1000)):
                 with patch.dict(traced,{field:value}), self.assertRaises(ValueError):

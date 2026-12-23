@@ -204,7 +204,16 @@ with net.run() as host:
         assert not seen and not net.calls
         assert p.returncode==0 and not p.stderr
         if flag=="--version":
-            assert "ferrylight-icloud" in p.stdout and "abcdefgh" not in p.stdout
+            import tomllib
+            package=tomllib.loads(Path("Cargo.toml").read_text())["package"]
+            def identity(candidate,reference):
+                return (candidate==f'ferrylight-icloud {package["version"]} (compatibility target icloudpd 1.36.2)\n'
+                        and reference=="version:0.0.1, commit sha:abcdefgh, commit timestamp:Fri Feb 13 23:31:30 2009 UTC\n")
+            assert status==0 and not err and identity(p.stdout,out)
+            for forged in (out,p.stdout.replace(package["version"],"0.0.0"),p.stdout.replace("1.36.2","1.36.1"),
+                           p.stdout.replace("ferrylight-icloud","icloudpd"),p.stdout.strip()):
+                assert not identity(forged,out)
+            assert not identity(p.stdout,out.replace("abcdefgh","different"))
         else:
             assert p.stdout==out and all(option in p.stdout for row in Path("docs/options.md").read_text().splitlines()[7:]
                                          for option in row.split(" | ")[1].split())

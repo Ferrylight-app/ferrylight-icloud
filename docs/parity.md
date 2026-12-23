@@ -86,8 +86,9 @@ the target vocabulary from the MIT-licensed parser metadata in clients/options.j
 With the pinned reference on PYTHONPATH run `python tests/option_schema.py --verify`
 to compare each action, alias, choice, default and description. See docs/options.md
 for implementation coverage. Version output identifies the actual adapter package.
-Missing values use the upstream option labels. Invalid switch operands remain
-redacted, even though upstream quotes them. Password flags accept a dash only.
+Missing values use the upstream option labels. Switch and provider errors quote only
+a closed set of public boolean and validation words. All other operands
+remain redacted, even though upstream quotes them. Password flags accept a dash only.
 Subcommands and backend-specific extensions outside the downloader vocabulary
 remain available through the original commands.
 
@@ -227,3 +228,37 @@ The former foreign-cache attempt must still fail before any HTTP request.
 The retry comparison injects a single unavailable cycle on both transports,
 then requires two successful cycles and interruption. Additional watch tests
 keep the service unavailable through multiple intervals and exercise restart.
+
+## Literal and functional comparisons
+
+Run `python -B ci/compatibility.py PREVIEW START END` at the matching
+checkout after verifying the preview archive. START and END are UTC Unix
+seconds covering the reference job step (maximum one hour). This report
+rechecks the 532 observations and their bindings. Only literal equality
+can qualify for release. The functional count additionally recognizes
+the exact version line from Cargo.toml against the pinned source build's
+placeholder metadata, and exact error messages at different valid times.
+The accepted log lines include the level, spacing, account alias and
+continuation message when applicable. Timestamps must fall in the step.
+The two lines of one retry must use the same second or adjacent seconds.
+Each launcher test also bounds the timestamp by that invocation's lifetime.
+Raw stream digests, status, phases and effects remain mandatory.
+
+The pinned parser configures logging only when the root logger lacks a
+handler. The harness now isolates handlers for every call so output cannot
+leak into an earlier capture. With no Web UI, failures appear on stdout
+with local time. Web UI reserves stdout for its control URL. Arbitrary
+account identifiers and server responses are never logged. Only disposable
+profile aliases can appear in the continuation message.
+
+The color fixture uses 320 by 240 baseline JPEG with 4:2:0 sampling,
+independent per-component DC predictors and EXIF capture time at UTC+05.
+Random tiles produce different sizes. Byte counts stay in the comparison.
+A failed destination never prints the path or an upstream stack trace.
+
+Six additional pairs of JVMs measure Linux thread run-queue delay before
+and after each timed call. Each JVM repeats the entire input stream,
+giving 100 and 1200 preceding calls for identical 1000-sample windows.
+The scheduling counters include measurement overhead and may be disabled
+on a host. Zero counts alone cannot rule out scheduling delays. These
+traces do not replace the original cohorts, A/A or the 10% threshold.

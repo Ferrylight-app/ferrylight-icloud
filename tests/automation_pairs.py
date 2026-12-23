@@ -58,14 +58,19 @@ def expiration(cmd,invoke,root):
         fixture=[key,"expired"]
         def receipt():
             return dict(notified=marker.read_bytes()==b"x" if marker.exists() else False)
+        import time
+        began=time.time()
         status,out,err,seen,left=oracle(["--auth-only","--adp-web-access",*options],
                                        owner="fixture-login",fixture=fixture,expired=True)
+        assert valid_failure_log(out,err,began,time.time(),False,"expired")
         ref=receipt()
         assert attempted.read_bytes()==b"x"
         attempted.unlink()
         marker.unlink(missing_ok=True)
         trial=invocation([*cmd,*options],fixture)
+        started=time.time()
         result=invoke(options,1,capture=True)
+        assert valid_failure_log(result[1].decode(),result[2],started,time.time(),False,"expired")
         actual=receipt()
         assert attempted.read_bytes()==b"x"
         attempted.unlink()
@@ -249,6 +254,22 @@ if __name__=="__main__":
     browser(automation)
 
 
+def valid_failure_log(output,errors,start,end,continuous,message="unavailable"):
+    import time
+    expected=[message]
+    if continuous:
+        expected.append("Error processing user alice, continuing with next user...")
+    lines=output.splitlines(keepends=True)
+    if errors or len(lines)!=len(expected):
+        return False
+    for line,message in zip(lines,expected):
+        if line[19:]!=" ERROR    "+message+"\n":
+            return False
+        if not any(line[:19]==time.strftime("%Y-%m-%d %H:%M:%S",time.localtime(t)) for t in range(int(start),int(end)+1)):
+            return False
+    return True
+
+
 def cycles(cmd,more,mirror,other,select):
     """Run each case afresh. Stop continuous watches after two observed intervals."""
     import time
@@ -289,6 +310,7 @@ def cycles(cmd,more,mirror,other,select):
         def events(ending):
             return sum(action.endswith(ending) for action,_ in calls[start:])
         trace=invocation(args,fixture)
+        launched=time.time()
         if continuous:
             with subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,bufsize=0) as child:
                 try:
@@ -312,7 +334,7 @@ def cycles(cmd,more,mirror,other,select):
                     stdout,rest=child.communicate(timeout=6)
                     stderr=rest
                     code=child.returncode
-                    assert code==130 and not stdout
+                    assert code==130 and (name=="retry" or not stdout)
                 finally:
                     if child.poll() is None:
                         child.kill()
@@ -321,11 +343,18 @@ def cycles(cmd,more,mirror,other,select):
             code,stdout,stderr=p.returncode,p.stdout,p.stderr
             assert bool(code)!=(positive or dual),key
             if key=="providers.error":
-                assert code==2 and b"<redacted>" in stdout and not stderr
+                assert code==2 and b"invalid choice: 'invalid'" in stdout and not stderr
                 hostile=os.urandom(16).hex()+"\nexample@example.invalid"
                 rejected=subprocess.run([*args[:-1],hostile],input=b"{}",capture_output=True,timeout=10)
-                assert (rejected.returncode,rejected.stdout,rejected.stderr)==(code,stdout,stderr)
+                assert (rejected.returncode,rejected.stderr)==(code,stderr)
+                assert rejected.stdout==stdout.replace(b"'invalid'",b"'<redacted>'")
+                for operand in ("unknown","off","unknown@example.invalid","invalid\n"):
+                    trial=subprocess.run([*args[:-2],"--password-provider="+operand],input=b"{}",capture_output=True,timeout=10)
+                    assert trial.returncode==2 and not trial.stderr
+                    label=operand if operand in ("unknown","off") else "<redacted>"
+                    assert trial.stdout==stdout.replace(b"'invalid'",repr(label).encode())
                 assert not calls[start:]
+        finished=time.time()
         assert state()==before
         with tempfile.TemporaryDirectory() as work:
             reference=["-d",work,"--dry-run","--no-progress-bar",*flags]
@@ -342,6 +371,7 @@ def cycles(cmd,more,mirror,other,select):
             # Patch only the pinned module's clock. Its scheduling, parser,
             # account traversal and error paths still execute.
             clock=SimpleNamespace(sleep=tick,time=time.time,monotonic=time.monotonic)
+            began=time.time()
             with patch.object(engine,"time",clock):
                 status,out,err,seen,baseline=oracle(reference,fixture=fixture,failure=fail)
             files=list(Path(work).iterdir())
@@ -360,6 +390,16 @@ def cycles(cmd,more,mirror,other,select):
             assert seen.count("alice")==2 and status==code==0
             assert events("private/zones/list")==events("changes/zone")==2
             traces=[["duplicate-owner","processed","reaped"] for _ in range(2)]
+        if name=="retry" or key=="restart.error":
+            assert valid_failure_log(out,err,began,time.time(),continuous)
+            assert valid_failure_log(stdout.decode(),stderr,launched,finished,continuous)
+            for changed in ("",out.replace("unavailable","timeout"),out+"extra",out[19:],
+                            out.replace("continuing","stopping") if continuous else out+out):
+                assert not valid_failure_log(changed,"",began,time.time(),continuous)
+            assert not valid_failure_log(out,out,began,time.time(),continuous)
+            assert not valid_failure_log(out,"",0,1,continuous)
+        if key=="providers.error":
+            assert (code,stdout,stderr)==(status,out.encode(),err.encode())
         compare("automation",key,(status,out,err,dict(attempts=seen.count("alice")+seen.count("bob"),files=[])),
                 (code,stdout,stderr,dict(attempts=events("private/zones/list"),files=[])),baseline,trace,traces)
     select("ok")

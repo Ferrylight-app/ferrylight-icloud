@@ -12,6 +12,8 @@ python -m pip install --only-binary=:all: --no-deps -r tests/reference.lock
 export PYTHONPATH="$dir/upstream/src"
 if [[ ${1:-} == compare ]]; then python -B ci/compare.py; exit 0; fi
 test "$(git -C "$dir/upstream" rev-parse HEAD)" = "$ref"
+export TZ=UTC
+started=$(date +%s)
 export FL_COMPARISONS="$PWD/target/comparisons.jsonl"
 : >"$FL_COMPARISONS"
 python -B tests/mobile_contract.py target/debug/ferrylight-cloud >/dev/null
@@ -24,3 +26,4 @@ python -B tests/storage_pairs.py target/debug/ferrylight-cloud
 python -B tests/cli_reference.py target/debug/ferrylight-fetch
 python -B tests/engine.py target/debug/ferrylight-fetch
 COMPARE_REFERENCE=1 bash ci/keyring.sh target/debug/ferrylight-cloud
+python -B ci/compatibility.py target "$started" "$(date +%s)"

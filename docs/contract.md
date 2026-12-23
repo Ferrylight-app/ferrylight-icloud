@@ -372,6 +372,6 @@ Neither diagnostic replaces primary samples or changes the 10% limit.
 preflight tests extend the seal inputs. They do not change SessionProbe,
 the JVM trust path or the Android application. The original CLI safety checks
 remain mandatory. The frontend compares missing values to the pinned parser,
-redacts rejected operands and preserves backend exit status. Repeated read
+redacts unknown operands and preserves backend exit status. Repeated read
 filters are idempotent within a profile. Duplicate owners and nested output
 roots remain prohibited even if the reference would continue.

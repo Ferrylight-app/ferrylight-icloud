@@ -108,16 +108,12 @@ with tempfile.TemporaryDirectory() as work:
             trial=invocation(cmd+bad,"malformed")
             p=subprocess.run(cmd+bad,env=env,cwd=work,capture_output=True,stdin=subprocess.DEVNULL,timeout=10)
             assert p.returncode==code==2 and not list(root.iterdir())
-            if "action='store_true'" not in contract:
-                assert (p.stdout,p.stderr)==(output.getvalue().encode(),errors.getvalue().encode()),alias
-            else:
-                assert not p.stderr and p.stdout.endswith(b": ignored explicit argument '<redacted>'\n")
-                assert p.stdout.partition(b":")[0]==output.getvalue().encode().partition(b":")[0]
+            assert (p.stdout,p.stderr)==(output.getvalue().encode(),errors.getvalue().encode()),alias
             compare("options",alias+".error",(code,output.getvalue(),errors.getvalue(),[]),
                     (p.returncode,p.stdout,p.stderr,sorted(v.name for v in root.iterdir())),baseline,trial)
     assert runs==173,runs
     print("PASS 173 malformed invocations across native clients and fixture adapters")
-    # Rejected operands must never appear in diagnostics. Check every
+    # Arbitrary rejected operands must never appear in diagnostics. Check every
     # switch and the three sensitive value flags before any process starts.
     canary=os.urandom(24).hex()
     for line in Path("docs/options.md").read_text().splitlines()[7:]:
@@ -129,7 +125,22 @@ with tempfile.TemporaryDirectory() as work:
             p=subprocess.run(cmd+[alias+"="+canary],env=env,cwd=work,capture_output=True,stdin=subprocess.DEVNULL,timeout=10)
             assert p.returncode==2 and canary.encode() not in p.stdout+p.stderr
             if "action='store_true'" in contract:
-                assert b"ignored explicit argument '<redacted>'" in p.stdout and not p.stderr
+                expected="argument "+"/".join(aliases.split())+": ignored explicit argument '<redacted>'\n"
+                assert p.stdout==expected.encode() and not p.stderr
             else:
                 assert (p.stdout,p.stderr)==(b"",b"Invalid arguments\n")
             assert not list(root.iterdir())
+
+    for flag in ("--dry-run","-l","--webui-api","--help"):
+        for operand in ("false","0","off","unknown","bad\n","false@example.invalid","yes="+canary):
+            args=["-u","bob","--no-progress-bar",flag+"="+operand]
+            cmd=[sys.executable,"-I",str(Path("clients/downloader.py").resolve()),work,"gateway"]
+            p=subprocess.run(cmd+args,env=env,cwd=work,capture_output=True,timeout=10)
+            assert p.returncode==2 and not p.stderr and not list(root.iterdir())
+            if operand in ("false","0","off","unknown"):
+                with contextlib.redirect_stdout(io.StringIO()) as out, patch.object(sys,"argv",["icloudpd",*args]), \
+                        patch("socket.socket.connect",side_effect=AssertionError("network")):
+                    assert cli.cli()==2
+                assert p.stdout==out.getvalue().encode()
+            else:
+                assert p.stdout.endswith(b"'<redacted>'\n")

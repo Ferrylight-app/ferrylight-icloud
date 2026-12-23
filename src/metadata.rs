@@ -242,8 +242,8 @@ pub(crate) fn sidecar(fields: &Value, format: &str) -> Result<Vec<u8>, Error> {
     Ok(text.into_bytes())
 }
 
-/// Build an original grayscale baseline JPEG. Each 8×8 block has zero DC
-/// difference and no AC coefficients, encoded by one bit each.
+/// Build a color baseline JPEG with 4:2:0 sampling. Independent random
+/// DC coefficients give the fixture distinct color and luminance tiles.
 pub(crate) fn fixture(now: i64) -> Result<(String, Vec<u8>, String), Error> {
     let capture = now.checked_sub(86400).ok_or(Error::Invalid)?;
     let timestamp = |epoch: i64, offset: i64| -> Result<LocalTime, Error> {
@@ -269,7 +269,12 @@ pub(crate) fn fixture(now: i64) -> Result<(String, Vec<u8>, String), Error> {
     let mut quant = [1; 65];
     quant[0] = 0;
     segment(219, &quant);
-    segment(192, &[8, 0, 240, 1, 64, 1, 1, 17, 0]);
+    quant[0] = 1;
+    segment(219, &quant);
+    segment(
+        192,
+        &[8, 0, 240, 1, 64, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1],
+    );
     // Give each upload a distinct image even when generated in the same
     // second. Each 8x8 tile has a DC value of +256 or -256 and no AC terms.
     use std::hash::{BuildHasher, RandomState};
@@ -282,18 +287,21 @@ pub(crate) fn fixture(now: i64) -> Result<(String, Vec<u8>, String), Error> {
     ac[0] = 16;
     ac[1] = 1; // End of block.
     segment(196, &ac);
-    segment(218, &[1, 1, 0, 0, 63, 0]);
-    let mut previous = 0i32;
+    segment(218, &[3, 1, 0, 2, 0, 3, 0, 0, 63, 0]);
+    let mut previous = [0i32; 3];
     let mut bits = 0_u32;
     let mut used = 0;
-    for tile in 0..40 * 30 {
+    // Each 16x16 unit contains four Y blocks and one each for Cb and Cr.
+    // DC prediction is per component, including across unit boundaries.
+    for tile in 0..20 * 15 * 6 {
+        let channel = [0, 0, 0, 0, 1, 2][tile % 6];
         let current = if tiles.hash_one(tile) & 1 == 0 {
             256
         } else {
             -256
         };
-        let delta = current - previous;
-        previous = current;
+        let delta = current - previous[channel];
+        previous[channel] = current;
         let (prefix, len) = match delta.abs() {
             0 => (0, 0),
             256 => (1, 9),

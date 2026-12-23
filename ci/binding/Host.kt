@@ -14,6 +14,7 @@ fun main(args: Array<String>) {
     }
     val template = File("target/big.json").readText()
     val digest = MessageDigest.getInstance("SHA-256")
+    if (System.getProperty("probe.scheduling") == "true") return scheduling(mode, template)
     if (System.getProperty("probe.trace")=="true") {
         trace(mode, template, digest)
         return
@@ -56,4 +57,29 @@ private fun trace(mode: String, template: String, digest: MessageDigest) {
     }
     println(JSONObject().put("trace", JSONArray(raw))
         .put("digest", digest.digest().joinToString("") { "%02x".format(it) }))
+}
+
+// A separate diagnostic JVM repeats the entire input stream. Reading schedstat
+// brackets the timer, so run-queue delay can also include probe overhead.
+private fun scheduling(mode: String, template: String) {
+    val stat = File("/proc/thread-self/schedstat")
+    fun waitNs() = stat.readText().trim().split(Regex("\\s+"))[1].toLong()
+    val passes = JSONArray()
+    repeat(2) { pass ->
+        val raw = Array(1000) { LongArray(2) }
+        val digest = MessageDigest.getInstance("SHA-256")
+        repeat(1100) { i ->
+            val input = template.replace("z0000", "z" + i.toString().padStart(4, '0'))
+            val before = waitNs()
+            val start = System.nanoTime()
+            val out = runMode(mode, input)
+            val wall = System.nanoTime() - start
+            val wait = waitNs() - before
+            digest.update(out.toByteArray())
+            if (i >= 100) raw[i - 100] = longArrayOf(wall, wait)
+        }
+        passes.put(JSONObject().put("warmup", 100 + pass * 1100).put("samples", JSONArray(raw))
+            .put("digest", digest.digest().joinToString("") { "%02x".format(it) }))
+    }
+    println(JSONObject().put("passes", passes))
 }

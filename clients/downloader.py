@@ -48,9 +48,12 @@ def validate(args):
         flag,sep,value=arg.partition("=")
         if flag in SWITCHES:
             if sep:
-                # Preserve the parser's stream and option label without
-                # disclosing the rejected value, even for an empty operand.
-                return "argument "+LABEL.get(flag,flag)+": ignored explicit argument '<redacted>'"
+                # Only quote a closed vocabulary of public boolean and
+                # validation words. Never interpolate arbitrary operands.
+                public=("true","false","yes","no","on","off","0","1",
+                        "valid","invalid","good","bad","unknown","none")
+                word=next((v for v in public if value==v),"<redacted>")
+                return "argument "+LABEL.get(flag,flag)+": ignored explicit argument "+repr(word)
         elif flag in VALUES:
             if not sep:
                 value=next(cursor,None)
