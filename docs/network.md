@@ -192,3 +192,19 @@ The raw bundle records the kernel, CPU model, allowed mask, effective affinity, 
 governor and cgroup quota when exposed. The verifier recomputes CPU selection and checks the fixed
 preflight and series. Runtime scheduling, virtual host contention and frequency changes remain
 outside the client's control. Preserve the entire bundle on every outcome.
+
+### Serial account batches
+
+Repeat `-u OWNER` with its own `-d DIR` and, for explicit loopback tests, its own `--session FILE`.
+Options before the first user supply defaults. Scalar values can be overridden per user. Albums and
+sizes accumulate. Watch, thread count, timeout, loopback, filename output and progress switches
+are global. The pinned upstream deprecates the thread count and uses one worker even with a
+larger value. The gateway also runs serially. It accepts up to 64 distinct normalized owners.
+Batch destinations must already exist and have disjoint canonical paths. Shared test profiles
+and batch logout are rejected. The command never prompts for credentials.
+
+All groups are parsed before the first request. Stores are opened in declaration order on every
+pass. An error stops the batch and leaves earlier completed downloads intact. After correcting the
+failure, rerun the same arguments. Verified existing files need no media request. Linux termination
+or interrupt cancels a batch with status 130. The command provides no cross-owner transaction.
+Run `python3 -B tests/batch.py target/debug/ferrylight-fetch` after building the CLI.

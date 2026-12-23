@@ -73,6 +73,8 @@ class Handler(BaseHTTPRequestHandler):
                 page.update(next="second")
             return self.send(200, page)
         if self.path.startswith("/media?"):
+            if mode == "second_unavailable" and token == "Bearer " + second:
+                return self.send(503)
             destinations = {
                 "external":"https://example.invalid/data", "private":"http://10.1.1.1/steal",
                 "scheme":"//localhost/steal", "encoded":"/public/%2e%2e", "loop":"/public/data",

@@ -54,3 +54,6 @@ if __name__ == "__main__":
             assert result.returncode == code, (flags, code, result.returncode)
             count += 1
         print(f"PASS {count} CLI statuses against icloudpd parser with engine stubbed")
+    import batch
+    batch.exercise(sys.argv[1], reference.parse)
+    print("PASS upstream user defaults and overrides against ordered gateway plans")

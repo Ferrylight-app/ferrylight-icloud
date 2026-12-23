@@ -19,6 +19,8 @@ const HELP: &str =
 [--library NAME] [--refresh] [--ignore-indexing-state] [--recent N]
 [--exclude-filename PATTERN]... [--skip-screenshots] [--skip-photos | --skip-videos] [--skip-live-photos]
 [--skip-created-before ISO_DATE_OR_TIMESTAMP] [--skip-created-after ISO_DATE_OR_TIMESTAMP]
+Fixture alias: session login|status|refresh|logout -u fixture-login --test-ca PATH
+Fixture aliases: storage | people | upload --confirm-write | edit --confirm-write (require --test-ca)
 Reads a preprovisioned Secret Service profile. No sign-in. Test CA mode accepts localhost only.";
 
 fn midnight(s: &str) -> Result<i64, ()> {
@@ -118,6 +120,7 @@ fn timestamp(value: &str) -> Result<i64, ()> {
 }
 
 struct Options {
+    fixture: Option<&'static str>,
     values: BTreeMap<String, String>,
     recent: usize,
     excludes: Vec<String>,
@@ -361,6 +364,7 @@ fn parse(args: Vec<String>) -> Result<Options, ()> {
         .map_err(|_| ())?
         .unwrap_or(usize::MAX);
     Ok(Options {
+        fixture: None,
         excludes,
         albums,
         downloads,
@@ -421,10 +425,27 @@ fn run(o: Options) -> Result<(), Error> {
     if has("--test-operation") {
         use std::io::Read;
         let mut bytes = Vec::new();
-        std::io::stdin()
-            .take(65537)
-            .read_to_end(&mut bytes)
-            .map_err(|_| Error::Io)?;
+        if let Some(op @ ("account" | "people")) = o.fixture {
+            bytes =
+                serde_json::to_vec(&serde_json::json!({"op":op})).map_err(|_| Error::Invalid)?;
+        } else {
+            std::io::stdin()
+                .take(65537)
+                .read_to_end(&mut bytes)
+                .map_err(|_| Error::Io)?;
+            if let Some(op) = o.fixture {
+                if bytes.len() > 65536 {
+                    return Err(Error::Invalid);
+                }
+                // Preserve duplicate fields so the strict Request decoder rejects them.
+                let Some((b'{', fields)) = bytes.trim_ascii_start().split_first() else {
+                    return Err(Error::Invalid);
+                };
+                let mut request = format!(r#"{{"op":"{op}","#).into_bytes();
+                request.extend_from_slice(fields);
+                bytes = request;
+            }
+        }
         let answer = cloud.test_operation(
             &bytes,
             o.values.get("--directory").map(std::path::Path::new),
@@ -584,6 +605,47 @@ fn run(o: Options) -> Result<(), Error> {
     );
     Ok(())
 }
+fn command(mut args: Vec<String>) -> Result<Options, ()> {
+    let fixture = match args.first().map(String::as_str) {
+        Some("storage") => Some("account"),
+        Some("people") => Some("people"),
+        Some("upload") => Some("upload"),
+        Some("edit") => Some("edit"),
+        _ => None,
+    };
+    if let Some(op) = fixture {
+        let write = matches!(op, "upload" | "edit");
+        if write && args.get(1).map(String::as_str) != Some("--confirm-write") {
+            return Err(());
+        }
+        args.splice(..1 + usize::from(write), ["--test-operation".to_owned()]);
+        let mut options = parse(args)?;
+        if options.values.contains_key("--directory") != (op == "upload") {
+            return Err(());
+        }
+        options.fixture = Some(op);
+        return Ok(options);
+    }
+    if args.first().map(String::as_str) != Some("session") {
+        return parse(args);
+    }
+    let mode = match args.get(1).map(String::as_str) {
+        Some("login") => "--test-sign-in",
+        Some("status") => "--auth-only",
+        Some("refresh") => "--test-refresh",
+        Some("logout") => "--logout",
+        _ => return Err(()),
+    };
+    args.splice(..2, [mode.to_owned()]);
+    let options = parse(args)?;
+    if options.values.get("--username").map(String::as_str) != Some("fixture-login")
+        || !options.values.contains_key("--test-ca")
+    {
+        return Err(());
+    }
+    Ok(options)
+}
+
 fn main() -> ExitCode {
     let Ok(args) = std::env::args_os()
         .skip(1)
@@ -605,7 +667,7 @@ fn main() -> ExitCode {
             _ => (),
         }
     }
-    match parse(args) {
+    match command(args) {
         Err(()) => {
             eprintln!("Invalid arguments");
             ExitCode::from(2)

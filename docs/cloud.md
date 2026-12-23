@@ -186,3 +186,20 @@ Only the final response can provision a short-lived Secret Service session. No p
 is available. A refresh with unverifiable credentials clears the local fixture. Revocation is
 observed on the next authenticated request. Tests use separate processes sharing one Linux
 vault. Independent host stores, mobile logout and production trust protocols remain unverified.
+
+### Noninteractive fixture commands
+
+Use only with disposable Secret Service profiles and the local test CA. The positional
+`session login|status|refresh|logout -u fixture-login --test-ca PATH` forms use the existing
+fixture protocol. Login takes bounded JSON on stdin. The other three commands require no input.
+The tests compare exit status, output, diagnostics and the complete server trace across the flag
+and positional forms, including revocation, login after revocation and logout.
+
+For a synthetic profile use `storage` or `people` before `-u PROFILE --test-ca PATH`.
+The read commands select their own request and never consult stdin. `upload --confirm-write`
+requires `--directory DIR` and JSON containing the names array. `edit --confirm-write` takes the
+existing test edit fields including the exact key, confirmation and change tag. Both consume
+bounded stdin JSON without the op field. The operation comes from the command. Unknown or
+duplicate fields are rejected. A missing opt-in or invalid argument combination exits 2.
+These commands cannot target the production service. Compare the synthetic probes with
+`bash ci/keyring.sh target/debug/ferrylight-cloud` on a disposable Linux host.

@@ -121,4 +121,29 @@ def exercise(root,port):
     check("--logout")
     check("--auth-only",code=1)
     assert not history
+    actions = [("login",login,"",0), ("status","--auth-only","",0),
+               ("refresh","--test-refresh","",0), ("status","--auth-only","revoked",1),
+               ("status","--auth-only","",1), ("login",login,"",0),
+               ("logout","--logout","",0), ("status","--auth-only","",1)]
+    traces = []
+    for positional in (False, True):
+        trace = []
+        for name, flag, fault, expected in actions:
+            history.clear()
+            args = [cli[0],"session",name,*cli[1:]] if positional else [*cli,flag]
+            body = dict(region="cn",channel="sms",proof=proof,code="fixture-code",
+                        approve=True,trust=True,resend=False,port=port)
+            result = subprocess.run(args,input=json.dumps(body).encode() if name=="login" else b"",
+                                    capture_output=True,timeout=10)
+            assert result.returncode==expected and not result.stdout
+            assert all(not v or v.encode() not in result.stderr for v in (proof,current,frame,access,"fixture-code"))
+            trace.append((result.returncode,result.stdout,result.stderr,tuple(history)))
+        traces.append(trace)
+    assert traces[0]==traces[1]
+    history.clear()
+    for bad in [["login"], ["status","-u",profile], ["other",*cli[1:]], ["login",*cli[1:],"--logout"],
+                ["logout","-u","other",*cli[3:]]]:
+        result=subprocess.run([cli[0],"session",*bad],stdin=subprocess.DEVNULL,capture_output=True,timeout=5)
+        assert result.returncode==2 and not history
+    print("PASS session subcommands and flags agree on status, diagnostics, vault and HTTPS effects")
     print("PASS HTTPS vault denial, rotation, cross-process revocation and logout")

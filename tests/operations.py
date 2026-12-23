@@ -118,11 +118,27 @@ def exercise(root, owner, canary):
         args=cmd+([] if directory is None else ["--directory",str(directory)])
         p=subprocess.run(args,input=json.dumps(dict(op=op,**kw)),text=True,timeout=20,capture_output=True)
         assert p.returncode==code and canary not in p.stdout+p.stderr,(op,problem,p.returncode,p.stderr)
+        if op in ("account","people"):
+            name="storage" if op=="account" else "people"
+            alias=subprocess.run([cmd[0],name,*cmd[1:-1]],stdin=subprocess.DEVNULL,text=True,timeout=20,capture_output=True)
+            assert (alias.stdout,alias.stderr,alias.returncode)==(p.stdout,p.stderr,p.returncode)
         if code:
             assert not p.stdout
             return
         return json.loads(p.stdout)
     assert subprocess.run([sys.argv[1],"-u",owner,"--test-operation"],capture_output=True,timeout=5).returncode==2
+    def positional(name, body, code, directory=None):
+        args=[cmd[0],name,"--confirm-write",*cmd[1:-1]]
+        if directory is not None:
+            args.extend(["--directory",str(directory)])
+        p=subprocess.run(args,input=json.dumps(body),text=True,timeout=20,capture_output=True)
+        assert p.returncode==code and canary not in p.stdout+p.stderr
+        if not code:
+            return json.loads(p.stdout)
+        assert not p.stdout
+    for name in ("upload","edit"):
+        assert subprocess.run([cmd[0],name,*cmd[1:-1]],stdin=subprocess.DEVNULL,capture_output=True,timeout=5).returncode==2
+    positional("edit",dict(op="account"),1)
     assert run("account")==dict(used=60,capacity=100,available=40,participants=["guest"])
     participants[:]=["new"]
     assert run("account")["participants"]==["new"]
@@ -167,6 +183,7 @@ def exercise(root, owner, canary):
     assert db["other"]["fields"]["hidden"]
     run("edit",1,key="other",confirm="different",action="unhide",tag=db["other"]["recordChangeTag"])
     run("edit",1,key="other",confirm="other",action="unhide",tag="old")
+    positional("edit",dict(key="other",confirm="different",action="unhide",tag=db["other"]["recordChangeTag"]),1)
     print("PASS HTTPS scoped visibility, trash, restore and expunge with lost acknowledgements")
     db["visible"]=row("visible",hidden=False,deleted=False)
     for k in ("person","pet","memory"):
@@ -198,6 +215,8 @@ def exercise(root, owner, canary):
     upload("bad-proof",1)
     assert commits==1 and next(iter(slots.values()))[1]==[original,b"movie"]
     assert run("upload",directory=folder,names=["video"])=="Uploaded"
+    assert positional("upload",dict(names=["video"]),0,folder)=="Duplicate"
+    positional("upload",dict(op="edit",names=["video"]),1,folder)
     print("PASS HTTPS paired upload, resumed chunks, quota, lost commit and duplicate suppression")
 
 

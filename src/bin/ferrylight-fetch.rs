@@ -71,6 +71,7 @@ Choose --auth-only, --logout, --list-libraries, -l/--list-albums or -d/--directo
 [--library ZONE] [-a/--album NAME]... [--size VERSION]... [--recent N] [--until-found N]
 [--skip-videos] [--skip-photos] [--skip-live-photos] [--live-photo-size VERSION]
 [--ignore-indexing-state] [--threads-num 1] [--watch-with-interval SECONDS] [--resume] [--force-size] [--dry-run] [--only-print-filenames] [--no-progress-bar]
+Repeat -u OWNER with distinct directories for a serial batch. Options before -u are defaults.
 Requires a provisioned gateway session. Never supply passwords or Apple cookies.";
 #[derive(Default)]
 struct Options {
@@ -89,9 +90,12 @@ impl Options {
     fn has(&self, key: &str) -> bool {
         self.get(key).is_some()
     }
-    fn parse(args: Vec<String>) -> Result<Self, ()> {
+    fn parse(args: Vec<String>) -> Result<Vec<Self>, ()> {
+        let mut defaults = Self::default();
+        let mut global = BTreeMap::new();
+        let mut users = Vec::<Self>::new();
         let mut args = args.into_iter();
-        let mut o = Self::default();
+
         while let Some(arg) = args.next() {
             let (flag, inline) = arg
                 .split_once('=')
@@ -153,6 +157,27 @@ impl Options {
             {
                 return Err(());
             }
+            if matches!(
+                key,
+                "--allow-loopback"
+                    | "--timeout-ms"
+                    | "--threads-num"
+                    | "--watch-with-interval"
+                    | "--no-progress-bar"
+                    | "--only-print-filenames"
+            ) {
+                if global.insert(key.to_owned(), value).is_some() {
+                    return Err(());
+                }
+                continue;
+            }
+            if key == "--username" {
+                if users.len() >= 64 {
+                    return Err(());
+                }
+                users.push(Self::default());
+            }
+            let o = users.last_mut().unwrap_or(&mut defaults);
             match key {
                 "--album" => o.albums.push(value),
                 "--size" => {
@@ -167,6 +192,55 @@ impl Options {
                 }
             }
         }
+        if users.is_empty() || (users.len() > 1 && defaults.has("--session")) {
+            return Err(());
+        }
+        let mut owners = HashSet::new();
+        let mut destinations = Vec::<PathBuf>::new();
+        let mut sessions = HashSet::new();
+        let multiple = users.len() > 1;
+        for o in &mut users {
+            o.values.extend(global.clone());
+            for (key, value) in &defaults.values {
+                o.values.entry(key.clone()).or_insert_with(|| value.clone());
+            }
+            o.albums.splice(0..0, defaults.albums.clone());
+            let mut sizes = defaults.sizes.clone();
+            for size in o.sizes.drain(..) {
+                if !sizes.contains(&size) {
+                    sizes.push(size);
+                }
+            }
+            o.sizes = sizes;
+            o.validate()?;
+            if !owners.insert(o.get("--username").ok_or(())?.to_owned()) {
+                return Err(());
+            }
+            if multiple {
+                if o.has("--logout") {
+                    return Err(());
+                }
+                if let Some(path) = o.get("--directory") {
+                    let path = fs::canonicalize(path).map_err(|_| ())?;
+                    if destinations
+                        .iter()
+                        .any(|d| d.starts_with(&path) || path.starts_with(d))
+                    {
+                        return Err(());
+                    }
+                    destinations.push(path);
+                }
+                if let Some(path) = o.get("--session") {
+                    if !sessions.insert(fs::canonicalize(path).map_err(|_| ())?) {
+                        return Err(());
+                    }
+                }
+            }
+        }
+        Ok(users)
+    }
+    fn validate(&mut self) -> Result<(), ()> {
+        let o = self;
         let modes = [
             "--directory",
             "--list-libraries",
@@ -239,7 +313,7 @@ impl Options {
         if o.sizes.is_empty() {
             o.sizes.push("original".into())
         }
-        Ok(o)
+        Ok(())
     }
 }
 
@@ -301,10 +375,8 @@ extern "C" fn stop(_: libc::c_int) {
     STOP.store(true, Ordering::Release);
 }
 
-fn run(o: Options) -> Result<(), Error> {
-    if o.interval == 0 || !o.has("--directory") {
-        return pass(&o);
-    }
+fn run(users: Vec<Options>) -> Result<(), Error> {
+    let seconds = users[0].interval;
     #[cfg(target_os = "linux")]
     for signal in [libc::SIGTERM, libc::SIGINT] {
         // SAFETY: this standalone CLI owns the process. The handler only sets a static atomic.
@@ -317,9 +389,17 @@ fn run(o: Options) -> Result<(), Error> {
         if STOP.load(Ordering::Acquire) {
             return Err(Error::Cancelled);
         }
-        pass(&o)?;
+        for user in &users {
+            if STOP.load(Ordering::Acquire) {
+                return Err(Error::Cancelled);
+            }
+            pass(user)?;
+        }
+        if seconds == 0 {
+            return Ok(());
+        }
         let start = std::time::Instant::now();
-        let interval = Duration::from_secs(o.interval.into());
+        let interval = Duration::from_secs(seconds.into());
         while start.elapsed() < interval {
             if STOP.load(Ordering::Acquire) {
                 return Err(Error::Cancelled);
