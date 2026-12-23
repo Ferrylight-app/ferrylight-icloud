@@ -2,8 +2,7 @@
 
 **Preview only.** The installed product does not implement the full Ferrylight
 or icloudpd contract. Recorded mobile outputs, stubbed engines and protocol
-fixtures are regression evidence only. See the [35-group delivery audit](docs/delivery.md). Direct Apple login, renewal and writes
-remain unavailable.
+fixtures are regression evidence only. See the [35-group delivery audit](docs/delivery.md). The [direct Linux preview](docs/direct.md) exercises sign-in, renewal and limited media writes against a synthetic HTTPS peer.
 
 A Rust library and CLI for normalized photo records.
 Use [library replay](docs/replay.md) for change tokens, media variants, metadata, scoped album edits
@@ -15,7 +14,7 @@ two factors, resume uploads, create albums, add members and change favorites.
 They require a separately operated compatible gateway and its own credentials.
 The [direct read client](docs/cloud.md) exercises CloudKit listing, durable deltas and scoped media reads over HTTPS with Secret Service.
 The separate [fixture driver](docs/cloud.md#stateful-loopback-operations) can read, upload or move files within an explicit local directory. Use disposable data only.
-Only synthetic sessions have been tested. There is no direct Apple sign-in or production compatibility claim.
+Only synthetic sessions have been tested. Production compatibility is unverified.
 This unofficial experiment is independent of Apple.
 
 ## Try it
@@ -81,7 +80,7 @@ Unknown properties are ignored. Duplicate object keys resolve to the last value.
 Only send data you intend to return to the caller, including IDs, zone and continuation markers.
 
 This preview implements a subset of the [release contract](docs/contract.md).
-Network access is limited to the explicit gateway and direct read clients.
+Network access is limited to the explicit gateway and direct clients.
 No release is approved while any acceptance evidence is missing.
 
 ## Incremental consumption of an initial listing

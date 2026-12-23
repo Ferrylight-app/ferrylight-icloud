@@ -22,6 +22,18 @@ def test(source, sha):
     row=gate.decode((source/"delivery.json").read_bytes())
     package=source/(gate.CRATE+".crate")
     delivery.gateway(row,sha,package)
+    direct = gate.decode((source/"direct.json").read_bytes())
+    delivery.direct(direct,sha,package)
+    for bad in (row, dict(direct,run="old"), dict(direct,attempt="0"), dict(direct,revision="old"),
+                dict(direct,program=row["program"]),dict(direct,archive="other"),
+                dict(direct,cases=[direct["cases"][0]]+direct["cases"][:-1]),
+                dict(direct,server=direct["server"][1:]),dict(direct,files=direct["files"][::-1]),
+                dict(direct,uploaded=[direct["source"]])):
+        try:
+            delivery.direct(bad,sha,package)
+        except (ValueError,TypeError,IndexError):
+            continue
+        raise RuntimeError("unbound direct observations accepted")
     for key in row:
         changed=dict(row)
         del changed[key]

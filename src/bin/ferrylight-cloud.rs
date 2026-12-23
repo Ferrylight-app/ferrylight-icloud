@@ -792,6 +792,27 @@ fn main() -> ExitCode {
     else {
         return ExitCode::from(2);
     };
+    #[cfg(target_os = "linux")]
+    if args.first().is_some_and(|s| s == "direct") {
+        use std::os::unix::process::CommandExt;
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(prefix) = exe.parent().and_then(|p| p.parent()) {
+                let _ = std::process::Command::new("/usr/bin/python3")
+                    .args([
+                        "-I",
+                        "-S",
+                        "-B",
+                        "-c",
+                        include_str!("../../clients/direct.py"),
+                    ])
+                    .arg(prefix.join("lib/ferrylight-direct"))
+                    .arg(include_str!("../../clients/direct.lock"))
+                    .args(&args[1..])
+                    .exec();
+            }
+        }
+        return ExitCode::FAILURE;
+    }
     let legacy = args.first().is_some_and(|s| s == "--mobile");
     if legacy && !args.iter().any(|a| a == "--test-ca") {
         return mobile(&args[1..]);

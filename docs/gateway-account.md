@@ -3,8 +3,7 @@
 These commands require an independently operated HTTPS service implementing
 the normalized gateway protocol below. Use only a gateway you explicitly trust
 with both factors and the selected files. Never enter an Apple password or
-Apple verification code here. There is no direct Apple authentication, renewal
-or write adapter. A TLS test provider exercises the real installed client.
+Apple verification code here. The [direct session command](direct.md) has its own credential namespace. A TLS test provider exercises the real installed client.
 It cannot establish interoperability with Apple's servers.
 
 ## Linux CLI

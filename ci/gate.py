@@ -26,7 +26,7 @@ FILES = {
     "jvm-scan": {"jvm.json", "review.sarif", "reconciliation.json"},
     "cross": {"runtime.json","ffi-cost.json","diagnostics.json","rust-trace.json"},
     "security": {"security.json", "review.sarif", "reconciliation.json"},
-    "preview": {"delivery.json","comparisons.jsonl","fuzz.log", "rust.log", "package.log", "reference.log", "COMMIT", "SHA256SUMS", CRATE+".crate"},
+    "preview": {"direct.json","cloud.bin","fetch.bin","delivery.json","comparisons.jsonl","fuzz.log", "rust.log", "package.log", "reference.log", "COMMIT", "SHA256SUMS", CRATE+".crate"},
     "performance": {"paired.json", "revisions.txt", "control-trace.json"},
     "platform": {"platform.log","device.json"},
 }
@@ -120,7 +120,7 @@ def archive(root, sha):
                 source = "Cargo.toml" if path == "Cargo.toml.orig" else path
                 require(not Path(source).is_absolute() and Path(source).read_bytes() == content)
         expected = {"Cargo.lock", "Cargo.toml", "Cargo.toml.orig", ".cargo_vcs_info.json", "tests/sdk.py"}
-        expected.update({"clients/Ferrylight.kt","clients/options.json","tests/KotlinConsumer.kt"})
+        expected.update({"clients/direct.lock","clients/Ferrylight.kt","clients/options.json","tests/KotlinConsumer.kt"})
         expected.update(str(p) for p in Path("clients").glob("*.py"))
         for folder in ("src","examples","tests"):
             expected.update(str(p) for p in Path(folder).rglob("*.rs"))
@@ -165,6 +165,7 @@ def cases(root, job, sha):
         budget.audit(decode((root/"device.json").read_bytes()),sha,"x86_64")
         return ["device_budget"] + transcript(root/"platform.log", {"jvm_ffi":"JVM Kotlin and direct UniFFI, disabled bridge and missing library", "device_ffi":"Android Kotlin and direct UniFFI on x86_64 with default-off and fallback", "offline_apk":"offline universal APK on x86_64 emulator, cold and reopened","android_vault":"Android Keystore restart, account switch, recovery, expiry and remote revocation", "chromium":"Chromium offline restart and CORS", "android":"Android projection and invalid input", "webview":"WebView offline cache and CORS", "replay_device":"Android replay, changes and integrity against Linux"})
     archive(root, sha)
+    delivery.direct(decode((root/"direct.json").read_bytes()),sha,root/(CRATE+".crate"))
     delivery.gateway(decode((root/"delivery.json").read_bytes()),sha,root/(CRATE+".crate"))
     rust = (root/"rust.log").read_text()
     names = re.findall(r"^test (\S+) \.\.\. ok$", rust, re.M)

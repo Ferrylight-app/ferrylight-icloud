@@ -1,7 +1,7 @@
 # Direct CloudKit Photos listing
 
 This read-only subset speaks CloudKit-shaped HTTPS directly. The integration suite uses a disposable loopback server
-and synthetic accounts. Live service compatibility is unverified. There is no Apple login, credential acquisition,
+and synthetic accounts. Live service compatibility is unverified. This reader is separate from the [direct session command](direct.md). This reader has no login, credential acquisition,
 2FA, token refresh, remote logout, production write operation or verified production CDN compatibility. The separate [fetch](network.md) command
 still requires its own gateway. MCP has no access to either client or its sessions.
 

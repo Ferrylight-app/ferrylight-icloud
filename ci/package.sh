@@ -21,6 +21,12 @@ cd "$temp/$name"
 python3 -c 'import json,sys; assert json.load(open(".cargo_vcs_info.json"))["git"]["sha1"] == sys.argv[1]' "$sha"
 cargo install --locked --offline --path . --root "$temp/root"
 bin="$temp/root/bin"
+python3 -m pip download --only-binary=:all: --require-hashes --no-deps -r clients/direct.lock -d "$temp/root/lib/ferrylight-direct"
+# Independent pre-execution copies for hash validation, never executed by the consumer.
+cp "$bin/ferrylight-cloud" "$out/cloud.bin"
+cp "$bin/ferrylight-fetch" "$out/fetch.bin"
+chmod 600 "$out/"*.bin
+export FL_DIRECT="$out/direct.json"
 export FL_OPTION_LOG="$temp/option-groups"
 : >"$FL_OPTION_LOG"
 python3 tests/mcp.py "$bin/ferrylight-mcp"

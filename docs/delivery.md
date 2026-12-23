@@ -5,17 +5,17 @@ the installed surface and what a successful regression run still leaves open.
 The separate delivery job requires evidence from a clean install. It verifies
 the sealed archive, actual subprocess exits, gateway calls, uploaded bytes,
 readback, cancellation and logout. It currently refuses full delivery because
-there is no equivalent evidence for direct authentication and writes or for
+there is incomplete evidence for direct renewal, account data, writes and
 the entire mobile and automation contract. No production service was contacted.
 
 | Group | Reachable from the package | Unproven or unavailable |
 |---|---|---|
 | page | Inline CLI and Rust projection | Only normalized records |
 | stdio | MCP SDK handshake and read-only inline projection | No session or disk access by design |
-| login | Gateway password over pinned HTTPS | Direct Apple sign-in |
-| challenge | Gateway challenge, terminal OTP and negative tests | Apple trusted-device and SMS protocol |
-| sessions | Gateway Secret Service lease, restore, renewal, revoke and local removal | Direct acquisition, renewal and remote logout |
-| account | Gateway quota and participant IDs | Direct account and shared-library management |
+| login | Gateway login and direct SRP over TLS | Live compatibility, repair and regional endpoints |
+| challenge | Direct device and SMS challenges with trust failures | Phone selection discovery and hardware keys |
+| sessions | Gateway Secret Service lease, restore, renewal, revoke and local removal | Direct rotation tested, failed persistence recovery remains open |
+| account | Gateway quota and participant IDs, direct quota | Direct participants and shared-library management |
 | zones | Direct private and shared listing with an existing session | Other provider schemas and production mapping |
 | albums | Direct inventory and gateway membership readback | Complete mobile album behavior |
 | album_writes | Gateway create and append with token checks | Direct writes and complete edit set |
@@ -27,14 +27,14 @@ the entire mobile and automation contract. No production service was contacted.
 | download | Real pinned transfer, SHA-256, range restart | Production CDN shapes and redirects |
 | upload | Gateway chunk transfer, duplicate detection and reconciliation | Direct upload, large files and all companion combinations |
 | dedup | Gateway manifest identity and local ownership checks | Cross-provider identity reconciliation |
-| mutations | Gateway conditional favorite and delta readback | Direct edits, trash and restore |
+| mutations | Gateway delta and direct conditional favorite readback | Direct mutation delta, trash and restore |
 | retention | Offline planning and disposable protocol | Product deletion approvals and remote confirmation |
 | cleanup | Offline filters and isolated quarantine | End-to-end authorized cleanup against a real provider |
 | offline | Cache read and queue, replay export | Complete offline mutation synchronization |
 | mobile_cli | Diagnostic subset and fixture aliases | Installed full command execution independent of private observations |
 | options | Native subset plus Python launcher | All 66 option families executed through product paths |
 | automation | Profile metadata sync and watch | Full provider, UI and notification behavior |
-| isolation | Separate profile leases and local-only namespace | Direct session creation and switching |
+| isolation | Separate profile leases and local-only namespace | Simultaneous direct accounts across machines |
 | redaction | Fixed diagnostics, disabled TTY echo, process and response canaries | Review every new route |
 | paths | Private directories and no-follow opens | Unsupported filesystems and platforms |
 | redirects | Pinned hosts and denied auth redirects | Direct CDN interoperability |
@@ -61,3 +61,14 @@ OTP, bearer, challenge, media or account ID is exported in delivery.json.
 That transcript is bound to the workflow and package. Its binary digest
 identifies the executable used in that job. It is not a reproducible-build
 attestation. The trusted boundary includes the reviewed test and workflow.
+
+[Direct web session](direct.md) evidence includes a fresh ID for every
+subprocess, the peer's ordered host, method, path and status observations,
+and hashes of files after each invocation. The preview seals copies of both
+installed executables for digest comparison. The delivery consumer never
+executes those copies. No request bodies or signed query strings are stored.
+The direct validator grants login, challenge, restore and logout for the
+synthetic contract alone. Renewal lacks a failed-save scenario. Account
+lacks participants. A single JPEG transfer and a conditional favorite
+readback do not cover the full upload or mutation requirements. The table
+also lists surfaces outside the separately enumerated delivery keys.

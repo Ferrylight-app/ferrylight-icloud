@@ -23,7 +23,7 @@ package and requires a Kotlin compiler. Cargo installs six executables together.
 | client::cloud::Cloud, ferrylight-cloud | Host Store or Linux vault, pinned HTTPS, private/shared zones, snapshots, cache refresh, lookup and credential-free signed media reads | Direct read subset. The host supplies the endpoint, session, resolution policy and any media pin |
 | ferrylight-download | Embedded Python dispatch, installed sibling programs and local fixture adapters | Requires /usr/bin/python3 with the Python 3.12 standard library. No source tree needed at runtime |
 | Kotlin/JVM Ferrylight | ProcessBuilder to the installed cloud command, library list, recent snapshot and download by ID | Linux subprocess adapter. No Android app or redistributable UniFFI SDK |
-| session, upload, mutation, cleanup and album write modules | Host-injected state machines or explicitly isolated HTTPS operations | No direct Apple sign-in, challenge, upload, delete, restore or remote logout |
+| session, upload, mutation, cleanup and album write modules | Host-injected state machines or explicitly isolated HTTPS operations | Separate [direct Linux CLI](direct.md) supports synthetic sign-in, quota, transfer and favorite operations. No general delete or restore |
 
 The direct reader uses /usr/bin/curl, /usr/bin/timeout and a provisioned Secret
 Service. Follow [host policy](cloud.md) or [gateway policy](network.md). A cached
