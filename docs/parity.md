@@ -12,9 +12,9 @@ Only synthetic data and disposable services are allowed.
 * JPEG dimensions, time, offset, epoch and decoding matched. The reference embeds
   coordinates and follows a directory symlink. Rust omits coordinates and rejects
   symlink writes. These differences must remain visible.
-* Loopback login uses a profile and synthetic proof. Relogin refreshes the session.
+* Loopback login uses a profile and synthetic proof. Relogin validates a stored session, obtains a new frame and requires fresh synthetic proof.
   Contract checking reads zones, pages and a thumbnail before optional upload.
-  The mobile session file and full write sequence are absent.
+  A named Secret Service profile replaces the plaintext mobile session file.
   A supplied album retry cursor is checked against the current zone before creation.
   A unique surviving match is reused, ambiguous or incomplete results fail closed.
 * Missing evidence includes matching successful and failed interactive sessions,
@@ -235,7 +235,7 @@ Run `python -B ci/compatibility.py PREVIEW START END` at the matching
 checkout after verifying the preview archive. START and END are UTC Unix
 seconds covering the reference job step (maximum one hour). This report
 rechecks the 532 observations and their bindings. The gate reports every
-literal difference. It requires exact equality except for two typed checks.
+literal difference. Version, clock and mobile reports have typed checks.
 For version output it reconstructs both complete lines from package metadata.
 The reference job reads the pinned Git objects and checks the runtime
 module against them. The 1.36.2 project ships source defaults of 0.0.1,
@@ -282,10 +282,62 @@ a control pair using the same inputs, digests and warmup windows without
 reading schedstat. All samples stay in ffi-cost.json. A zero in a control
 delay column denotes disabled observation.
 
-Mobile comparisons still require exact stream and effect digests. The
-session adapter confirms successful fixture sign-in and refresh using the
-actual vault backend. It cannot promise interactive account prompts.
-The fixture test decodes the complete baseline scan and rejects corruption.
-Album recovery checks both sides of a numeric change token, ambiguous
-matches and idempotent membership. These local checks cannot certify
-identical reference output or JPEG byte lengths.
+## Functional mobile comparisons
+
+All 88 reference observations retain their original streams, status,
+invocation and effects. The gate checks the pinned observations before
+interpreting the thirteen commands with representation differences.
+For every other command both stream digests and all effects must match.
+The command-level checks apply to synthetic fixture outcomes only.
+
+* The pinned reference help includes ten switches. The candidate must
+  describe all ten, the actual noninteractive boundary and explicit write
+  confirmation. A digest pins its entire reviewed help text.
+* The session and login commands require proof and confirm storage only
+  after success. Session also prints an ownership warning on stderr.
+  Relogin accepts a 40-character synthetic hexadecimal proof on stdin.
+  It exchanges the existing fixture session for a scoped challenge,
+  sends proof without the session cookie and requires a different trusted
+  token. Ordinary session refresh remains separate. These checks cover
+  persistence and replacement in an isolated vault. Interactive account
+  prompts, macOS Keychain and transferable session files remain different.
+* Two independent closed-runner passes gave the same counters and
+  values in tests/mobile_fields.json. The reference profile, folder,
+  title, ordered member IDs and file bytes are synthetic. CI reconstructs
+  entire expected JSON lines from those values and the public fixture
+  inputs. A status or effect mismatch still fails. Different provider
+  identifiers require checking the resolved object against the supplied
+  parent, title and ordered members. The candidate uses a stable local
+  album ID and checks the change cursor before creation.
+* Account reporting compares two scoped quota responses. People and
+  albums include a bounded inventory and index comparison with cursor
+  and duplicate checks. The extra groups and folder listing come from
+  public fixtures. The report never copies unknown record fields.
+* With capture-epoch the write probe also walks three index scopes,
+  verifies a checkpoint, compares the committed bytes and duplicate
+  attempt, and checks publication and removal in a test feed. Removal
+  is supplied by the isolated server. The client never deletes a file
+  for this test. Simulated location presence is a boolean, never GPS.
+* For a blocked destination CI requires status 1, empty stdout, one
+  redacted error and an unchanged sentinel. A JVM exception containing
+  the path would fail. For a successful fixture the pinned effects
+  reconstruct exactly at 4761 bytes. Fresh paired runs decoded with
+  FFmpeg confirmed variable lengths on both sides. The candidate
+  records stat size, UTC creation and capture epochs and the generated
+  synthetic JPEG. The gate rechecks length against the actual scan
+  bytes and effect digest, every header segment including EXIF at
+  UTC+05, all 1800 entropy-coded blocks, padding and end marker.
+  Different valid JPEG encodings remain literal differences.
+
+## Fixed sample sizes
+
+The cross-runtime job preserves the six original alternating batches
+(100 warmup, 1000 timed calls). It also launches six new batches on
+the selected CPU with 500 warmup and 5000 timed calls per process,
+using the same ordered inputs and digest as the paired driver. Each
+batch compares four projections and two binding controls. The p99
+order statistics are 990 and 4950 respectively. A CV above 10% in
+either set blocks stability. The three paired series stay separate.
+All samples are in runtime.json and paired.json. A pinned CPU does
+not reserve the physical core. The two Android process peaks are
+reported separately from the desktop budgets.

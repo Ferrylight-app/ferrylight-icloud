@@ -7,7 +7,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 fun main(args: Array<String>) {
-    val mode = args.single()
+    val extended = args.size == 2 && args[1] == "--paired"
+    val mode = if (extended) args[0] else args.single()
     if (mode == "verify" || mode == "missing") {
         verify(File("fixtures/pages.json").readText(), mode == "verify")
         return
@@ -19,14 +20,15 @@ fun main(args: Array<String>) {
         trace(mode, template, digest)
         return
     }
-    val samples = LongArray(1000)
-    repeat(1100) { i ->
+    val factor = if (extended) 5 else 1
+    val samples = LongArray(1000 * factor)
+    repeat(1100 * factor) { i ->
         val input = template.replace("z0000", "z" + i.toString().padStart(4, '0'))
         val start = System.nanoTime()
         val out = runMode(mode, input)
         val duration = System.nanoTime() - start
         digest.update(out.toByteArray())
-        if (i >= 100) samples[i - 100] = duration
+        if (i >= 100 * factor) samples[i - 100 * factor] = duration
     }
     val peak = File("/proc/self/status").readLines().first { it.startsWith("VmHWM:") }.split(Regex("\\s+"))[1].toLong()
     println(JSONObject().put("samples", JSONArray(samples)).put("peak_KiB", peak)

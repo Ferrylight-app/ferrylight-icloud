@@ -29,6 +29,44 @@ def row(key, record_type="CPLAsset", tag="v1", **fields):
     return dict(recordName=key, recordType=record_type, recordChangeTag=tag, fields=fields)
 
 
+def inventory(data,zone):
+    reply=dict(zoneID=zone,owner="alice",syncToken="inv",moreComing=False)
+    phase=data["phase"]
+    if phase=="checkpoint":
+        assert data["syncToken"]=="inv"
+        return dict(reply,records=[] if fault!="bad-checkpoint" else [row("new")])
+    if phase=="publication":
+        matches=[parts[0] for _,parts,done in slots.values() if done and digest(parts[0])==data["digest"]]
+        body,=matches
+        asset=row("up",capture=1700000000,location=True,kind="image",size=len(body),digest=digest(body))
+        if fault=="wrong-body":
+            asset["fields"]["size"]+=1
+        return dict(reply,records=[asset],syncToken="uploaded")
+    if phase=="removal":
+        assert data["syncToken"]=="uploaded"
+        return dict(reply,records=[dict(recordName="other" if fault=="wrong-removal" else "up",deleted=True)],syncToken="removed")
+    if "scope" not in data:
+        rows=[row("master","CPLMaster"),row("album","CPLAlbum",albumType=dict(value=1)),
+              row("first",masterRef=dict(value=dict(recordName="master")),assetDate=dict(value=1700000000000))]
+        if fault=="duplicate-record":
+            rows+=rows[:1]
+        if fault=="partial-feed":
+            reply["moreComing"]=True
+        if fault=="empty-feed":
+            rows=[]
+        return dict(reply,records=rows)
+    assert data["scope"] in ("visible","hidden","deleted")
+    asset=row("first",kind="image",date=1700000000000,size=9,heic=False,live=False)
+    if fault=="alternate-feed":
+        asset["fields"].update(kind="video",live=True)
+    if fault=="split-index":
+        reply["syncToken"]="drift"
+    if fault=="marker-cycle" or not data["marker"]:
+        return dict(reply,records=[] if fault=="empty-feed" else [asset],continuationMarker="end")
+    assert data["marker"]=="end"
+    return dict(reply,records=[])
+
+
 def answer(op, data, zone):
     global commits, fault, duplicates
     assert data["zoneID"] == zone
@@ -65,7 +103,7 @@ def answer(op, data, zone):
         start=int(token)-feed_origin
         reply.update(records=feed[start:] if fault!="lag" else [],syncToken=str(feed_origin+len(feed)),moreComing=False)
     elif op=="account/status":
-        reply.update(capacity=100,used=101 if fault=="quota" else 42 if fault=="paired" else 60,participants=participants)
+        reply.update(capacity=99 if fault=="region-mismatch" and "scope" in data else 100,used=101 if fault=="quota" else 42 if fault=="paired" else 60,participants=participants)
     elif op=="records/query":
         if fault=="interrupt" and data.get("phase")=="committed":
             blocked.set()
@@ -155,7 +193,15 @@ def exercise(root, owner, canary, calls):
             probe=subprocess.run([cmd[0],"live-check","--"+name,*cmd[1:-1]],stdin=subprocess.DEVNULL,text=True,timeout=20,capture_output=True)
             assert (probe.stdout,probe.stderr,probe.returncode)==(p.stdout,p.stderr,p.returncode)
             probe=subprocess.run([cmd[0],"--mobile","live-check","--"+name,*cmd[1:-1]],stdin=subprocess.DEVNULL,text=True,timeout=20,capture_output=True)
-            assert (probe.stdout,probe.stderr,probe.returncode)==(p.stdout,p.stderr,p.returncode)
+            assert (probe.stderr,probe.returncode)==(p.stderr,p.returncode)
+            if code:
+                assert not probe.stdout
+            elif op=="people":
+                assert json.loads(probe.stdout)["groups"]==json.loads(p.stdout)
+            else:
+                account=json.loads(p.stdout)
+                count=len(account.pop("participants"))
+                assert json.loads(probe.stdout)==dict(account,members=count,regionsChecked=2,overQuota=account["used"]>account["capacity"])
         if code:
             assert not p.stdout
             return
@@ -179,7 +225,7 @@ def exercise(root, owner, canary, calls):
         participants.clear()
         calls.clear()
         proc,context=pairs.run("storage",cmd[0],["live-check","--storage"],cmd[1:-1])
-        assert json.loads(proc.stdout)==dict(used=42,capacity=100,available=58,participants=[])
+        assert json.loads(proc.stdout)==dict(used=42,capacity=100,available=58,members=0,overQuota=False,regionsChecked=2)
         pairs.record(proc,context,restore=pairs.restored(calls))
     participants[:]=["new"]
     assert run("account")["participants"]==["new"]
@@ -205,6 +251,17 @@ def exercise(root, owner, canary, calls):
             return
         assert not proc.stderr
         return json.loads(proc.stdout)
+    for fault in ("duplicate-record","partial-feed","split-index","marker-cycle","bad-checkpoint"):
+        mobile("live-check","--people",confirm=False,code=1)
+    fault="empty-feed"
+    empty=mobile("live-check","--people",confirm=False)["inventory"]
+    assert empty["assets"]==empty["indexed"]==0 and not empty["albums"]
+    fault="alternate-feed"
+    alternate=mobile("live-check","--people",confirm=False)["inventory"]
+    assert alternate["videos"]==alternate["live"]==1 and not alternate["images"]
+    fault="region-mismatch"
+    mobile("live-check","--storage",confirm=False,code=1)
+    fault=""
     create=["live-check","--album-create","f","new"]
     mobile(*create,confirm=False,code=2)
     retry=["live-check","--album-create","f","Prior"]
@@ -263,7 +320,7 @@ def exercise(root, owner, canary, calls):
                 proc,context=pairs.run(case,cmd[0],["live-check",*args,"--confirm-write"],cmd[1:-1])
                 assert len(feed)==1
                 if case=="album-add":
-                    assert json.loads(proc.stdout)=="confirmed"
+                    assert json.loads(proc.stdout)==dict(added=2,requested=2,state="confirmed")
                     assert db["album"]["fields"]["members"]==["first","second"]
                 else:
                     expected=digest(json.dumps([owner,"folder","Summer"],separators=(",",":")).encode())
@@ -273,7 +330,7 @@ def exercise(root, owner, canary, calls):
                         assert any(op.endswith("changes/zone") and req["syncToken"]==args[-1] for op,req in calls)
                 pairs.record(proc,context,restore=pairs.restored(calls),modify=len(feed))
                 if case=="album-add":
-                    assert mobile("live-check",*args,"first")=="unchanged" and len(feed)==1
+                    assert mobile("live-check",*args,"first")==dict(added=0,requested=2,state="unchanged") and len(feed)==1
         finally:
             feed_origin=0
             feed[:]=old_feed
@@ -289,8 +346,8 @@ def exercise(root, owner, canary, calls):
     mobile(*add,"missing",code=1)
     mobile(*add,"a",confirm=False,code=2)
     assert len(feed)==before and db[key]["fields"]["members"]==[]
-    assert mobile(*add,"a","other")=="confirmed"
-    assert mobile(*add,"other")=="unchanged"
+    assert mobile(*add,"a","other")==dict(added=2,requested=2,state="confirmed")
+    assert mobile(*add,"other")==dict(added=0,requested=2,state="unchanged")
     assert db[key]["fields"]["members"]==["a","other"] and len(feed)==before+1
     edit(key,"drop")
     edit("album","create",name="A",parent="f")
@@ -333,7 +390,8 @@ def exercise(root, owner, canary, calls):
     if pairs.active():
         calls.clear()
         proc,context=pairs.run("people",cmd[0],["live-check","--people"],cmd[1:-1])
-        assert json.loads(proc.stdout)==result
+        assert json.loads(proc.stdout)["groups"]==result
+        assert json.loads(proc.stdout)["inventory"]["assets"]==1
         pairs.record(proc,context,restore=pairs.restored(calls))
     assert result==[dict(id=k,kind=k,title=k.title(),art="YXJ0",members=["visible"]) for k in ("memory","person","pet")]
     assert all(p["members"]==["visible"] and p["art"]=="YXJ0" for p in result)
@@ -403,7 +461,15 @@ def exercise(root, owner, canary, calls):
             calls.clear()
             proc,context=pairs.run(key,cmd[0],[*args,str(media),"--confirm-write"],cmd[1:-1],
                                    json.dumps(dict(names=[name])).encode())
-            assert json.loads(proc.stdout)==("Uploaded" if key=="write" else summary) and commits==before+1
+            info=json.loads(proc.stdout)
+            if key=="write":
+                assert info["receipt"]=="Uploaded" and info["duplicate"] is True
+                assert info["event"]==dict(capture=1700000000,digest=digest(stream),size=len(stream),kind="image",location=True,deleted=True)
+                assert [v.get("scope") for _,v in calls if v.get("scope")]==["visible"]*2+["hidden"]*2+["deleted"]*2
+                assert [v.get("phase") for _,v in calls if v.get("phase") in ("publication","removal")]==["publication","removal"]
+            else:
+                assert info==summary
+            assert commits==before+1
             received=next(iter(slots.values()))[1]
             assert len(slots)==1 and received==[stream] and (media/name).read_bytes()==stream
             probes=2 if key=="write" else 1
@@ -418,6 +484,11 @@ def exercise(root, owner, canary, calls):
             assert commits-before==1 and not replays
             pairs.record(proc,context,restore=pairs.restored(calls),upload=len(submissions),
                          media=len(media_wire.requests),content=digest(received[0]) if key=="large-video" else None)
+            if key=="write":
+                for fault in ("wrong-removal","wrong-body"):
+                    mobile(*args,str(media),body=json.dumps(dict(names=[name])).encode(),code=1)
+                    assert commits==before+1 and (media/name).read_bytes()==stream
+                fault=""
             media_wire.requests.clear()
             media_wire.lookups.clear()
     print("PASS mobile profile reads, atomic membership, lost album reply and upload replay")

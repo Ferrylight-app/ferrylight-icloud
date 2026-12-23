@@ -6,6 +6,7 @@ import sys
 import tomllib
 
 import gate
+import mobile_reports
 
 
 def digest(text):
@@ -27,6 +28,12 @@ def log_digests(start, end):
 def compatible(row, logs, version):
     a,b = row["reference"],row["candidate"]
     group,key = row["group"],row["case"]
+    if group=="mobile_cli" and key in mobile_reports.REPORTS|{mobile_reports.IMAGE}:
+        try:
+            mobile_reports.validate(row)
+        except ValueError:
+            return False
+        return True
     if any(a[k]!=b[k] for k in ("err","code","effects")):
         return False
     if group=="options" and key=="--version.success":

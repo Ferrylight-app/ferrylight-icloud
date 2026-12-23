@@ -1,5 +1,6 @@
 //! Loopback-only integration adapter. No production write endpoints.
 use super::*;
+mod mobile;
 use crate::{
     transfer::Directory,
     upload::{self, Manifest, Slot, Transport},
@@ -28,6 +29,8 @@ enum Request {
         since: Option<String>,
     },
     Account,
+    Inventory,
+    Quota,
     Retention {
         before: i64,
         names: Vec<String>,
@@ -133,11 +136,19 @@ impl<S: Store> Cloud<S> {
                     }
                     target = edit(&target, "add", None, None, Some(id))?;
                 }
-                if target == prior {
-                    return Ok(json!("unchanged"));
+                let size = |record: &Value| {
+                    record["fields"]["members"]
+                        .as_array()
+                        .map(Vec::len)
+                        .ok_or(Error::Invalid)
+                };
+                let added = size(&target)? - size(&prior)?;
+                if target != prior {
+                    api.apply(target, &cursor)?;
                 }
-                api.apply(target, &cursor)?;
-                Ok(json!("confirmed"))
+                Ok(
+                    json!({"added":added,"requested":seen.len(),"state":if added>0 {"confirmed"} else {"unchanged"}}),
+                )
             }
             (
                 Request::AlbumCreate {
@@ -216,6 +227,27 @@ impl<S: Store> Cloud<S> {
             {
                 api.cleanup(path, &key, &name, restore, preview)
             }
+            (Request::Inventory, None) => api.inventory(false),
+            (Request::Quota, None) => {
+                let mut a = api.account()?;
+                let mut b = api.call("account/status", json!({"scope":"regional"}))?;
+                b["status"] = json!(200);
+                let other = library::Account::read(&api.owner, &b)?;
+                if a["used"] != other.used()
+                    || a["capacity"] != other.capacity()
+                    || a["participants"] != json!(other.participants().collect::<Vec<_>>())
+                {
+                    return Err(Error::Conflict);
+                }
+                let family = a["participants"].as_array().ok_or(Error::Invalid)?.len();
+                a.as_object_mut()
+                    .ok_or(Error::Invalid)?
+                    .remove("participants");
+                a["members"] = json!(family);
+                a["overQuota"] = json!(other.used() > other.capacity());
+                a["regionsChecked"] = json!(2);
+                Ok(a)
+            }
             (Request::Account, None) => api.account(),
             (Request::People, None) => api.people(),
             (
@@ -273,6 +305,27 @@ impl<S: Store> Cloud<S> {
                     .map(|n| dir.read(n, 16 * 1024 * 1024)?.ok_or(Error::Missing))
                     .collect::<Result<Vec<_>, _>>()?;
                 let data = parts.iter().map(Vec::as_slice).collect::<Vec<_>>();
+                let audit = if verify_write {
+                    match dir.read("capture-epoch", 32)? {
+                        Some(epoch) => {
+                            if data.len() != 1 {
+                                return Err(Error::Invalid);
+                            }
+                            let capture = std::str::from_utf8(&epoch)
+                                .map_err(|_| Error::Invalid)?
+                                .trim_end()
+                                .parse::<i64>()
+                                .map_err(|_| Error::Invalid)?;
+                            if capture <= 0 {
+                                return Err(Error::Invalid);
+                            }
+                            Some((api.inventory(true)?, capture))
+                        }
+                        None => None,
+                    }
+                } else {
+                    None
+                };
                 let account = api.owner.clone();
                 let mut adapter = Reservation {
                     api,
@@ -282,7 +335,13 @@ impl<S: Store> Cloud<S> {
                 if verify_write {
                     let manifest = adapter.manifest.clone().ok_or(Error::Integrity)?;
                     adapter.verify_duplicate(&manifest, &data)?;
-                    self.test_contract()?;
+                    adapter.api.cloud.test_contract()?;
+                    if let Some((inventory, capture)) = audit {
+                        let event = adapter.api.upload_events(data[0], capture)?;
+                        return Ok(
+                            json!({"receipt":format!("{receipt:?}"),"inventory":inventory,"event":event,"duplicate":true}),
+                        );
+                    }
                 }
                 Ok(json!(format!("{receipt:?}")))
             }

@@ -32,7 +32,7 @@ def fixture():
     Path("target/big.json").write_text(data)
 
 
-def oracle(diagnostic=None):
+def oracle(diagnostic=None, factor=1):
     from pyicloud_ipd.services import photos
     root = Path(photos.__file__).resolve().parents[3]
     if subprocess.check_output(["git", "-C", root, "rev-parse", "HEAD"], text=True).strip() != REFERENCE:
@@ -48,7 +48,7 @@ def oracle(diagnostic=None):
         gc.callbacks.append(collect)
         if diagnostic == "manual":
             gc.disable()
-    for i in range(1100):
+    for i in range(1100*factor):
         data = page.replace("z0000", f"z{i:04}")
         if diagnostic:
             pauses.clear()
@@ -73,7 +73,7 @@ def oracle(diagnostic=None):
             if i>=100:
                 traces.append([used, gc_ns, after.ru_nivcsw-before.ru_nivcsw, after.ru_minflt-before.ru_minflt])
         digest.update(output.encode())
-        if i >= 100:
+        if i >= 100*factor:
             samples.append(elapsed)
     if diagnostic:
         gc.callbacks.remove(collect)
@@ -83,8 +83,8 @@ def oracle(diagnostic=None):
         return
     raw = samples.copy()
     samples.sort()
-    print(json.dumps(dict(digest=digest.hexdigest(), samples=raw, peak_KiB=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss, metrics=[samples[499], samples[949], samples[989],
-                                                             1e12/sum(samples), resource.getrusage(resource.RUSAGE_SELF).ru_maxrss])))
+    print(json.dumps(dict(digest=digest.hexdigest(), samples=raw, peak_KiB=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss, metrics=[samples[500*factor-1], samples[950*factor-1], samples[990*factor-1],
+                                                             factor*1e12/sum(samples), resource.getrusage(resource.RUSAGE_SELF).ru_maxrss])))
 
 
 def batch():
@@ -117,6 +117,8 @@ if __name__ == "__main__":
         batch()
     elif len(sys.argv)==3 and sys.argv[1]=="--diagnose" and sys.argv[2] in ("normal","manual"):
         oracle(sys.argv[2])
+    elif sys.argv[1:] == ["--oracle", "--paired"]:
+        oracle(factor=5)
     elif sys.argv[1:] == ["--oracle"]:
         oracle()
     else:

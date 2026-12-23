@@ -1,5 +1,6 @@
 """Recompute coverage from individual observations in the anchored preview."""
 import diagnostics
+import mobile_reports
 import hashlib
 import json
 import re
@@ -44,6 +45,11 @@ def qualify(rows,verbose=False,verify_diagnostics=False):
         validated=False
         if verify_diagnostics:
             group,key=row["group"],row["case"]
+            if group=="mobile_cli" and key in mobile_reports.REPORTS|{mobile_reports.IMAGE}:
+                mobile_reports.validate(row)
+                if key==mobile_reports.IMAGE:
+                    row.pop("jpeg")
+                validated=True
             if group=="options" and key=="--version.success":
                 require([row["reference"],row["candidate"]]==diagnostics.versions())
                 validated=True

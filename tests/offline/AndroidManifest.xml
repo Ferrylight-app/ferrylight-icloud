@@ -3,6 +3,8 @@
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
     <application android:allowBackup="false" android:usesCleartextTraffic="false" android:extractNativeLibs="true"
         android:label="Ferrylight Offline Check" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <service android:name=".Check$BaseMemory" android:process=":base" android:exported="false"/>
+        <service android:name=".Check$CurrentMemory" android:process=":current" android:exported="false"/>
         <activity android:name=".Check" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>

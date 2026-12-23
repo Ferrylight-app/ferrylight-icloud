@@ -36,6 +36,13 @@ def handle(handler, action, data):
             body["adp"]=True
             if fault=="frame":
                 body["frame"]="other"
+        elif action=="fixture/reauthenticate":
+            assert data["proof"]==proof and history[-2].endswith("account/relogin")
+            if fault=="reject-proof":
+                status=403
+            else:
+                current=os.urandom(24).hex()
+                body.update(token=current,expires=int(time.time())+600,trusted=True)
         elif action=="fixture/web":
             body["approved"]=fault!="denied"
         elif action=="fixture/send":
@@ -60,6 +67,9 @@ def handle(handler, action, data):
         assert current and cookie=="X-APPLE-WEBAUTH-TOKEN="+current
         if fault=="revoked":
             status=421
+        elif action.endswith("account/relogin"):
+            frame=os.urandom(12).hex()
+            body["frame"]=frame
         elif action.endswith("account/refresh"):
             current=os.urandom(24).hex()
             body.update(token=current,expires=int(time.time())+600)
@@ -132,7 +142,7 @@ def exercise(root,port):
         if kind=="login":
             return b"Fixture sign-in complete. Session saved in Secret Service.\n",b""
         if kind=="relogin":
-            return b"Fixture session refreshed.\n",b""
+            return b"Trusted fixture sign-in complete. New session saved in Secret Service.\n",b""
         raise AssertionError(kind)
     traces = []
     for positional in (False, True, "mobile", "aliases"):
@@ -148,7 +158,7 @@ def exercise(root,port):
                 args.insert(1,"--mobile")
             body = dict(region="cn",channel="sms",proof=proof,code="fixture-code",
                         approve=True,trust=True,resend=False,port=port)
-            result = subprocess.run(args,input=json.dumps(body).encode() if name=="login" else b"",
+            result = subprocess.run(args,input=json.dumps(body).encode() if name=="login" else proof.encode() if positional=="aliases" and name=="refresh" else b"",
                                     capture_output=True,timeout=10)
             if positional=="aliases" and name=="status" and not expected:
                 # A session alone is insufficient for a contract check.
@@ -173,7 +183,8 @@ def exercise(root,port):
             assert base[3]==alias[3] and base[3]
         elif step[0] in ("login","refresh"):
             kind="login" if step[0]=="login" else "relogin"
-            assert base[1:3]==(b"",b"") and alias==(base[0],*notice(kind),base[3])
+            transcript=base[3] if kind=="login" else (base[3][0].removesuffix("refresh")+"relogin","fixture/reauthenticate")
+            assert base[1:3]==(b"",b"") and alias==(base[0],*notice(kind),transcript)
         else:
             assert base==alias
     import mobile_positive as mobile
@@ -183,15 +194,23 @@ def exercise(root,port):
             history.clear()
             fault=""
             previous=current
-            payload=b"" if key=="relogin" else json.dumps(body).encode()
+            payload=proof.encode() if key=="relogin" else json.dumps(body).encode()
             proc,context=mobile.run(key,cli[0],args,cli[1:],payload)
             assert (proc.stdout,proc.stderr)==notice(key)
             if key=="relogin":
-                assert previous!=current and any(v.endswith("account/refresh") for v in history)
+                assert previous!=current and len(history)==2 and history[0].endswith("account/relogin")
+                assert history[1]=="fixture/reauthenticate"
             else:
                 assert history.count("fixture/finish")==1
             check("--auth-only")
             mobile.record(proc,context,session=key!="relogin",restore=key=="relogin")
+        for arg in (b"",b"x"*40,proof.encode(),proof.encode()+b"0"):
+            fault="reject-proof"
+            history.clear()
+            rejected=subprocess.run([cli[0],"--mobile","live-check","--relogin",*cli[1:]],input=arg,capture_output=True,timeout=10)
+            assert rejected.returncode==1 and not rejected.stdout and proof.encode() not in rejected.stderr
+            assert len(history)==(2 if arg==proof.encode() else 0)
+            check("--auth-only")
         check("--logout")
     history.clear()
     for bad in [["login","--test-ca","missing"], ["status","-u",profile], ["other",*cli[1:]], ["login",*cli[1:],"--logout"],

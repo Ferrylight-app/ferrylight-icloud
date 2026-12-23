@@ -22,13 +22,13 @@ def require(ok):
         raise ValueError("invalid cross-runtime evidence")
 
 
-def controls():
+def controls(factor=1):
     page = Path("target/big.json").read_bytes()
     require(hashlib.sha256(page).hexdigest() == TEMPLATE)
     h = hashlib.sha256()
-    for i in range(1100):
+    for i in range(1100*factor):
         h.update(page.replace(b"z0000", f"z{i:04}".encode()))
-    return dict(ping=hashlib.sha256(b"1"*1100).hexdigest(), echo=h.hexdigest())
+    return dict(ping=hashlib.sha256(b"1"*(1100*factor)).hexdigest(), echo=h.hexdigest())
 
 
 def order(i):
@@ -36,12 +36,12 @@ def order(i):
     return keys if i % 2 == 0 else keys[::-1]
 
 
-def metrics(row):
+def metrics(row,factor=1):
     raw = row["samples"]
-    require(len(raw)==1000 and all(type(x) is int and x>0 for x in raw))
+    require(len(raw)==1000*factor and all(type(x) is int and x>0 for x in raw))
     require(type(row["peak_KiB"]) is int and row["peak_KiB"]>0)
     ordered=sorted(raw)
-    return [ordered[499],ordered[949],ordered[989],1e12/sum(raw),row["peak_KiB"]]
+    return [ordered[500*factor-1],ordered[950*factor-1],ordered[990*factor-1],factor*1e12/sum(raw),row["peak_KiB"]]
 
 
 def instability(runs):
@@ -65,13 +65,16 @@ def audit(data):
     require(int(paired.choose(info["before"],info["after"]))==info["cpu"])
     Path("target").mkdir(exist_ok=True)
     fixture()
-    digests=controls()
-    for i, batch in enumerate(data["runs"]):
-        require([r["name"] for r in batch]==order(i))
-        for row in batch:
-            require(row["digest"]==digests.get(row["name"],EXPECTED))
-            require(row["metrics"]==metrics(row))
-    noisy=instability(data["runs"])
+    noisy=[]
+    for group,factor,expected in [("runs",1,EXPECTED),("sustained",5,paired.EXPECTED)]:
+        digests=controls(factor)
+        require(len(data[group])==6)
+        for i,batch in enumerate(data[group]):
+            require([r["name"] for r in batch]==order(i))
+            for row in batch:
+                require(row["digest"]==digests.get(row["name"],expected))
+                require(row["metrics"]==metrics(row,factor))
+        noisy.extend((group,*issue) for issue in instability(data[group]))
     if noisy:
         print("Inconclusive cross-runtime CV (%)",noisy)
         return ["four_runtimes"]
@@ -178,16 +181,18 @@ def main():
               files={f:hashlib.sha256((directory/f).read_bytes()).hexdigest() for f in FILES},
               java=subprocess.check_output(["java","--version"],text=True).splitlines()[0],
               python=sys.version.split()[0])
-    for i in range(6):
-        batch=[]
-        data["runs"].append(batch)
-        for key in order(i):
-            require(os.sched_getaffinity(0)=={info["cpu"]})
-            row=json.loads(subprocess.check_output(commands[key],timeout=150))
-            row["name"]=key
-            row["metrics"]=metrics(row)
-            batch.append(row)
-            Path("target/cross/runtime.json").write_text(json.dumps(data,separators=(",",":")))
+    data["sustained"]=[]
+    for group,factor in [("runs",1),("sustained",5)]:
+        for i in range(6):
+            batch=[]
+            data[group].append(batch)
+            for key in order(i):
+                require(os.sched_getaffinity(0)=={info["cpu"]})
+                row=json.loads(subprocess.check_output(commands[key]+(["--paired"] if factor==5 else []),timeout=150))
+                row["name"]=key
+                row["metrics"]=metrics(row,factor)
+                batch.append(row)
+                Path("target/cross/runtime.json").write_text(json.dumps(data,separators=(",",":")))
     audit(data)
     ffi_cost(java,info["cpu"])
     jitter.run(Path("target/cross/diagnostics.json"))

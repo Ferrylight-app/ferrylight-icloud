@@ -89,7 +89,10 @@ class Handler(BaseHTTPRequestHandler):
         if mode=="zone-timeout":
             self.close_connection=True
             return
-        if mode in ("ok","operations","media-bad","media-short","media-redirect") and op=="records/lookup" and "records" in data and (
+        if mode in ("operations","wire") and data.get("phase") in ("inventory","checkpoint","publication","removal"):
+            assert db=="private" and data["zoneID"]==zone
+            out=operations.inventory(data,zone)
+        elif mode in ("ok","operations","media-bad","media-short","media-redirect") and op=="records/lookup" and "records" in data and (
                 data["records"][0]["recordName"] in ("a","master-a")):
             out=media_wire.lookup(data,mode,server.server_port,signature)
         elif mode=="operations" and op!="zones/list" and not (op=="records/query" and "query" in data):
@@ -398,13 +401,13 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
     print("PASS scoped offline queue, killed delta recovery and exact cursor replay")
     mode="wire"
     wire.compare(run)
-    assert mobile("live-check","--albums")==run("--list-albums")
+    assert json.loads(mobile("live-check","--albums"))["names"]==json.loads(run("--list-albums"))
     if mobile_positive.active():
         calls.clear()
         proc,context=mobile_positive.run("albums",sys.argv[1],["live-check","--albums"],
                                          ["-u",owner,"--test-ca",str(root/"ca")])
         restored=mobile_positive.restored(calls)
-        assert proc.stdout.decode()==run("--list-albums")
+        assert json.loads(proc.stdout)["names"]==json.loads(run("--list-albums"))
         mobile_positive.record(proc,context,restore=restored)
     run("--library","not-here","--crawl",code=1)
     mode="zone-timeout"

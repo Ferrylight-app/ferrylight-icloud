@@ -71,15 +71,21 @@ def evaluate(series,number):
 
 def audit(data,revision,abi):
     require(re.fullmatch("[a-f0-9]{40}",revision) and abi in ("arm64-v8a","x86_64"))
-    require(set(data)=={"base","revision","version","abi","warmup","samples","series","peakKiB"})
+    require(set(data)=={"base","revision","version","abi","warmup","samples","series","peakKiB","memory"})
     require(all(type(data[k]) is int for k in ("version","warmup","samples")))
-    require(data["base"]==BASE and data["revision"]==revision and data["version"]==1 and data["abi"]==abi)
+    require(data["base"]==BASE and data["revision"]==revision and data["version"]==2 and data["abi"]==abi)
     require(data["warmup"]==50 and data["samples"]==200 and type(data["peakKiB"]) is int and data["peakKiB"]>0)
     require(type(data["series"]) is list and len(data["series"])==3)
+    memory=data["memory"]
+    require(type(memory) is dict and set(memory)=={"A","B"})
+    for record in memory.values():
+        require(type(record) is dict and set(record)=={"beforeKiB","peakKiB","calls"})
+        require(all(type(v) is int for v in record.values()))
+        require(record["calls"]==250 and 0<record["beforeKiB"]<=record["peakKiB"])
     results=[evaluate(row,i) for i,row in enumerate(data["series"])]
     states=[x["status"] for x in results]
     status="inconclusive" if "inconclusive" in states else "regression" if "regression" in states else "pass"
-    return dict(status=status,revision=revision,abi=abi,shared_peak_KiB=data["peakKiB"],series=results)
+    return dict(status=status,revision=revision,abi=abi,shared_peak_KiB=data["peakKiB"],isolated=memory,series=results)
 
 
 if __name__=="__main__":

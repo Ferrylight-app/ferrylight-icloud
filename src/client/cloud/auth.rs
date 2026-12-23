@@ -156,6 +156,47 @@ impl Cloud<Vault> {
         persist(&vault, &format!("https://localhost:{}", input.port), &done)
     }
 
+    /// Exchange an existing fixture session for a one-use trusted login challenge.
+    /// No access cookie is sent to the new sign-in endpoint.
+    pub fn test_relogin(&mut self, proof: &[u8]) -> Result<(), Error> {
+        if self.ca.is_none() || self.client.owner != OWNER {
+            return Err(Error::Denied);
+        }
+        if proof.len() != 40 || !proof.iter().all(u8::is_ascii_hexdigit) {
+            return Err(Error::Invalid);
+        }
+        let step = self.post("private", "account/relogin", json!({}))?;
+        let prior = self.client.session.as_ref().ok_or(Error::Expired)?;
+        let port = prior
+            .origin
+            .strip_prefix("https://localhost:")
+            .ok_or(Error::Scope)?
+            .parse::<u16>()
+            .map_err(|_| Error::Invalid)?;
+        if step["owner"] != OWNER || port < 1024 {
+            return Err(Error::Scope);
+        }
+        let frame = text(&step["frame"])?;
+        let mut api = Cloud::open(
+            Bootstrap(port),
+            OWNER,
+            self.ca.clone(),
+            Cancellation::default(),
+        )?;
+        let (code, data) = api.step(
+            "reauthenticate",
+            Some(frame),
+            json!({"proof":std::str::from_utf8(proof).map_err(|_|Error::Invalid)?}),
+        )?;
+        library::status(code.into())?;
+        if code != 200 || data["token"] == prior.token || data["trusted"] != true {
+            return Err(Error::Denied);
+        }
+        persist(&self.client.store, &prior.origin, &data)?;
+        self.client.session = None;
+        Ok(())
+    }
+
     /// Discard local credentials when a rotation cannot be verified.
     pub fn test_refresh(&mut self) -> Result<(), Error> {
         if self.ca.is_none() || self.client.owner != OWNER {

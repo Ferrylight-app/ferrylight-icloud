@@ -32,6 +32,8 @@ use filter::{matches_name, timestamp};
 struct Options {
     contract: bool,
     verify_write: bool,
+    inventory: bool,
+    reauthenticate: bool,
     request: Option<Vec<u8>>,
     fixture: Option<&'static str>,
     values: BTreeMap<String, String>,
@@ -281,6 +283,8 @@ fn parse(args: Vec<String>) -> Result<Options, ()> {
         request: None,
         contract: false,
         verify_write: false,
+        inventory: false,
+        reauthenticate: false,
         excludes,
         albums,
         downloads,
@@ -318,6 +322,15 @@ fn run(o: Options) -> Result<(), Error> {
     } else {
         None
     };
+    if o.reauthenticate {
+        use std::io::Read;
+        let mut proof = Vec::new();
+        std::io::stdin()
+            .take(41)
+            .read_to_end(&mut proof)
+            .map_err(|_| Error::Io)?;
+        return cloud.test_relogin(&proof);
+    }
     if has("--test-refresh") {
         return cloud.test_refresh();
     }
@@ -353,7 +366,10 @@ fn run(o: Options) -> Result<(), Error> {
         } else {
             cloud.test_operation(&bytes, root)?
         };
-        if let Some(report) = contract {
+        if o.inventory {
+            let stats = cloud.test_operation(br#"{"op":"inventory"}"#, None)?;
+            println!("{}", serde_json::json!({"groups":answer,"inventory":stats}));
+        } else if let Some(report) = contract {
             println!("{report}")
         } else {
             println!("{answer}")
@@ -448,7 +464,13 @@ fn run(o: Options) -> Result<(), Error> {
         return Ok(());
     }
     if has("--list-albums") {
-        println!("{}", cloud.album_names(zone)?);
+        let names = cloud.album_names(zone)?;
+        if o.inventory {
+            let stats = cloud.test_operation(br#"{"op":"inventory"}"#, None)?;
+            println!("{}", serde_json::json!({"names":names,"inventory":stats}));
+        } else {
+            println!("{names}");
+        }
         return Ok(());
     }
     if has("--crawl") {
@@ -586,8 +608,13 @@ fn mobile_fixture(args: &[String]) -> Result<Options, ()> {
     }
     let mut suffix = args[args.len() - 4..].to_vec();
     let payload = match prefix {
-        ["session", "login" | "status" | "refresh" | "logout"]
-        | ["live-check", "--storage" | "--albums" | "--people"] => return command(args.to_vec()),
+        ["session", "login" | "status" | "refresh" | "logout"] => return command(args.to_vec()),
+        ["live-check", "--storage"] => serde_json::json!({"op":"quota"}),
+        ["live-check", "--albums" | "--people"] => {
+            let mut opts = command(args.to_vec())?;
+            opts.inventory = true;
+            return Ok(opts);
+        }
         ["login", profile] if profile == user => {
             return command(
                 ["session".into(), "login".into()]
@@ -597,12 +624,14 @@ fn mobile_fixture(args: &[String]) -> Result<Options, ()> {
             )
         }
         ["live-check", "--relogin"] => {
-            return command(
+            let mut opts = command(
                 ["session".into(), "refresh".into()]
                     .into_iter()
                     .chain(suffix)
                     .collect(),
-            )
+            )?;
+            opts.reauthenticate = true;
+            return Ok(opts);
         }
         ["live-check"] => {
             suffix.push("--list-libraries".into());
@@ -643,9 +672,14 @@ fn mobile_fixture(args: &[String]) -> Result<Options, ()> {
         }
         _ => return Err(()),
     };
-    if prefix.iter().skip(2).take(prefix.len() - 3).any(|s| {
-        s.starts_with('-') || s.is_empty() || s.len() > 255 || s.chars().any(char::is_control)
-    }) {
+    if prefix
+        .iter()
+        .skip(2)
+        .take(prefix.len().saturating_sub(3))
+        .any(|s| {
+            s.starts_with('-') || s.is_empty() || s.len() > 255 || s.chars().any(char::is_control)
+        })
+    {
         return Err(());
     }
     suffix.push("--test-operation".into());
@@ -677,7 +711,7 @@ fn mobile(args: &[String]) -> ExitCode {
     };
     match words.as_slice() {
         ["--help"] => {
-            println!("{usage}\n--write-big-video is a separate generator script option. Use contract-check --session PROFILE --upload DIR for synthetic MP4 files.\nFor local HTTPS append -u PROFILE --test-ca PATH. Use a disposable vault.\nSession actions: login, status, refresh, logout. contract-check reads a snapshot and verifies a thumbnail before optional upload.\nAppend --confirm-write before the profile for album creation, album membership or uploads.\nUpload names are supplied as a JSON names array on stdin.\nNoninteractive compatibility mode. Interactive login and changes to live libraries are unavailable.\n{HELP}");
+            println!("{usage}\n--write-big-video is a separate generator script option. Use contract-check --session PROFILE --upload DIR for synthetic MP4 files.\nFor local HTTPS append -u PROFILE --test-ca PATH. Use a disposable vault.\nSession actions: login, status, refresh, logout. contract-check reads a snapshot and verifies a thumbnail before optional upload.\nAppend --confirm-write before the profile for album creation, album membership or uploads.\nTrusted fixture relogin expects a fresh synthetic proof on stdin.\nUpload names are supplied as a JSON names array on stdin.\nNoninteractive compatibility mode. Interactive login and changes to live libraries are unavailable.\n{HELP}");
             ExitCode::SUCCESS
         }
         ["session","login"] => failure(1,"Session login failed; previous stored snapshot retained. Stop sources before recovery."),
@@ -758,7 +792,7 @@ fn main() -> ExitCode {
             Ok(()) => {
                 if let Some(action) = session_notice {
                     if action == "refresh" {
-                        println!("Fixture session refreshed.");
+                        println!("Trusted fixture sign-in complete. New session saved in Secret Service.");
                     } else {
                         println!("Fixture sign-in complete. Session saved in Secret Service.");
                         if action == "session" {

@@ -1,0 +1,47 @@
+{
+  "event": {
+    "capture": 1700000000,
+    "deleted": true,
+    "kind": "image",
+    "location": true,
+    "size": 9
+  },
+  "folder": "folder",
+  "inventory": {
+    "albums": [
+      {
+        "parent": false,
+        "type": 1
+      }
+    ],
+    "assets": 1,
+    "dated": 1,
+    "indexed": 1,
+    "linked": 1,
+    "masters": 1,
+    "outside": 0,
+    "relations": 0
+  },
+  "membership": {
+    "added": 2,
+    "requested": 2
+  },
+  "quota": {
+    "capacity": 100,
+    "members": 0,
+    "overQuota": false,
+    "regionsChecked": 2,
+    "used": 42
+  },
+  "title": "Summer",
+  "walk": {
+    "duplicates": 2,
+    "heic": 0,
+    "images": 3,
+    "indexed": 3,
+    "live": 0,
+    "missingFingerprint": 3,
+    "pages": 6,
+    "videos": 0
+  }
+}

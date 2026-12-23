@@ -80,7 +80,7 @@ class Evidence(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             log = root/"platform.log"
-            data=dict(version=1,revision=self.identity["sha"],base=gate.BASE,abi="x86_64",warmup=50,samples=200,
+            data=dict(version=2,memory={k:dict(beforeKiB=90,peakKiB=100,calls=250) for k in "AB"},revision=self.identity["sha"],base=gate.BASE,abi="x86_64",warmup=50,samples=200,
                       peakKiB=100,series=[[["B" if i>=12 and (i//2+s+i)%2 else "A",[1000]*200]
                                            for i in range(36)] for s in range(3)])
             (root/"device.json").write_bytes(gate.encode(data))
@@ -523,6 +523,15 @@ class Evidence(unittest.TestCase):
             if row["group"]=="options" and key=="--version.success":
                 row["reference"],row["candidate"]=diagnostics.versions()
             if row["group"]=="mobile_cli":
+                import mobile_reports as m
+                if key in m.REPORTS:
+                    row["candidate"]=m.expected(key)
+                    row["reference"]=dict(row["candidate"],out="e"*64)
+                elif key==m.IMAGE:
+                    from test_mobile_reports import synthetic
+                    row["jpeg"]=synthetic()
+                    row["reference"]=m.jpeg(4761)
+                    row["candidate"]=m.image(row["jpeg"])
                 gold[key]=(argv,row["reference"],left)
         with tempfile.TemporaryDirectory() as work, patch.object(parity,"mobile_reference",return_value=gold):
             root=Path(work)
@@ -563,6 +572,15 @@ class Evidence(unittest.TestCase):
         for identity in ("sha","run","attempt","repository"):
             with self.assertRaises(ValueError):
                 self.verify(identity={**self.identity,identity:"stale"})
+
+    def test_fixed_sample_size(self):
+        row={"samples":list(range(1,5001)),"peak_KiB":100}
+        self.assertEqual(gate.compare.metrics(row,5)[:3],[2500,4750,4950])
+        with self.assertRaises(ValueError):
+            gate.compare.metrics(row)
+        row["samples"].pop()
+        with self.assertRaises(ValueError):
+            gate.compare.metrics(row,5)
 
     def test_cross_noise_and_trace(self):
         runs=[[dict(name=name,metrics=[1]*5) for name in gate.compare.ORDER] for _ in range(6)]

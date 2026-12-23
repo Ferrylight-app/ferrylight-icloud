@@ -30,7 +30,7 @@ def cases():
             for kind,args in zip(("success","error"),pair,strict=True)}
 
 
-def invoke(command,args,restrict=None):
+def invoke(command,args,restrict=None,proof=None):
     with tempfile.TemporaryDirectory() as work:
         root=Path(work)
         (root/"empty").mkdir()
@@ -53,6 +53,12 @@ def invoke(command,args,restrict=None):
             assert int((root/"sample"/"capture-epoch").read_text())==int(stamp.timestamp())-86400
             assert sorted(x.name for x in (root/"sample").iterdir())==["capture-epoch",name]
             raw=(root/"sample"/name).read_bytes()
+            if proof is not None:
+                import base64
+                from mobile_contract import decode_tiles
+                decode_tiles(raw)
+                proof.update(bytes=(root/"sample"/name).stat().st_size,created=int(stamp.timestamp()),
+                             epoch=int((root/"sample"/"capture-epoch").read_text()),data=base64.b64encode(raw).decode())
             # Compare container size and dimensions as well as EXIF presence.
             marker=raw.index(b"\xff\xc0")
             effects=["capture-epoch",-86400,"jpeg",len(raw),raw[marker+5:marker+9].hex(),b"Exif\0\0" in raw]
@@ -65,11 +71,13 @@ def check(binary):
     assert golden["source"]==MOBILE and golden["commands"]==cases()
     for key,args in cases().items():
         trial=invocation(["--mobile",*args],"offline-media")
-        value=invoke([str(Path(binary).resolve()),"--mobile"],args)
+        proof={}
+        value=invoke([str(Path(binary).resolve()),"--mobile"],args,proof=proof)
+        assert bool(proof)==(key=="fixtures.success")
         if key in json.loads(Path("tests/mobile_positive.json").read_bytes())["rows"]:
             # Retain the old refusal as an additional independent, mandatory check.
             assert value==golden["results"][key] and value["code"]!=0,key
             continue
-        save(dict(group="mobile_cli",case=key,source=MOBILE,reference=golden["results"][key],candidate=value),golden["runs"][key],trial)
+        save(dict(group="mobile_cli",case=key,source=MOBILE,reference=golden["results"][key],candidate=value,**({"jpeg":proof} if proof else {})),golden["runs"][key],trial)
         if key.endswith(".error"):
             assert value["code"]!=0
