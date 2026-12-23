@@ -213,6 +213,8 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
     serve("localhost")
     mode="auth-wire"
     auth_wire.exercise(root,server.server_port)
+    import automation_wire
+    automation_wire.exercise(root,server.server_port)
     mode="operations"
     operations.exercise(root,owner,canary)
     mode="ok"

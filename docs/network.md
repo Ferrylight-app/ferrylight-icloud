@@ -208,3 +208,32 @@ pass. An error stops the batch and leaves earlier completed downloads intact. Af
 failure, rerun the same arguments. Verified existing files need no media request. Linux termination
 or interrupt cancels a batch with status 130. The command provides no cross-owner transaction.
 Run `python3 -B tests/batch.py target/debug/ferrylight-fetch` after building the CLI.
+
+### Routed outputs and companions
+
+Gateway paths can be routed to existing private directories with `--video-directory`,
+`--screenshot-directory` and `--live-photo-directory`. The screenshot override takes priority over
+video. Each output gets the same account and library ownership checks. Conflicting skip switches
+fail before requesting a page. An explicit `--temp-suffix` selects resumable downloads with
+`.part`, `.tmp`, `.partial` or `.download`. A checkpoint includes a scoped resource digest.
+`--xmp-sidecar` writes a verified companion beside each main rendition, including on restart
+when the original already exists. `--xmp-sidecar-only` skips media and Live companion requests.
+A locally modified sidecar is preserved and the command fails. Paths remain flat and use safe IDs.
+
+### Local automation fixture
+
+Run `bash ci/keyring.sh target/debug/ferrylight-cloud` for the integrated test. The Python 3
+[adapter](../clients/automation.py) requires a disposable vault, the test CA and an explicit
+path to the Rust CLI. It accepts a bounded stdin fixture with a loopback port, synthetic proof
+and explicit device or SMS channel. The fixture never selects SMS automatically. The flag
+`--mfa-no-auto-push` refuses device initiation in this adapter. Web UI selections provide a
+single localhost approval or cancellation with a 30 second window and optional status endpoint.
+They cannot collect passwords or MFA codes. Do not use shared hosts or real credentials.
+
+An expired challenge can invoke a trusted absolute hook owned by the caller with owner-only
+permissions and a two-second timeout. The hook runs with the caller's OS privileges, a minimal
+environment and no diagnostic forwarding. It is not a sandbox. SMTP is restricted to literal
+loopback and example.invalid addresses. TLS uses the supplied test CA unless explicitly disabled.
+No SMTP credentials are accepted. This fixture covers expiry, rejected STARTTLS, a local mail
+sink, denial, cancellation, hook timeouts and recovery. It does not implement a production
+password manager, SMTP authentication, general web account management or unattended login.

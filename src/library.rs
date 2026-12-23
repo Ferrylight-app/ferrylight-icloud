@@ -105,6 +105,13 @@ impl Catalog {
         self.items.get(id)?["kind"].as_str()
     }
 
+    /// The provider encodes the screenshot subtype as either an integer or a decimal string.
+    pub fn is_screenshot(&self, id: &str) -> Result<bool, Error> {
+        let subtype =
+            &self.items.get(id).ok_or(Error::Missing)?["asset"]["assetSubtypeV2"]["value"];
+        Ok(subtype == 3 || subtype == "3")
+    }
+
     pub fn in_collection(&self, id: &str, collection: &str) -> Result<bool, Error> {
         crate::metadata::matches(
             &self.items.get(id).ok_or(Error::Missing)?["asset"],

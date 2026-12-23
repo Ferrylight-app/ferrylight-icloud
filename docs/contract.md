@@ -30,8 +30,8 @@ retention | age, delete list, downloaded variants | dry run, unique matches, lim
 cleanup | complete scans, ownership, recently deleted | baseline, quarantine or remove verified files | filtered or incomplete scans preserve data | run report | [Stateful loopback HTTPS and installed CLI](../tests/operations.py) | Revalidate the synthetic protocol on each SHA and attempt
 offline | cached library, queued work, reconnect | resume per account without double writes | conflict, invalid cache, lost connectivity | run report | [Synthetic HTTPS and restart evidence](../tests/cloud.py) | Revalidate on each SHA and attempt
 mobile_cli | session login, storage, albums, people, upload, write probes | scoped output, explicit mutation opt-in | bad args fail before IO | pending | [Session commands](../tests/auth_wire.py), [storage, people and writes](../tests/operations.py) and [replay](../tests/replay.rs) | Mobile command compatibility
-options | global and per-user options, repeated groups | parity of defaults, conflicts, stdout, stderr, status | reject invalid combinations before IO | pending | [Two profiles](../tests/batch.py), [76 safe refusals](../tests/unsupported.py), [26 parser statuses](../tests/cli_reference.py) and [16 behavioral cases](../tests/behavior.py) | Complete option combinations and output parity
-automation | watch, threads, progress, SMTP, scripts, web UI | bounded workers, explicit notifications | cancellation, interval, provider errors | pending | [Watch cancellation and restart](../tests/network.py) | Progress reporting, SMTP, scripts and UI
+options | global and per-user options, repeated groups | parity of defaults, conflicts, stdout, stderr, status | reject invalid combinations before IO | pending | [Two profiles](../tests/batch.py), [66 native refusals](../tests/unsupported.py), [26 parser statuses](../tests/cli_reference.py) and [16 behavioral cases](../tests/behavior.py) | Complete option combinations and output parity
+automation | watch, threads, progress, SMTP, scripts, web UI | bounded workers, explicit notifications | cancellation, interval, provider errors | pending | [Watch](../tests/network.py) and [loopback automation](../tests/automation_wire.py) | Authenticated notifications, provider behavior and progress
 isolation | two accounts with overlapping IDs and zones | isolate caches, credentials, temp files and retries | refuse cross-owner access | run report | [Reject wrong session and foreign catalog](../tests/client.rs) | Revalidate on each SHA and attempt
 redaction | sentinel secrets in headers, payloads, paths, errors | no leaks in logs, reports or artifacts | fail closed on unknown error | run report | [Sentinel on errors and reflected JSON](../tests/network.py) | Check both streams and archive contents on each attempt
 paths | absolute, traversal, symlinks, device names | writes under chosen root only | reject escaping or racing links | run report | [Private stable root, no replacement](../tests/transfer.rs) | Revalidate on each SHA and attempt
@@ -39,8 +39,8 @@ redirects | allowed hosts, redirects, DNS, credentials | HTTPS allowlist, strip 
 resources | hostile pages, bodies, retries, deadlines | cap bytes, depth, concurrency and backoff | cancel promptly, no partial success | run report | [Executable evidence](../tests/limits.rs) | Revalidate on each SHA and attempt
 integrity | injected crash at every write boundary | previous data or verified complete commit | rollback and idempotent restart | run report | [Hash and exclusive publication](../tests/transfer.rs) | Revalidate on each SHA and attempt
 fuzz | malformed JSON, cursors, CLI, metadata | bounded property and fuzz runs | no crash or secret echo | run report | [Executable evidence](../ci/fuzz.rs) | Revalidate on each SHA and attempt
-security | dependency and secret scans, reviewed findings | zero open high or critical issues and leaks | block on missing report | pending | [Local dependency and secret scans](../ci/secrets.sh) | Independent high and critical review
-platform | isolated JVM, Android ABIs, emulator, WebView, Chromium | parity, disabled by default, offline restart, clear, CORS | fallback and denied external access | pending | [Standalone emulator and web consumers](../ci/platform.sh) | Device and bridge comparison after hosted smoke tests
+security | dependency and secret scans, reviewed findings | zero open high or critical issues and leaks | block on missing report | pending | [Scan validation](../ci/security.py) | Independent high and critical review
+platform | isolated JVM, Android ABIs, emulator, WebView, Chromium | parity, disabled by default, offline restart, clear, CORS | fallback and denied external access | run report | [Emulator](../ci/platform.sh) and [UniFFI](../ci/binding/build.sh) | Require both JVM and emulator direct calls on the same SHA
 performance | release Rust, UniFFI, Kotlin, upstream on identical large libraries | p50/p95/p99, throughput, peak RSS, FFI overhead | block confirmed regressions over 10% | pending | [Paired release builds with A/A controls](../tests/paired.py) | Stable control, JVM and device budgets
 package | locked source package, clean install, SDK client | verify checksums and smoke test from archive | no publication on mismatch | run report | [Clean local installation and smoke tests](../ci/package.sh) | Revalidate on each SHA and attempt
 
@@ -177,3 +177,28 @@ device-kit. The emulator-result artifact contains the APK hash and anonymous rec
 result must be collected separately. Neither the assembly of an arm64 library nor an emulator
 result demonstrates a physical-device run. The separate Keystore and browser fixtures are
 never packaged in this APK. Do not send device logs or photos.
+
+### Standalone bridge and security evidence
+
+The [binding](../ci/binding/build.sh) is a test-only cdylib built from this checkout. Kotlin bindings
+are generated from its UniFFI metadata. The independent public Kotlin projection and direct Rust
+calls must match all twelve fixture results on both the JVM and the x86_64 emulator. A separate
+JVM starts without the native library. Tests cover disabled selection and injected runtime and
+linker failures, and require a successful direct native call in the enabled process. A failure
+cannot pass solely by falling back. Both Android libraries are built. No private client is
+linked, and app selection remains outside this repository. No arm64 execution is inferred.
+
+The comparison job downloads checksummed binaries from separate build jobs. It interleaves six
+processes per implementation, 100 warmups and 1000 timed projections per process on the same
+128-item input. The icloudpd adapter uses its PhotoAsset versions with public normalization.
+Each full output stream must match a fixed SHA-256. Echo and ping are controls for copying and
+binding overhead. Retain every raw sample. These descriptive comparisons do not supply historical
+budgets for the four implementations. The three-series A/A and A/B gate still applies independently.
+
+The security job scans the full checked-out Git history, checks the shipped Cargo dependency
+graph with cargo-deny, and runs CodeQL without uploading code or findings to Code Scanning.
+The CodeQL buildless Java analysis omits the Kotlin test harness. The Rust package has no
+Kotlin runtime dependency. CI-only JVM tooling is checksum-pinned. No dashboard state is
+treated as a successful scan. Reject missing languages, failed invocations, high or critical
+results, errors, incomplete dependency summaries and leaks. Only report digests and non-sensitive
+counts are archived. The independent assessment of unresolved findings remains separate.

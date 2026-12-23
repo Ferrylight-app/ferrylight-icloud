@@ -31,16 +31,21 @@ def sarif(report):
     require(report["version"] == "2.1.0")
     run, = report["runs"]
     driver = run["tool"]["driver"]
-    require(driver["name"] == "CodeQL" and driver["rules"])
+    require(driver["name"] == "CodeQL")
+    groups = [driver, *run["tool"].get("extensions", [])]
+    definitions = [r for g in groups for r in g.get("rules", [])]
+    require(definitions)
     for inv in run.get("invocations", []):
         require(inv["executionSuccessful"] is True)
         require(not any(row.get("level") == "error" for row in inv.get("toolExecutionNotifications", [])))
-    rules = {rule["id"]: rule for rule in driver["rules"]}
-    require(len(rules) == len(driver["rules"]))
+    rules = {rule["id"]: rule for rule in definitions}
+    require(len(rules) == len(definitions))
     for hit in run["results"]:
         rule = rules[hit["ruleId"]]
         props = rule.get("properties", {})
         score = float(props.get("security-severity", 0))
+        if re.fullmatch(r"[a-zA-Z0-9._/-]+", hit["ruleId"]):
+            print("rule", hit["ruleId"], score)
         require(math.isfinite(score) and 0 <= score < 7)
         require(hit.get("level", rule.get("defaultConfiguration", {}).get("level")) != "error")
         require(not ("security" in props.get("tags", []) and "security-severity" not in props))
@@ -51,7 +56,8 @@ def collect(root):
     reports = {}
     for path in (root / "sarif").glob("*.sarif"):
         name = path.stem
-        require(name not in reports)
+        require(name in LANGUAGES and name not in reports)
+        print("Checking", name)
         reports[name] = dict(sha256=sha(path), **sarif(json.loads(path.read_bytes())))
     scan = root / "leaks.json"
     leaks = json.loads(scan.read_bytes())

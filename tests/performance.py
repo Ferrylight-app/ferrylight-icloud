@@ -54,8 +54,9 @@ def oracle():
         digest.update(output.encode())
         if i >= 100:
             samples.append(elapsed)
+    raw = samples.copy()
     samples.sort()
-    print(json.dumps(dict(digest=digest.hexdigest(), metrics=[samples[499], samples[949], samples[989],
+    print(json.dumps(dict(digest=digest.hexdigest(), samples=raw, peak_KiB=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss, metrics=[samples[499], samples[949], samples[989],
                                                              1e12/sum(samples), resource.getrusage(resource.RUSAGE_SELF).ru_maxrss])))
 
 

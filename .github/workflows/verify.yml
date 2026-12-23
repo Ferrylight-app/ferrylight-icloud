@@ -118,6 +118,7 @@ jobs:
           retention-days: 7
   platform:
     outputs:
+      bindings: ${{ steps.bundle.outputs.bindings }}
       digest: ${{ steps.seal.outputs.digest }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -150,6 +151,62 @@ jobs:
         with:
           name: emulator-result-${{ env.EXPECTED_SHA }}-${{ github.run_attempt }}
           path: target/emulator.json
+          if-no-files-found: error
+          retention-days: 7
+      - id: bundle
+        run: |
+          mkdir target/comparison
+          cp target/binding/{host.jar,libprojection_probe.so} target/binding/jvm/{kotlin-stdlib,json,jna}.jar target/comparison/
+          cd target/comparison
+          git rev-parse HEAD > REVISION
+          sha256sum REVISION *.jar *.so > SHA256SUMS
+          echo "bindings=$(sha256sum SHA256SUMS | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: bindings-${{ env.EXPECTED_SHA }}-${{ github.run_attempt }}
+          path: target/comparison/
+          if-no-files-found: error
+          retention-days: 7
+  cross:
+    needs: [platform, build-timers]
+    outputs:
+      digest: ${{ steps.seal.outputs.digest }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: bindings-${{ env.EXPECTED_SHA }}-${{ github.run_attempt }}
+          path: target/comparison
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: timers-${{ env.EXPECTED_SHA }}-${{ github.run_attempt }}
+          path: target/timers
+      - name: Verify and compare all projections on a separate runner
+        env:
+          TIMERS: ${{ needs.build-timers.outputs.digest }}
+          BINDINGS: ${{ needs.platform.outputs.bindings }}
+        run: |
+          echo "$TIMERS  target/timers/SHA256SUMS" | sha256sum -c -
+          echo "$BINDINGS  target/comparison/SHA256SUMS" | sha256sum -c -
+          (cd target/timers && sha256sum -c SHA256SUMS)
+          (cd target/comparison && sha256sum -c SHA256SUMS)
+          test "$(sed -n '2p' target/timers/revisions.txt)" = "$EXPECTED_SHA"
+          test "$(cat target/comparison/REVISION)" = "$EXPECTED_SHA"
+          install -m 700 target/timers/candidate target/comparison/
+          mkdir target/cross
+          bash ci/reference.sh compare
+      - id: seal
+        run: python3 -B ci/gate.py record cross target/cross
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: cross-${{ env.EXPECTED_SHA }}-${{ github.run_attempt }}
+          path: target/cross/
           if-no-files-found: error
           retention-days: 7
   security:
@@ -192,7 +249,7 @@ jobs:
           retention-days: 7
   release-contract:
     if: always()
-    needs: [preview, performance, platform, security]
+    needs: [preview, performance, platform, security, cross]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

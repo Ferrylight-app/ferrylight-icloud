@@ -1,0 +1,93 @@
+"""Public normalized projection. Keep every process and every sample, even on a noisy runner."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import statistics
+import subprocess
+import sys
+
+sys.path.insert(0, str(Path("tests").resolve()))
+import paired
+from performance import EXPECTED, REFERENCE, TEMPLATE, fixture
+
+ORDER = ["rust", "kotlin", "binding", "icloudpd", "echo", "ping"]
+FILES = ["candidate","libprojection_probe.so","host.jar","kotlin-stdlib.jar","json.jar","jna.jar"]
+
+
+def require(ok):
+    if not ok:
+        raise ValueError("invalid cross-runtime evidence")
+
+
+def controls():
+    page = Path("target/big.json").read_bytes()
+    require(hashlib.sha256(page).hexdigest() == TEMPLATE)
+    h = hashlib.sha256()
+    for i in range(1100):
+        h.update(page.replace(b"z0000", f"z{i:04}".encode()))
+    return dict(ping=hashlib.sha256(b"1"*1100).hexdigest(), echo=h.hexdigest())
+
+
+def order(i):
+    keys = ORDER[i:] + ORDER[:i]
+    return keys if i % 2 == 0 else keys[::-1]
+
+
+def metrics(row):
+    raw = row["samples"]
+    require(len(raw)==1000 and all(type(x) is int and x>0 for x in raw))
+    require(type(row["peak_KiB"]) is int and row["peak_KiB"]>0)
+    ordered=sorted(raw)
+    return [ordered[499],ordered[949],ordered[989],1e12/sum(raw),row["peak_KiB"]]
+
+
+def audit(data):
+    require(data["reference"] == REFERENCE and data["template"] == TEMPLATE)
+    require(set(data["files"])==set(FILES) and len(data["runs"])==6)
+    require(all(len(s)==64 and int(s,16)>0 for s in data["files"].values()))
+    info=data["preflight"]
+    require(info["seconds"]==[3,5] and info["affinity"]==[info["cpu"]])
+    require(int(paired.choose(info["before"],info["after"]))==info["cpu"])
+    Path("target").mkdir(exist_ok=True)
+    fixture()
+    digests=controls()
+    for i, batch in enumerate(data["runs"]):
+        require([r["name"] for r in batch]==order(i))
+        for row in batch:
+            require(row["digest"]==digests.get(row["name"],EXPECTED))
+            require(row["metrics"]==metrics(row))
+    return ["four_runtimes"]
+
+
+def main():
+    directory = Path("target/comparison").resolve()
+    java = ["java","-Xmx256m","-Djna.library.path="+str(directory),"-cp",
+            os.pathsep.join(str(directory/name) for name in FILES if name.endswith(".jar")),"probe.HostKt"]
+    commands = {name:[*java,name] for name in ORDER}
+    commands.update(rust=[str(directory/"candidate")],icloudpd=[sys.executable,"-B","tests/performance.py","--oracle"])
+    Path("target").mkdir(exist_ok=True)
+    fixture()
+    info=paired.prepare()
+    data=dict(template=TEMPLATE, reference=REFERENCE, preflight=info, runs=[],
+              files={f:hashlib.sha256((directory/f).read_bytes()).hexdigest() for f in FILES},
+              java=subprocess.check_output(["java","--version"],text=True).splitlines()[0],
+              python=sys.version.split()[0])
+    for i in range(6):
+        batch=[]
+        data["runs"].append(batch)
+        for key in order(i):
+            require(os.sched_getaffinity(0)=={info["cpu"]})
+            row=json.loads(subprocess.check_output(commands[key],timeout=150))
+            row["name"]=key
+            row["metrics"]=metrics(row)
+            batch.append(row)
+            Path("target/cross/runtime.json").write_text(json.dumps(data,separators=(",",":")))
+    audit(data)
+    for name in ORDER:
+        rows=[r["metrics"] for batch in data["runs"] for r in batch if r["name"]==name]
+        print(name, "median", list(map(statistics.median,zip(*rows))))
+
+
+if __name__=="__main__":
+    main()

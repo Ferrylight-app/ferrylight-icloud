@@ -9,6 +9,7 @@ import sys
 import tarfile
 import tomllib
 import security
+import compare
 
 from contracts import FUZZ, REQUIRE, GAPS, PACKAGE, REFERENCE
 
@@ -18,6 +19,7 @@ import paired
 BASE = "781d0d9e6de5c9c14fc67b740839247524f35e2a"
 CRATE = "ferrylight-icloud-0.1.0"
 FILES = {
+    "cross": {"runtime.json"},
     "security": {"security.json"},
     "preview": {"fuzz.log", "rust.log", "package.log", "reference.log", "COMMIT", "SHA256SUMS", CRATE+".crate"},
     "performance": {"paired.json", "revisions.txt"},
@@ -132,6 +134,8 @@ def fuzz_cases(log):
 
 
 def cases(root, job, sha):
+    if job == "cross":
+        return compare.audit(decode((root/"runtime.json").read_bytes()))
     if job == "security":
         return security.audit(decode((root/"security.json").read_bytes()))
     if job == "performance":
@@ -145,7 +149,7 @@ def cases(root, job, sha):
     rust = (root/"rust.log").read_text()
     names = re.findall(r"^test (\S+) \.\.\. ok$", rust, re.M)
     require("FAILED" not in rust and "test result: ok." in rust)
-    external = set(FUZZ) | set(PACKAGE) | set(REFERENCE) | {"security_reports", "device_ffi", "jvm_ffi", "archive", "offline_apk", "android_vault", "android", "chromium", "webview", "replay_device", "paired", "reference_scan", "package_scan"}
+    external = set(FUZZ) | set(PACKAGE) | set(REFERENCE) | {"four_runtimes", "security_reports", "device_ffi", "jvm_ffi", "archive", "offline_apk", "android_vault", "android", "chromium", "webview", "replay_device", "paired", "reference_scan", "package_scan"}
     required = set(" ".join(REQUIRE.values()).split()) - external
     require(coverage(names, required) and not external.intersection(names))
     package = dict(PACKAGE, package_scan="package diagnostic containment")

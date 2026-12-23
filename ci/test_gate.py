@@ -95,6 +95,8 @@ class Evidence(unittest.TestCase):
                 security.sarif(document)
         run["results"]=[]
         self.assertEqual(security.sarif(document),dict(rules=1,findings=0))
+        run["tool"]["extensions"]=[{"rules":run["tool"]["driver"].pop("rules")}]
+        self.assertEqual(security.sarif(document),dict(rules=1,findings=0))
         run["invocations"][0]["executionSuccessful"]=False
         with self.assertRaises(ValueError):
             security.sarif(document)

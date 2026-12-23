@@ -64,6 +64,10 @@ class Handler(BaseHTTPRequestHandler):
             item = dict(id="asset", kind="image", asset={"assetDate": {"value": 500}},
                         master={"resOriginalRes": {"value": dict(size=len(blob), sha256=hashlib.sha256(blob).hexdigest())}})
             page = dict(zone="PrimarySync", status=200, changes=[] if more else [item])
+            if mode == "video":
+                item["kind"]="video"
+            if mode=="screen":
+                item["asset"]["assetSubtypeV2"]={"value":"3"}
             if mode == "live" and not more:
                 item["master"]["resOriginalVidComplRes"] = item["master"]["resOriginalRes"]
                 page["albums"] = [dict(id="album", kind="album", name="Trip", members=["asset"])]
@@ -136,6 +140,58 @@ def run(exercise=False):
                 if not exercise:
                     yield tmp
                     return
+                from xml.etree import ElementTree
+                for flag, skip, state, filename in [
+                    ("--live-photo-directory","--skip-live-photos","live","asset.live-original"),
+                    ("--video-directory","--skip-videos","video","asset.original"),
+                    ("--screenshot-directory","--skip-screenshots","screen","asset.original"),
+                ]:
+                    main, route = root/(state+"-main"), root/state
+                    main.mkdir(mode=0o700)
+                    route.mkdir(mode=0o700)
+                    mode=state
+                    flags=["-d",str(main),flag,str(route)]
+                    cli(*flags,skip,code=2)
+                    assert not calls
+                    cli(*flags,"--dry-run")
+                    assert not list(main.iterdir()) and not list(route.iterdir())
+                    cli(*flags)
+                    assert (route/filename).read_bytes()==blob and not (main/filename).exists()
+                    cli(*flags)
+                    assert not any(p.startswith("/media?") for p,*_ in calls)
+                    if state=="live":
+                        assert (main/"asset.original").read_bytes()==blob
+                mode="live"
+                output=root/"xmp"
+                output.mkdir(mode=0o700)
+                flags=["-d",str(output),"--xmp-sidecar-only"]
+                for conflict in [["--only-print-filenames"],["--until-found","1"]]:
+                    cli(*flags,*conflict,code=2)
+                    assert not calls
+                cli(*flags)
+                sidecar=output/"asset.original.xmp"
+                ElementTree.parse(sidecar)
+                assert not any(p.startswith("/media?") for p,*_ in calls)
+                assert not (output/"asset.original").exists() and not (output/"asset.live-original").exists()
+                cli("-d",str(output),"--xmp-sidecar")
+                assert (output/"asset.original").read_bytes()==blob
+                sidecar.write_bytes(b"edited")
+                cli(*flags,code=1)
+                assert sidecar.read_bytes()==b"edited"
+                output=root/"tmp-suffix"
+                output.mkdir(mode=0o700)
+                mode="interrupt"
+                flags=["-d",str(output),"--temp-suffix"]
+                for value in [".jpg","../tmp","tmp",".xmp",""]:
+                    cli(*flags,value,code=2)
+                    assert not calls
+                cli(*flags,".tmp",code=1)
+                saved,=output.glob("ferrylight-*.tmp")
+                mode="ok"
+                cli(*flags,".tmp")
+                assert not saved.exists() and (output/"asset.original").read_bytes()==blob
+                assert [r for p,t,r in calls if r]==["bytes=9000-"]
+                print("PASS routed directories, XMP-only, verified sidecars and custom resume suffix")
                 args = ["-d", tmp]
                 cli(*args,"--watch-with-interval","-1",code=2)
                 assert not calls

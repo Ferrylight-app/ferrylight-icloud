@@ -1,0 +1,119 @@
+"""Noninteractive approval, callbacks, rejection and recovery with a disposable HTTPS vault."""
+import http.client
+import json
+import os
+import re
+import socketserver
+import subprocess
+import sys
+import threading
+import auth_wire as wire
+
+
+def exercise(root,port):
+    cmd=[sys.executable,"-I","clients/automation.py","--client",sys.argv[1],"--test-ca",str(root/"ca"),
+         "-u","fixture-login","--auth-only","--adp-web-access"]
+    def invoke(extra,code=0,web="",channel="device"):
+        wire.history.clear()
+        data=json.dumps(dict(port=port,proof=wire.proof,channel=channel)).encode()
+        with subprocess.Popen(cmd+extra,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE) as proc:
+            try:
+                if web:
+                    proc.stdin.write(data)
+                    proc.stdin.close()
+                    proc.stdin=None
+                    url=proc.stdout.readline().decode().strip()
+                    assert re.fullmatch("http://127[.]0[.]0[.]1:[0-9]+",url)
+                    def request(path,expected,body=None,**headers):
+                        http=httpclient(url[7:],timeout=3)
+                        http.request("GET" if body is None else "POST",path,body,headers)
+                        response=http.getresponse()
+                        out=response.read()
+                        http.close()
+                        assert response.status==expected
+                        return out
+                    assert request("/status",200)==b'{"status":"waiting"}'
+                    request("/",403,Host="outside.invalid")
+                    request("/missing",404)
+                    form=request("/",200)
+                    nonce=re.search(b'value="([a-zA-Z0-9_-]+)"',form)[1]
+                    fields={"Content-Type":"application/x-www-form-urlencoded"}
+                    body=web.encode()+b"="+nonce
+                    request("/",403,body,Origin="http://outside.invalid",**fields)
+                    request("/",403,b"approve="+b"."*len(nonce),Origin=url,**fields)
+                    assert not wire.history
+                    request("/",200,body,Origin=url,**fields)
+                    data=None
+                out,err=proc.communicate(data,timeout=12)
+                assert proc.returncode==code and not out,(code,proc.returncode)
+                assert all(not x or x.encode() not in err for x in (wire.proof,wire.frame,wire.current,"fixture-code"))
+                return err
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+    httpclient=http.client.HTTPConnection
+    wire.fault=""
+    web=["--mfa-provider","webui","--webui-api","--webui-host","127.0.0.1"]
+    for bad in [web+["--mfa-no-auto-push"],["--webui-host","0.0.0.0"],["--smtp-host","outside.invalid"],
+                ["--webui-api"],["--domain","other"],["--log-level","trace"],["--mfa-no-auto-push"]]:
+        invoke(bad,2)
+        assert not wire.history
+    invoke(web,130,"cancel")
+    assert not wire.history
+    invoke(web+["--domain","cn"],0,"approve")
+    assert wire.history[-1]=="fixture/finish"
+    assert not invoke(["--use-os-locale","--log-level","error","--mfa-no-auto-push"],channel="sms")
+    assert wire.history.count("fixture/send")==1
+
+    messages=[]
+    class SMTP(socketserver.StreamRequestHandler):
+        def handle(self):
+            self.connection.settimeout(4)
+            self.wfile.write(b"220 localhost\r\n")
+            while True:
+                line=self.rfile.readline(512)
+                if line.startswith(b"quit"):
+                    self.wfile.write(b"221 bye\r\n")
+                    return
+                if not line:
+                    return
+                if line.startswith(b"data"):
+                    self.wfile.write(b"354 go\r\n")
+                    lines=[]
+                    for _ in range(32):
+                        part=self.rfile.readline(512)
+                        if part==b".\r\n":
+                            break
+                        lines.append(part)
+                    messages.append(b"".join(lines))
+                self.wfile.write(b"250 ok\r\n")
+
+    with socketserver.TCPServer(("127.0.0.1",0),SMTP) as server:
+        threading.Thread(target=server.serve_forever,daemon=True).start()
+        try:
+            flags=["--smtp-host","127.0.0.1","--smtp-port",str(server.server_address[1]),
+                   "--notification-email","target@example.invalid","--notification-email-from","source@example.invalid"]
+            script=root/"hook"
+            marker=root/"hook-result"
+            script.write_text("#!/bin/sh\ntest -z \"$DBUS_SESSION_BUS_ADDRESS$FL_FIRST$HOME\" || exit 4\nprintf ok > "+str(marker)+"\n")
+            script.chmod(0o700)
+            hook=["--notification-script",str(script)]
+            invoke(flags+["--smtp-no-tls",*hook])
+            assert not messages and not marker.exists()
+            wire.fault="expired"
+            invoke(flags,1)
+            assert not messages
+            invoke([*flags,"--smtp-no-tls",*hook],1)
+            assert marker.read_bytes()==b"ok" and len(messages)==1
+            msg=messages[0]
+            assert b"target@example.invalid" in msg and b"source@example.invalid" in msg
+            assert not any(v.encode() in msg for v in (wire.proof,wire.current,wire.frame,"fixture-code"))
+            script.write_text("#!/bin/sh\nsleep 30\n")
+            assert invoke(hook,1)==b"Automation failed\n"
+            script.chmod(0o755)
+            assert invoke(hook,1)==b"Automation failed\n"
+            wire.fault=""
+            invoke([])
+        finally:
+            server.shutdown()
+    print("PASS local approval UI, HTTP origin, expiry hook, timeout, SMTP refusal and recovery")

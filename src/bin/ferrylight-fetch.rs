@@ -65,10 +65,19 @@ impl Store for FileStore {
     }
 }
 
+const ROOTS: [&str; 4] = [
+    "--directory",
+    "--live-photo-directory",
+    "--video-directory",
+    "--screenshot-directory",
+];
+
 const HELP: &str =
     "ferrylight-fetch -u OWNER [--allow-loopback --session TEST_FILE] [--timeout-ms 5000]
 Choose --auth-only, --logout, --list-libraries, -l/--list-albums or -d/--directory DIR
 [--library ZONE] [-a/--album NAME]... [--size VERSION]... [--recent N] [--until-found N]
+[--live-photo-directory DIR] [--video-directory DIR] [--screenshot-directory DIR]
+[--skip-screenshots] [--xmp-sidecar] [--xmp-sidecar-only] [--temp-suffix .part]
 [--skip-videos] [--skip-photos] [--skip-live-photos] [--live-photo-size VERSION]
 [--ignore-indexing-state] [--threads-num 1] [--watch-with-interval SECONDS] [--resume] [--force-size] [--dry-run] [--only-print-filenames] [--no-progress-bar]
 Repeat -u OWNER with distinct directories for a serial batch. Options before -u are defaults.
@@ -110,6 +119,10 @@ impl Options {
             let mut value = match key {
                 "--username"
                 | "--directory"
+                | "--video-directory"
+                | "--live-photo-directory"
+                | "--screenshot-directory"
+                | "--temp-suffix"
                 | "--session"
                 | "--library"
                 | "--album"
@@ -134,6 +147,9 @@ impl Options {
                 | "--list-libraries"
                 | "--list-albums"
                 | "--skip-photos"
+                | "--skip-screenshots"
+                | "--xmp-sidecar"
+                | "--xmp-sidecar-only"
                 | "--skip-videos"
                 | "--skip-live-photos"
                 | "--ignore-indexing-state"
@@ -220,7 +236,7 @@ impl Options {
                 if o.has("--logout") {
                     return Err(());
                 }
-                if let Some(path) = o.get("--directory") {
+                for path in ROOTS.iter().filter_map(|k| o.get(k)) {
                     let path = fs::canonicalize(path).map_err(|_| ())?;
                     if destinations
                         .iter()
@@ -241,6 +257,23 @@ impl Options {
     }
     fn validate(&mut self) -> Result<(), ()> {
         let o = self;
+        if [
+            ("--live-photo-directory", "--skip-live-photos"),
+            ("--video-directory", "--skip-videos"),
+            ("--screenshot-directory", "--skip-screenshots"),
+            ("--xmp-sidecar-only", "--until-found"),
+            ("--xmp-sidecar-only", "--only-print-filenames"),
+        ]
+        .iter()
+        .any(|(a, b)| o.has(a) && o.has(b))
+        {
+            return Err(());
+        }
+        if let Some(suffix) = o.get("--temp-suffix") {
+            if !matches!(suffix, ".part" | ".partial" | ".tmp" | ".download") {
+                return Err(());
+            }
+        }
         let modes = [
             "--directory",
             "--list-libraries",
@@ -433,7 +466,7 @@ fn pass(o: &Options) -> Result<(), Error> {
     if o.has("--logout") {
         return client.logout();
     }
-    if let Some(directory) = o.get("--directory") {
+    for directory in ROOTS.iter().filter_map(|k| o.get(k)) {
         client.check_output(directory)?;
     }
     let zones = client.libraries()?;
@@ -461,16 +494,20 @@ fn pass(o: &Options) -> Result<(), Error> {
         );
         return Ok(());
     }
-    let root = Path::new(o.get("--directory").ok_or(Error::Invalid)?);
     let print = o.has("--only-print-filenames");
     let dry = o.has("--dry-run") || print;
-    let output = if !dry || print {
-        let dir = Directory::open(root)?;
-        bind(&dir, &client.destination_scope(&catalog)?, print)?;
-        Some(dir)
-    } else {
-        None
-    };
+    let sidecar_only = o.has("--xmp-sidecar-only");
+    let mut outputs = BTreeMap::new();
+    if !dry || print {
+        for root in ROOTS.iter().filter_map(|k| o.get(k)) {
+            if outputs.contains_key(root) {
+                continue;
+            }
+            let dir = Directory::open(Path::new(root))?;
+            bind(&dir, &client.destination_scope(&catalog)?, print)?;
+            outputs.insert(root, dir);
+        }
+    }
     let mut ids = Vec::new();
     if o.albums.is_empty() {
         for id in catalog.ids() {
@@ -510,6 +547,24 @@ fn pass(o: &Options) -> Result<(), Error> {
         if (video && o.has("--skip-videos")) || (!video && o.has("--skip-photos")) {
             continue;
         }
+        let screenshot = catalog.is_screenshot(id)?;
+        if screenshot && o.has("--skip-screenshots") {
+            continue;
+        }
+        let primary = if screenshot {
+            o.get("--screenshot-directory")
+        } else {
+            None
+        }
+        .or_else(|| {
+            if video {
+                o.get("--video-directory")
+            } else {
+                None
+            }
+        })
+        .or_else(|| o.get("--directory"))
+        .ok_or(Error::Invalid)?;
         let mut sizes = Vec::new();
         let mut complete = true;
         for size in &o.sizes {
@@ -533,7 +588,7 @@ fn pass(o: &Options) -> Result<(), Error> {
             }
         }
         let live = format!("live-{}", o.get("--live-photo-size").unwrap_or("original"));
-        if !video && !o.has("--skip-live-photos") {
+        if !video && !sidecar_only && !o.has("--skip-live-photos") {
             match catalog.resource(id, &live) {
                 Ok(_) => sizes.push(&live),
                 Err(Error::Missing) => (),
@@ -545,9 +600,36 @@ fn pass(o: &Options) -> Result<(), Error> {
             if !safe(&name) {
                 return Err(Error::UnsafePath);
             }
-            let path = root.join(&name);
-            let Some(dir) = &output else { continue };
-            if existing(dir, &name, &catalog.resource(id, version)?)? {
+            let companion = version.starts_with("live-");
+            let root = if companion {
+                o.get("--live-photo-directory").unwrap_or(primary)
+            } else {
+                primary
+            };
+            let path = Path::new(root).join(&name);
+            let Some(dir) = outputs.get(root) else {
+                continue;
+            };
+            let xmp = || -> Result<(), Error> {
+                if companion || dry || !(sidecar_only || o.has("--xmp-sidecar")) {
+                    return Ok(());
+                }
+                if STOP.load(Ordering::Acquire) {
+                    return Err(Error::Cancelled);
+                }
+                let data = catalog.sidecar(id, "xmp")?;
+                let key = format!("{name}.xmp");
+                let expected = Resource {
+                    size: data.len(),
+                    sha256: format!("{:x}", Sha256::digest(&data)),
+                };
+                if !existing(dir, &key, &expected)? {
+                    dir.publish(&key, &expected, &data)?;
+                }
+                Ok(())
+            };
+            if sidecar_only || existing(dir, &name, &catalog.resource(id, version)?)? {
+                xmp()?;
                 continue;
             }
             complete = false;
@@ -560,17 +642,22 @@ fn pass(o: &Options) -> Result<(), Error> {
                 continue;
             }
             let checkpoint = format!(
-                "ferrylight-{}.part",
-                client.partial_key(&catalog, id, version)?
+                "ferrylight-{}{}",
+                client.partial_key(&catalog, id, version)?,
+                o.get("--temp-suffix").unwrap_or(".part")
             );
-            let mut bytes = if o.has("--resume") {
+            let mut bytes = if o.has("--resume") || o.has("--temp-suffix") {
                 partial(dir, &checkpoint, catalog.resource(id, version)?.size)?
             } else {
                 vec![]
             };
             let loaded = !bytes.is_empty();
             let resource = match client.resume(&catalog, id, version, &mut bytes) {
-                Err(Error::Retry) if !bytes.is_empty() && !loaded && o.has("--resume") => {
+                Err(Error::Retry)
+                    if !bytes.is_empty()
+                        && !loaded
+                        && (o.has("--resume") || o.has("--temp-suffix")) =>
+                {
                     client.check()?;
                     save(dir, &checkpoint, &bytes)?;
                     return Err(Error::Retry);
@@ -582,6 +669,7 @@ fn pass(o: &Options) -> Result<(), Error> {
             if loaded {
                 dir.remove_checkpoint(&checkpoint)?
             }
+            xmp()?;
         }
         found = if complete && (!dry || print) {
             found + 1

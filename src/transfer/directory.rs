@@ -376,7 +376,17 @@ mod linux {
 
         pub fn remove_checkpoint(&self, name: &str) -> Result<(), Error> {
             checked(name)?;
-            if !name.starts_with("ferrylight-") || !name.ends_with(".part") {
+            let key = name
+                .strip_prefix("ferrylight-")
+                .and_then(|s| s.split_once('.'))
+                .ok_or(Error::UnsafePath)?;
+            if key.0.len() != 64
+                || !key.0.bytes().all(|v| v.is_ascii_hexdigit())
+                || key.1.contains('.')
+                || ![".part", ".tmp", ".partial", ".download"]
+                    .iter()
+                    .any(|suffix| name.ends_with(suffix))
+            {
                 return Err(Error::UnsafePath);
             }
             fs::remove_file(pinned(&self.dir).join(name)).map_err(io)?;

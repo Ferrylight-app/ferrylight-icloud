@@ -10,6 +10,7 @@ MEDIA = "signed HTTPS batch refresh, scoped dedup, disk limit, killed resume and
 FUZZ = {"edge_corpus": "1000000 edge-guided page and transaction mutations",
         "cli_corpus": "512 CLI argument and metadata mutations"}
 OPERATIONS = {
+    "automation_wire": "local approval UI, HTTP origin, expiry hook, timeout, SMTP refusal and recovery",
     "session_commands": "session subcommands and flags agree on status, diagnostics, vault and HTTPS effects",
     "vault_pair":"independent vaults, switch, offline recovery, expiry, revocation and reprovision",
     "login_https": "HTTPS frame binding, ADP permission, throttling and isolated sign-in",
@@ -25,7 +26,8 @@ OPERATIONS = {
     "cleanup_https": "HTTPS cleanup, interrupted quarantine, ownership changes and no-clobber recovery",
 }
 PACKAGE = {
-    "unsupported": "76 unsupported flag rejections with no output files or vault",
+    "routing": "routed directories, XMP-only, verified sidecars and custom resume suffix",
+    "unsupported": "66 native flag rejections with no output files or vault",
     "batch": "serial account isolation, partial failure, watch stop and idempotent restart",
     "watch": "watch interval, fresh sessions and cancellation during HTTP and sleep",
     **OPERATIONS,
@@ -59,9 +61,8 @@ REFERENCE = {
 GAPS = {
     "mobile_cli": "Compare command output and statuses against the isolated mobile runner",
     "options": "Compare effects and exit codes for all 66 options and conflicts",
-    "automation": "Exercise progress, SMTP, hooks and web UI",
+    "automation": "Complete authenticated notifications, progress, UI and retry behavior",
     "security": "Verify independent review and high/critical issue disposition",
-    "platform": "Compare device UniFFI with Kotlin",
     "performance": "Repeat equal-work Kotlin, binding, native and upstream budgets with stable controls",
 }
 
@@ -88,8 +89,8 @@ REQUIRE = {
     "cleanup": "cleanup_https debug_cleanup_https no_cleanup_without_two_complete_scans_and_unchanged_unique_copy",
     "offline": "cache cache_reference transfer::directory::linux::tests::state_replacement_crashes paired_upload_resume_and_uncertain_commit",
     "mobile_cli": "session_commands debug_session_commands cli_list_read_verify_and_reject",
-    "options": "unsupported ref_batch batch watch flags parser predicates reference_tls tests::offset_boundaries",
-    "automation": "batch watch cancellation_reaps_a_stalled_request_without_revoking_the_session",
+    "options": "routing unsupported ref_batch batch watch flags parser predicates reference_tls tests::offset_boundaries",
+    "automation": "automation_wire debug_automation_wire batch watch cancellation_reaps_a_stalled_request_without_revoking_the_session",
     "isolation": ("guards network tls checkpoint_keys_partition_identical_resources_by_owner_and_origin "
                   "rejects_misbound_origins_and_sessions_before_io client::cloud::tests::reusing_a_profile_name_does_not_authorize_an_old_snapshot"),
     "redaction": "package_scan reference_scan guards tls failures_never_contain_payload_and_do_not_advance",
@@ -102,6 +103,6 @@ REQUIRE = {
     "fuzz": "edge_corpus cli_corpus mutations_are_deterministic_and_fail_atomically truncated_and_mutated_inputs_are_total",
     "security": "security_reports guards tls package_scan reference_scan",
     "platform": "device_ffi jvm_ffi offline_apk chromium android webview replay_device",
-    "performance": "paired",
+    "performance": "paired four_runtimes",
     "package": "archive installed network guards tls sdk mcp sync",
 }

@@ -6,7 +6,7 @@ with tempfile.TemporaryDirectory() as root:
     home=Path(root)
     env=dict(PATH=str(home),HOME=root,DBUS_SESSION_BUS_ADDRESS='unix:path='+root+'/no-socket')
     cases=0
-    rows=[row for row in Path('docs/options.md').read_text().splitlines() if row.endswith(' | unsupported')]
+    rows=[row for row in Path('docs/options.md').read_text().splitlines() if row.endswith((' | unsupported', ' | fixture automation subset'))]
     for row in rows:
         key,aliases,contract,_=row.split(' | ')
         for alias in aliases.split():
@@ -16,5 +16,5 @@ with tempfile.TemporaryDirectory() as root:
                 assert proc.returncode==2 and not proc.stdout and proc.stderr==b'Invalid arguments\n',(binary,alias,proc.returncode)
                 assert not list(home.iterdir())
                 cases+=1
-    assert len(rows)==37 and cases==76
-    print("PASS 76 unsupported flag rejections with no output files or vault")
+    assert len(rows)==32 and cases==66
+    print("PASS 66 native flag rejections with no output files or vault")
