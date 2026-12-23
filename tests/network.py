@@ -24,6 +24,7 @@ JPEG = base64.b64decode(
 )
 calls = []
 mode = "ok"
+segment_limit=9000
 
 
 def probes():
@@ -132,7 +133,10 @@ class Handler(BaseHTTPRequestHandler):
             start = int(self.headers["Range"][6:-1])
             if mode == "interrupt" and start:
                 return self.send(503)
-            end = min(len(blob), start + 9000)
+            if segment_limit is None:
+                assert start==0
+                return self.send(200,blob,Content_Length=str(len(blob)))
+            end = min(len(blob), start + segment_limit)
             value = f"bytes {start}-{end-1}/{len(blob)}"
             if mode == "range":
                 value = "bytes 5-9/10"

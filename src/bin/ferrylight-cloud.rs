@@ -31,6 +31,7 @@ use filter::{matches_name, timestamp};
 
 struct Options {
     contract: bool,
+    verify_write: bool,
     request: Option<Vec<u8>>,
     fixture: Option<&'static str>,
     values: BTreeMap<String, String>,
@@ -279,6 +280,7 @@ fn parse(args: Vec<String>) -> Result<Options, ()> {
         fixture: None,
         request: None,
         contract: false,
+        verify_write: false,
         excludes,
         albums,
         downloads,
@@ -306,13 +308,16 @@ fn run(o: Options) -> Result<(), Error> {
         o.values.get("--test-ca").map(Into::into),
         Cancellation::default(),
     )?;
-    if o.contract {
-        let report = cloud.test_contract()?;
+    let contract = if o.contract {
+        let report = cloud.test_contract_report()?;
         if !has("--test-operation") {
             println!("{report}");
             return Ok(());
         }
-    }
+        Some(report)
+    } else {
+        None
+    };
     if has("--test-refresh") {
         return cloud.test_refresh();
     }
@@ -342,11 +347,17 @@ fn run(o: Options) -> Result<(), Error> {
                 bytes = request;
             }
         }
-        let answer = cloud.test_operation(
-            &bytes,
-            o.values.get("--directory").map(std::path::Path::new),
-        )?;
-        println!("{answer}");
+        let root = o.values.get("--directory").map(std::path::Path::new);
+        let answer = if o.verify_write {
+            cloud.test_write_probe(&bytes, root.ok_or(Error::Invalid)?)?
+        } else {
+            cloud.test_operation(&bytes, root)?
+        };
+        if let Some(report) = contract {
+            println!("{report}")
+        } else {
+            println!("{answer}")
+        }
         return Ok(());
     }
     if let Some(origin) = o.values.get("--media-origin") {
@@ -627,6 +638,7 @@ fn mobile_fixture(args: &[String]) -> Result<Options, ()> {
             cmd.extend(suffix);
             let mut options = command(cmd)?;
             options.contract = prefix[0] == "contract-check";
+            options.verify_write = prefix[0] == "live-check";
             return Ok(options);
         }
         _ => return Err(()),

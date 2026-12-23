@@ -107,6 +107,9 @@ with net.run() as host:
     net.mode="jpeg-library"
     for folder in ("rust","reference"):
         (root/folder).mkdir(mode=0o700)
+    # The pinned media server returns a full HTTP 200 on bytes=0-.
+    # Check that transport as well as forced partial Content-Range replies.
+    net.segment_limit=None
     for n in range(2):
         def download(folder):
             return ["-d",str(root/folder),"--folder-structure","none","--skip-live-photos","--temp-suffix",".tmp"]
@@ -116,7 +119,7 @@ with net.run() as host:
         status,out,err,seen,baseline=oracle(download("reference"))
         assert (status,out,err)==(p.returncode,p.stdout,p.stderr)==(0,"","")
         assert seen==["alice","index"]+([] if n else ["media"])
-        assert [r for path,_,r in net.calls if path.startswith("/media?")]==([] if n else ["bytes=0-","bytes=9000-"])
+        assert [r for path,_,r in net.calls if path.startswith("/media?")]==([] if n else ["bytes=0-"])
         def inventory(folder):
             return sorted((p.name,digest(p.read_bytes())) for p in (root/folder).iterdir())
         compare("options","engine."+str(n+36),
@@ -130,6 +133,18 @@ with net.run() as host:
                 expected=digest(json.dumps([origin,"alice","PrimarySync"],separators=(",",":")).encode())
                 assert os.getxattr(root/folder,"user.ferrylight.scope").hex()==expected
             assert (root/folder/"asset.JPG").read_bytes()==net.blob
+
+    net.segment_limit=9000
+    partial=root/"segmented"
+    partial.mkdir(mode=0o700)
+    for n in range(2):
+        net.calls.clear()
+        cmd=[*gateway,"--allow-loopback","--session",str(root/"session"),"-u","alice",*download("segmented")]
+        p,_=execute(cmd)
+        assert (p.returncode,p.stdout,p.stderr)==(0,"","")
+        assert [r for path,_,r in net.calls if path.startswith("/media?")]==([] if n else ["bytes=0-","bytes=9000-"])
+        assert inventory("segmented")==inventory("reference")
+        assert os.getxattr(partial,"user.ferrylight.scope").hex()==expected
     assert len(cases)==36
     print("PASS pinned CLI engine streams, status, indexing, media, disk and restart")
 
@@ -187,11 +202,12 @@ with net.run() as host:
         p=subprocess.run([*gateway,flag],stdin=subprocess.DEVNULL,text=True,capture_output=True,timeout=10)
         status,out,err,seen,baseline=oracle([flag])
         assert not seen and not net.calls
-        assert p.returncode==0 and not p.stderr and "icloudpd 1.36.2" in p.stdout
+        assert p.returncode==0 and not p.stderr
         if flag=="--version":
             assert "ferrylight-icloud" in p.stdout and "abcdefgh" not in p.stdout
         else:
-            assert all(row.split(" | ")[1] in p.stdout for row in Path("docs/options.md").read_text().splitlines()[7:])
+            assert p.stdout==out and all(option in p.stdout for row in Path("docs/options.md").read_text().splitlines()[7:]
+                                         for option in row.split(" | ")[1].split())
         compare("options",flag+".success",(status,out,err,seen),(p.returncode,p.stdout,p.stderr,net.calls),baseline,trial)
 
     # These probes are intentionally allowed to disagree. The gate must
@@ -205,6 +221,43 @@ with net.run() as host:
             "nested":["-d",host,"--only-print-filenames","-u","bob","-d",host+"/rust"]}.items():
         net.calls.clear()
         cmd=[*gateway,"--allow-loopback","--session",str(root/"session"),"-u","alice",*flags]
+        if name=="nested":
+            # The original shared-session command must still fail before I/O.
+            p,_=execute(cmd)
+            assert p.returncode==2 and not net.calls
+            import tempfile
+            with tempfile.TemporaryDirectory() as isolated:
+                base=Path(isolated)
+                nested=base/"rust"
+                nested.mkdir(mode=0o700)
+                bob=base/"profile"
+                bob.write_text(json.dumps(dict(json.loads((root/"session").read_bytes()),owner="bob")))
+                bob.chmod(0o600)
+                def command(parent,child):
+                    return [*gateway,"--allow-loopback","-u","alice","--session",str(root/"session"),
+                            "-d",str(parent),"--only-print-filenames","-u","bob","--session",str(bob),"-d",str(child)]
+                for invalid in [command(base,base),[f for f in command(base,nested) if f!="--only-print-filenames"]]:
+                    q,_=execute(invalid)
+                    assert q.returncode==2 and not net.calls
+                flags=["-d",isolated,"--only-print-filenames","-u","bob","-d",str(nested)]
+                status,out,err,seen,baseline=oracle(flags)
+                p,trial=execute(command(base,nested))
+                assert (status,out,err)==(p.returncode,p.stdout,p.stderr)==(0,out,"")
+                assert out.splitlines()==[str(d/"1970/01/01/asset.JPG") for d in (base,nested)]
+                assert not list(nested.iterdir()) and set(base.iterdir())=={bob,nested}
+                assert len(net.calls)==6
+                effects=[]
+                for index,(path,token,_) in enumerate(net.calls):
+                    assert token=="Bearer "+(net.secret if index<3 else net.second)
+                    if path=="/libraries":
+                        effects.append("alice" if index==0 else "bob")
+                    elif "cursor=second" not in path:
+                        assert path.startswith("/pages?")
+                        effects.append("index")
+                assert effects==seen
+                compare("options","conflict.nested",(status,out.replace(isolated,"$DIR"),err,seen),
+                        (p.returncode,p.stdout.replace(isolated,"$DIR"),p.stderr,effects),baseline,trial)
+            continue
         p,trial=execute(cmd)
         status,out,err,seen,baseline=oracle(flags)
         assert before=={str(p.relative_to(root)):p.read_bytes() for p in root.rglob("*") if p.is_file()}

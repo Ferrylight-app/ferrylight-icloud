@@ -209,7 +209,10 @@ Options before the first user supply defaults. Scalar values can be overridden p
 sizes accumulate. Watch, thread count, timeout, loopback, filename output and progress switches
 are global. The pinned upstream deprecates the thread count and uses one worker even with a
 larger value. The gateway also runs serially. It accepts up to 64 distinct normalized owners.
-Batch destinations must already exist and have disjoint canonical paths. Shared test profiles
+Batch destinations must already exist. Writes require disjoint canonical paths. Read-only
+`--only-print-filenames` allows nested, distinct directories with separate sessions and
+matching ownership metadata. The compatibility launcher uses date folders by default
+for filename previews. Specify `--folder-structure none` for a flat inventory. Shared test profiles
 and batch logout are rejected. The command never prompts for credentials.
 
 All groups are parsed before the first request. Stores are opened in declaration order on every

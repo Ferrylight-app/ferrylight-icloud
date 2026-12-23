@@ -1,32 +1,44 @@
 """One CLI for installed backends. Choose the transport explicitly before any user options."""
 from pathlib import Path
+import argparse
+import json
 import os
 import sys
 
 
-SWITCHES=set("""
---auth-only --adp-web-access -l --list-albums --list-libraries --skip-videos
---skip-screenshots --skip-live-photos --xmp-sidecar --xmp-sidecar-only --force-size
---auto-delete --prune-orphans --prune-orphans-adopt-existing --set-exif-datetime
---smtp-no-tls --delete-after-download --dry-run --keep-unicode-in-filenames
---skip-photos --delete-list-allow-undated --ignore-indexing-state --help -h --version
---use-os-locale --only-print-filenames --no-progress-bar --webui-api --mfa-no-auto-push
---allow-loopback --resume --restore
-""".split())
-VALUES=set("""
--d --directory --cookie-directory --size --live-photo-size --recent --until-found
--a --album --library --live-photo-directory --screenshot-directory --video-directory
---folder-structure --smtp-username --smtp-password --smtp-host --smtp-port
---notification-email --notification-email-from --notification-script --keep-icloud-recent-days
---live-photo-mov-filename-policy --align-raw --file-match-policy --skip-created-before
---skip-created-after --delete-list --delete-list-max --exclude-filename --temp-suffix
--u --username -p --password --log-level --threads-num --domain --watch-with-interval
---password-provider --mfa-provider --webui-host --test-ca --session --timeout-ms
---download --downloaded-name --asset-id --confirm-write
-""".split())
-LABEL={alias:"/".join(group) for group in [
-    ("-d","--directory"),("-a","--album"),("-u","--username"),("-p","--password"),
-    ("-l","--list-albums"),("--help","-h")] for alias in group}
+# Public option definitions from icloudpd 1.36.2 (MIT, see
+# icloudpd-LICENSE.md). Regenerate with tests/option_schema.py.
+
+GROUPS=json.loads(Path(__file__).with_name("options.json").read_text(encoding="utf-8"))
+SWITCHES={"--allow-loopback","--resume","--restore"}
+VALUES={"--test-ca","--session","--timeout-ms","--download","--downloaded-name","--asset-id","--confirm-write"}
+LABEL={}
+for actions in GROUPS.values():
+    for item in actions:
+        (SWITCHES if item.get("action")=="store_true" else VALUES).update(item["flags"])
+        for flag in item["flags"]:
+            LABEL[flag]="/".join(item["flags"])
+
+
+def compatibility_help():
+    sections={
+        "GLOBAL":"Applied for all user settings.",
+        "COMMON":"If specified before the first username, then used as defaults for settings for all users.",
+        "USER":"Can be specified for setting user configuration only.",
+    }
+    parts=["usage: icloudpd [GLOBAL] [COMMON] [<USER> [COMMON] <USER> [COMMON] ...]"]
+    for group,actions in GROUPS.items():
+        parser=argparse.ArgumentParser(add_help=False,allow_abbrev=False)
+        if hasattr(parser,"color"):
+            parser.color=False
+        for item in actions:
+            options=item.copy()
+            parser.add_argument(*options.pop("flags"),**options)
+        # Render only the actions, independent of the localized section title.
+        lines=parser.format_help().splitlines()
+        first=next(i for i,line in enumerate(lines) if line.startswith("  -"))
+        parts.append(group+" options. "+sections[group]+"\n"+"\n".join(lines[first:]))
+    return "\n\n".join(parts)
 
 
 def validate(args):
@@ -65,7 +77,7 @@ def validate(args):
 def main(args):
     if args in (["--help"],["-h"]):
         print("downloader.py BIN_DIRECTORY gateway|cloud|automation|retention|mirror [OPTIONS]")
-        print("Use a trusted absolute installation directory. See docs/options.md for supported combinations.")
+        print("Backend --help describes the icloudpd compatibility target. See docs/options.md for supported combinations.\nUse a trusted absolute installation directory.")
         return 0
     if len(args)<3 or len(args)>1024:
         raise ValueError()
@@ -74,13 +86,7 @@ def main(args):
     if not root.is_absolute() or mode not in ("gateway","cloud","automation","retention","mirror"):
         raise ValueError()
     if flags in (["--help"],["-h"]):
-        print("usage: downloader.py BIN_DIRECTORY",mode,"[OPTIONS]")
-        print("Ferrylight offline adapter. Compatibility target icloudpd 1.36.2.")
-        print("Option inventory by backend. Only documented combinations are supported.")
-        inventory=Path(__file__).resolve().parents[1]/"docs/options.md"
-        for line in inventory.read_text(encoding="utf-8").splitlines()[7:]:
-            _,aliases,syntax,backend=line.split(" | ")
-            print(f"  {aliases:<36} {syntax}  [{backend}]")
+        print(compatibility_help())
         return 0
     if flags==["--version"]:
         # Report this package's version, never a placeholder upstream build.
@@ -97,6 +103,8 @@ def main(args):
     cloud=str(root/"ferrylight-cloud")
     if mode=="gateway":
         cmd=[str(root/"ferrylight-fetch")]
+        if "--only-print-filenames" in flags and not any(flag.partition("=")[0]=="--folder-structure" for flag in flags):
+            flags=["--folder-structure","{:%Y/%m/%d}",*flags]
         # Keep the native catalog-only preview available outside this adapter.
         flags=[item for flag in flags for item in
                ([flag,"--probe-media"] if flag=="--dry-run" else [flag])]

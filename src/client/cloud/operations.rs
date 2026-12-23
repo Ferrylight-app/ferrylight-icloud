@@ -71,6 +71,21 @@ fn hash(bytes: &[u8]) -> String {
 impl<S: Store> Cloud<S> {
     /// Only explicitly pinned localhost test profiles can use this protocol.
     pub fn test_operation(&mut self, input: &[u8], root: Option<&Path>) -> Result<Value, Error> {
+        self.operation(input, root, false)
+    }
+
+    /// Probe a confirmed fixture upload and check duplicate handling on
+    /// the identical in-memory manifest. Do not retry a write on ambiguity.
+    pub fn test_write_probe(&mut self, input: &[u8], root: &Path) -> Result<Value, Error> {
+        self.operation(input, Some(root), true)
+    }
+
+    fn operation(
+        &mut self,
+        input: &[u8],
+        root: Option<&Path>,
+        verify_write: bool,
+    ) -> Result<Value, Error> {
         if self.ca.is_none() {
             return Err(Error::Denied);
         }
@@ -78,6 +93,12 @@ impl<S: Store> Cloud<S> {
             return Err(Error::Limit);
         }
         let req: Request = serde_json::from_slice(input).map_err(|_| Error::Invalid)?;
+        if verify_write {
+            if !matches!(req, Request::Upload { .. }) {
+                return Err(Error::Invalid);
+            }
+            self.test_contract()?;
+        }
         let owner = self
             .client
             .session
@@ -258,6 +279,14 @@ impl<S: Store> Cloud<S> {
                     manifest: None,
                 };
                 let receipt = upload::send(&mut adapter, &account, "PrimarySync", &data, || false)?;
+                if verify_write {
+                    let manifest = adapter.manifest.clone().ok_or(Error::Integrity)?;
+                    match adapter.reserve(&manifest)? {
+                        Slot::Complete(actual) if actual == manifest => {}
+                        _ => return Err(Error::Integrity),
+                    }
+                    self.test_contract()?;
+                }
                 Ok(json!(format!("{receipt:?}")))
             }
             _ => Err(Error::Invalid),

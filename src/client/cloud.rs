@@ -16,6 +16,7 @@ mod auth;
 mod cache;
 pub use cache::CacheMode;
 mod collections;
+mod contract;
 mod media;
 mod operations;
 type PageSet = (BTreeMap<String, Asset>, Vec<String>, Option<String>);
@@ -66,6 +67,7 @@ pub struct Cloud<S> {
     ca: Option<PathBuf>,
     bytes: usize,
     media: Option<super::http::MediaHost>,
+    shape: Option<contract::Shape>,
 }
 
 fn field<'a>(v: &'a Value, k: &str) -> &'a Value {
@@ -209,6 +211,7 @@ impl<S: Store> Cloud<S> {
             ca,
             bytes: 0,
             media: None,
+            shape: None,
         })
     }
 
@@ -217,7 +220,11 @@ impl<S: Store> Cloud<S> {
     }
 
     fn post(&mut self, db: &str, op: &str, data: Value) -> Result<Value, Error> {
-        let path = format!("/database/1/com.apple.photos.cloud/production/{db}/{op}");
+        let path = if op == "validate" && self.ca.is_some() {
+            "/validate".to_owned()
+        } else {
+            format!("/database/1/com.apple.photos.cloud/production/{db}/{op}")
+        };
         let body = data.to_string();
         let limit = if self.ca.is_some() && op == "assets/append" {
             98304
@@ -258,6 +265,9 @@ impl<S: Store> Cloud<S> {
             return Err(Error::Expired);
         }
         check(&v)?;
+        if let Some(shape) = self.shape.as_mut() {
+            shape.observe(op, r.code, &v)?;
+        }
         self.client.check()?;
         Ok(v)
     }

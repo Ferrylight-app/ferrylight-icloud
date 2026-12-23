@@ -261,6 +261,9 @@ def exercise(root,port):
                         assert expected==observed
                         assert sink.return_value.login.call_count==i
                         compare("automation",key+".success",(0,"","",expected),(0,"","",observed),ref_trace,[plain_trace,secure_trace][i])
+            for exit_code in (3,19):
+                script.write_text(f"#!/bin/sh\nexit {exit_code}\n")
+                assert invoke(hook,1)==b"expired\n"
             script.write_text("#!/bin/sh\nsleep 30\n")
             assert invoke(hook,1)==b"Automation failed\n"
             script.chmod(0o755)

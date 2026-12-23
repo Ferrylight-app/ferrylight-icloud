@@ -81,6 +81,11 @@ The launcher handles the downloader option vocabulary, then replaces itself
 with the selected backend so signals, stdin, exit codes and both output streams
 are preserved. The backend validates supported combinations. The launcher
 neither attempts a login on parse failure nor retries with another backend.
+The adapter's top-level help explains backend selection. Backend help renders
+the target vocabulary from the MIT-licensed parser metadata in clients/options.json.
+With the pinned reference on PYTHONPATH run `python tests/option_schema.py --verify`
+to compare each action, alias, choice, default and description. See docs/options.md
+for implementation coverage. Version output identifies the actual adapter package.
 Missing values use the upstream option labels. Invalid switch operands remain
 redacted, even though upstream quotes them. Password flags accept a dash only.
 Subcommands and backend-specific extensions outside the downloader vocabulary
@@ -105,9 +110,12 @@ tests availability. It does not establish whole-object integrity.
 The other differences were two file inventories with a local ownership
 marker, 30 malformed switches with upstream operand disclosure, two unsafe
 profile combinations, three identity or help strings, and mobile help.
-The client retains the ownership marker, omits untrusted values from
-diagnostics and rejects overlapping profiles. Release comparisons still
-count all those differences.
+Gateway downloads bind a directory attribute, checked separately from file
+inventory. The transport comparison uses the same full 200 and length as
+the pinned reference. The mandatory segmented download control still checks
+the two original 206 ranges, exact bytes and a zero-request restart. Nested
+filename previews require separate profiles. The shared-session refusal
+and overlapping write refusal are checked before the positive comparison.
 
 The inventory includes 88 mobile, 412 option and 32 automation pairs.
 Each row binds both dispatch identifiers, checkout, input and argument
@@ -196,7 +204,26 @@ the primary comparison, its warmup, sample count or 10% limit.
 
 A transient watch failure emits `unavailable` even with the progress
 display disabled. A completed expiry notification emits `expired`.
-Failed notification delivery still signals a distinct failure. Run
+A completed hook with nonzero status returns false to the caller. During
+authentication it preserves the primary expiry diagnostic and nonzero exit.
+Unsafe hooks, timeout and failed SMTP delivery still fail independently. Run
 disposable-vault suites sequentially on a given host. The abstract
 socket lease prevents concurrent use of the same application and profile
 across separate D-Bus sessions.
+
+## Isolated control and profile transport
+
+An empty-body POST to /cancel or /resume requires a same-origin request and
+the local page nonce in X-CSRF-Token. The pinned app accepts empty requests
+without that proof. Tests first require rejection of missing or incorrect
+proof and a different origin, with no change to the worker. They then compare
+the two applications' authorized empty-body operations and measure event
+flags before teardown. The upstream behavior for unauthenticated callers
+remains different.
+
+A repeated profile is checked with independent, pre-existing cache roots.
+A local offline read verifies every snapshot's scope before a batch refresh.
+The former foreign-cache attempt must still fail before any HTTP request.
+The retry comparison injects a single unavailable cycle on both transports,
+then requires two successful cycles and interruption. Additional watch tests
+keep the service unavailable through multiple intervals and exercise restart.

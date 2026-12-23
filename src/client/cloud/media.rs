@@ -36,6 +36,7 @@ impl<S: Store> Cloud<S> {
         if primary.next().is_some() {
             return Err(Error::Conflict);
         }
+        self.post("private", "validate", json!({}))?;
         let snapshot = self.snapshot(z, false)?;
         let mut visible = snapshot.items().filter(|a| !a.hidden && !a.deleted);
         let id = &visible.next().ok_or(Error::Missing)?.id;

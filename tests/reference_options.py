@@ -7,6 +7,9 @@ import tempfile
 from unittest.mock import patch
 
 import icloudpd.cli as cli
+from option_schema import schema
+
+assert schema()==Path("clients/options.json").read_text()
 
 
 def parse(args):

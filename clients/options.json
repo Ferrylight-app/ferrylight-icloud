@@ -1,0 +1,567 @@
+{
+  "GLOBAL": [
+    {
+      "flags": [
+        "--help",
+        "-h"
+      ],
+      "dest": "help",
+      "help": "Show this information",
+      "action": "store_true"
+    },
+    {
+      "flags": [
+        "--version"
+      ],
+      "dest": "version",
+      "help": "Show the version, commit hash, and timestamp",
+      "action": "store_true"
+    },
+    {
+      "flags": [
+        "--use-os-locale"
+      ],
+      "dest": "use_os_locale",
+      "help": "Use the locale of the host OS to format dates",
+      "action": "store_true"
+    },
+    {
+      "flags": [
+        "--only-print-filenames"
+      ],
+      "dest": "only_print_filenames",
+      "help": "Only print the filenames of all files that will be downloaded (not including files that are already downloaded). (Does not download or delete any files.)",
+      "action": "store_true"
+    },
+    {
+      "flags": [
+        "--log-level"
+      ],
+      "dest": "log_level",
+      "help": "Log level. Default: %(default)s",
+      "choices": [
+        "debug",
+        "info",
+        "error"
+      ],
+      "default": "debug"
+    },
+    {
+      "flags": [
+        "--no-progress-bar"
+      ],
+      "dest": "no_progress_bar",
+      "help": "Disable the one-line progress bar and print log messages on separate lines (progress bar is disabled by default if there is no TTY attached)",
+      "action": "store_true"
+    },
+    {
+      "flags": [
+        "--threads-num"
+      ],
+      "dest": "threads_num",
+      "help": "Number of CPU threads - deprecated & always 1. To be removed in a future version"
+    },
+    {
+      "flags": [
+        "--domain"
+      ],
+      "dest": "domain",
+      "help": "Which iCloud root domain to use. Use 'cn' for mainland China. Default: %(default)s",
+      "choices": [
+        "com",
+        "cn"
+      ],
+      "default": "com"
+    },
+    {
+      "flags": [
+        "--watch-with-interval"
+      ],
+      "dest": "watch_with_interval",
+      "help": "Run downloading in an infinite cycle, waiting the specified seconds between runs"
+    },
+    {
+      "flags": [
+        "--webui-api"
+      ],
+      "dest": "webui_api",
+      "help": "Serve the read-only status API (/api/status and /api/activity) from the WebUI server, for other programs to follow what icloudpd does. Off by default. Only available while the WebUI server runs, for example with --mfa-provider webui",
+      "action": "store_true"
+    },
+    {
+      "flags": [
+        "--password-provider"
+      ],
+      "dest": "password_providers",
+      "help": "Specify password providers to check in the given order. Default: [`parameter`, `keyring`, `console`]",
+      "action": "append",
+      "choices": [
+        "console",
+        "keyring",
+        "parameter",
+        "webui"
+      ]
+    },
+    {
+      "flags": [
+        "--mfa-provider"
+      ],
+      "dest": "mfa_provider",
+      "help": "Specify where to get the MFA code from",
+      "choices": [
+        "console",
+        "webui"
+      ]
+    },
+    {
+      "flags": [
+        "--mfa-no-auto-push"
+      ],
+      "dest": "mfa_no_auto_push",
+      "help": "With --mfa-provider console, do not send the sign-in prompt to your Apple devices before asking for the code, so the code can be sent by SMS without a prompt appearing",
+      "action": "store_true"
+    },
+    {
+      "flags": [
+        "--webui-host"
+      ],
+      "dest": "webui_host",
+      "help": "Address the WebUI server listens on. Use 127.0.0.1 to allow access from this computer only. Default: %(default)s",
+      "default": "0.0.0.0"
+    }
+  ],
+  "COMMON": [
+    {
+      "flags": [
+        "-d",
+        "--directory"
+      ],
+      "dest": "directory",
+      "help": "Local directory to use for downloads",
+      "metavar": "DIRECTORY"
+    },
+    {
+      "flags": [
+        "--auth-only"
+      ],
+      "dest": "auth_only",
+      "help": "Create/update cookie and session tokens only.",
+      "action": "store_true"
+    },
+    {
+      "flags": [
+        "--adp-web-access"
+      ],
+      "dest": "adp_web_access",
+      "help": "Request iCloud web access consent for accounts with Advanced Data Protection (ADP). Requires approving a notification on an Apple device the first time.",
+      "action": "store_true"
+    },
+    {
+      "flags": [
+        "--cookie-directory"
+      ],
+      "dest": "cookie_directory",
+      "help": "Directory to store cookies for authentication. Default: %(default)s",
+      "default": "~/.pyicloud"
+    },
+    {
+      "flags": [
+        "--size"
+      ],
+      "dest": "sizes",
+      "help": "Image size to download. `medium` and `thumb` will always be added as suffixes to filenames, `adjusted` and `alternative` only if conflicting, `original` never. If `adjusted` or `alternative` is specified and missing, then `original` is used. Default: %(default)s",
+      "action": "append",
+      "choices": [
+        "original",
+        "medium",
+        "thumb",
+        "adjusted",
+        "alternative"
+      ]
+    },
+    {
+      "flags": [
+        "--live-photo-size"
+      ],
+      "dest": "live_photo_size",
+      "help": "Live Photo video size to download. adjusted is the medium video of an edited Live Photo and the original video of an unedited one. Default: %(default)s",
+      "choices": [
+        "original",
+        "adjusted",
+        "medium",
+        "thumb"
+      ],
+      "default": "original"
+    },
+    {
+      "flags": [
+        "--recent"
+      ],
+      "dest": "recent",
+      "help": "Number of recent photos to download (default: download all photos)"
+    },
+    {
+      "flags": [
+        "--until-found"
+      ],
+      "dest": "until_found",
+      "help": "Download the most recently added photos until we find X number of previously downloaded consecutive photos (default: download all photos)"
+    },
+    {
+      "flags": [
+        "-a",
+        "--album"
+      ],
+      "dest": "albums",
+      "help": "Album(s) to download, or the whole collection if not specified",
+      "action": "append"
+    },
+    {
+      "flags": [
+        "-l",
+        "--list-albums"
+      ],
+      "dest": "list_albums",
+      "help": "List the available albums",
+      "action": "store_true"
+    },
+    {
+      "flags": [
+        "--library"
+      ],
+      "dest": "library",
+      "help": "Library to download. Default: %(default)s",
+      "default": "PrimarySync"
+    },
+    {
+      "flags": [
+        "--list-libraries"
+      ],
+      "dest": "list_libraries",
+      "help": "List the available libraries",
+      "action": "store_true"
+    },
+    {
+      "flags": [
+        "--skip-videos"
+      ],
+      "dest": "skip_videos",
+      "help": "Don't download any videos (default: download all photos and videos)",
+      "action": "store_true"
+    },
+    {
+      "flags": [
+        "--skip-screenshots"
+      ],
+      "dest": "skip_screenshots",
+      "help": "Don't download screenshots (default: download screenshots)",
+      "action": "store_true"
+    },
+    {
+      "flags": [
+        "--skip-live-photos"
+      ],
+      "dest": "skip_live_photos",
+      "help": "Don't download the video part of Live Photos; the still image is still downloaded (default: download both)",
+      "action": "store_true"
+    },
+    {
+      "flags": [
+        "--live-photo-directory"
+      ],
+      "dest": "live_photo_directory",
+      "help": "Download the video part of Live Photos to this directory instead of next to the photo. The folder structure is applied inside it, like in --directory (default: next to the photo)"
+    },
+    {
+      "flags": [
+        "--screenshot-directory"
+      ],
+      "dest": "screenshot_directory",
+      "help": "Download screenshots to this directory instead of --directory. The folder structure is applied inside it, like in --directory (default: into --directory)"
+    },
+    {
+      "flags": [
+        "--video-directory"
+      ],
+      "dest": "video_directory",
+      "help": "Download videos (not the video part of Live Photos) to this directory instead of --directory. The folder structure is applied inside it, like in --directory (default: into --directory)"
+    },
+    {
+      "flags": [
+        "--xmp-sidecar"
+      ],
+      "dest": "xmp_sidecar",
+      "help": "Export additional data as XMP sidecar files (default: don't export)",
+      "action": "store_true"
+    },
+    {
+      "flags": [
+        "--xmp-sidecar-only"
+      ],
+      "dest": "xmp_sidecar_only",
+      "help": "Only write the XMP sidecar files, without downloading the photos and videos (default: download them)",
+      "action": "store_true"
+    },
+    {
+      "flags": [
+        "--force-size"
+      ],
+      "dest": "force_size",
+      "help": "Only download the requested size (`adjusted` and `alternative` will not be forced). Default: download original if size is not available",
+      "action": "store_true"
+    },
+    {
+      "flags": [
+        "--auto-delete"
+      ],
+      "dest": "auto_delete",
+      "help": "Delete unchanged tracked files only after two complete scans without their iCloud ID and confirmation in Recently Deleted. Filtered runs keep downloading without deletion.",
+      "action": "store_true"
+    },
+    {
+      "flags": [
+        "--prune-orphans"
+      ],
+      "dest": "prune_orphans",
+      "help": "Move tracked downloads that disappeared from a shared library into .icloudpd-pruned/. Newly written files are tracked by default; existing files require explicit adoption. Requires a dedicated directory and a complete, nonempty library listing.",
+      "action": "store_true"
+    },
+    {
+      "flags": [
+        "--prune-orphans-adopt-existing"
+      ],
+      "dest": "prune_orphans_adopt_existing",
+      "help": "On the first successful pruning run, adopt an existing dedicated flat, original-size shared-library mirror and quarantine unmatched media. Declares existing media managed; preview with --dry-run first. Requires --prune-orphans and unchanged naming settings.",
+      "action": "store_true"
+    },
+    {
+      "flags": [
+        "--folder-structure"
+      ],
+      "dest": "folder_structure",
+      "help": "Folder structure. If set to `none`, all photos will be placed into the download directory. Default: %(default)s",
+      "default": "{:%Y/%m/%d}"
+    },
+    {
+      "flags": [
+        "--set-exif-datetime"
+      ],
+      "dest": "set_exif_datetime",
+      "help": "Write the DateTimeOriginal EXIF tag from file creation date, if it doesn't exist.",
+      "action": "store_true"
+    },
+    {
+      "flags": [
+        "--smtp-username"
+      ],
+      "dest": "smtp_username",
+      "help": "SMTP username for sending email notifications when two-step authentication expires."
+    },
+    {
+      "flags": [
+        "--smtp-password"
+      ],
+      "dest": "smtp_password",
+      "help": "SMTP password for sending email notifications when two-step authentication expires."
+    },
+    {
+      "flags": [
+        "--smtp-host"
+      ],
+      "dest": "smtp_host",
+      "help": "SMTP server host for notifications"
+    },
+    {
+      "flags": [
+        "--smtp-port"
+      ],
+      "dest": "smtp_port",
+      "help": "SMTP server port. Default: %(default)i",
+      "default": 587
+    },
+    {
+      "flags": [
+        "--smtp-no-tls"
+      ],
+      "dest": "smtp_no_tls",
+      "help": "Disable TLS for SMTP (TLS is required for Gmail)",
+      "action": "store_true"
+    },
+    {
+      "flags": [
+        "--notification-email"
+      ],
+      "dest": "notification_email",
+      "help": "Email address where you would like to receive email notifications. Default: SMTP username"
+    },
+    {
+      "flags": [
+        "--notification-email-from"
+      ],
+      "dest": "notification_email_from",
+      "help": "Email address from which you would like to receive email notifications. Default: SMTP username or notification-email"
+    },
+    {
+      "flags": [
+        "--notification-script"
+      ],
+      "dest": "notification_script",
+      "help": "Path to external script to run when two-factor authentication expires."
+    },
+    {
+      "flags": [
+        "--delete-after-download"
+      ],
+      "dest": "delete_after_download",
+      "help": "Delete the photo/video after downloading it. The deleted items will appear in \"Recently Deleted\". Therefore, should not be combined with --auto-delete option.",
+      "action": "store_true"
+    },
+    {
+      "flags": [
+        "--keep-icloud-recent-days"
+      ],
+      "dest": "keep_icloud_recent_days",
+      "help": "Keep photos newer than this many days in iCloud. Delete the rest. If set to 0, all photos will be deleted from iCloud."
+    },
+    {
+      "flags": [
+        "--dry-run"
+      ],
+      "dest": "dry_run",
+      "help": "Do not modify the local system or iCloud",
+      "action": "store_true"
+    },
+    {
+      "flags": [
+        "--keep-unicode-in-filenames"
+      ],
+      "dest": "keep_unicode_in_filenames",
+      "help": "Keep Unicode characters in filenames, or remove all non-ASCII characters",
+      "action": "store_true"
+    },
+    {
+      "flags": [
+        "--live-photo-mov-filename-policy"
+      ],
+      "dest": "live_photo_mov_filename_policy",
+      "help": "How to produce filenames for the video portion of live photos: `suffix` will add _HEVC suffix and `original` will keep the filename as is. Default: %(default)s",
+      "choices": [
+        "suffix",
+        "original"
+      ],
+      "default": "suffix"
+    },
+    {
+      "flags": [
+        "--align-raw"
+      ],
+      "dest": "align_raw",
+      "help": "For photo assets with RAW and JPEG, always treat RAW in the specified size: `original` (RAW+JPEG), `alternative` (JPEG+RAW), or unchanged (as-is). This matters when choosing sizes to download. Default: %(default)s",
+      "choices": [
+        "as-is",
+        "original",
+        "alternative"
+      ],
+      "default": "as-is"
+    },
+    {
+      "flags": [
+        "--file-match-policy"
+      ],
+      "dest": "file_match_policy",
+      "help": "Policy to identify existing files and de-duplicate. `name-size-dedup-with-suffix` appends file size to de-duplicate. `name-id7` adds asset ID from iCloud to all filenames and does not de-duplicate. Default: %(default)s",
+      "choices": [
+        "name-size-dedup-with-suffix",
+        "name-id7"
+      ],
+      "default": "name-size-dedup-with-suffix"
+    },
+    {
+      "flags": [
+        "--skip-created-before"
+      ],
+      "dest": "skip_created_before",
+      "help": "Do not process assets created before the specified timestamp in ISO format (2025-01-02) or interval backwards from now (20d = 20 days ago)"
+    },
+    {
+      "flags": [
+        "--skip-created-after"
+      ],
+      "dest": "skip_created_after",
+      "help": "Do not process assets created after the specified timestamp in ISO format (2025-01-02) or interval backwards from now (20d = 20 days ago)"
+    },
+    {
+      "flags": [
+        "--skip-photos"
+      ],
+      "dest": "skip_photos",
+      "help": "Don't download any photos (default: download all photos and videos)",
+      "action": "store_true"
+    },
+    {
+      "flags": [
+        "--delete-list"
+      ],
+      "dest": "delete_list",
+      "help": "Path to a file with assets to delete from iCloud, one `FILENAME<TAB>SIZE[<TAB>DATE]` per line. Only matching assets are deleted (they go to Recently Deleted); nothing is downloaded. Use with --dry-run first"
+    },
+    {
+      "flags": [
+        "--delete-list-allow-undated"
+      ],
+      "dest": "delete_list_allow_undated",
+      "help": "Accept lines without a DATE in --delete-list. They match by name and size alone, which can be another photo once the intended one is gone",
+      "action": "store_true"
+    },
+    {
+      "flags": [
+        "--delete-list-max"
+      ],
+      "dest": "delete_list_max",
+      "help": "Refuse to run if --delete-list has more entries than this. Default: %(default)i",
+      "default": 50
+    },
+    {
+      "flags": [
+        "--exclude-filename"
+      ],
+      "dest": "exclude_filenames",
+      "help": "Don't download assets whose filename matches the pattern, e.g. `IMG_12*.JPG`. Matching ignores case. Can be used several times",
+      "action": "append"
+    },
+    {
+      "flags": [
+        "--temp-suffix"
+      ],
+      "dest": "temp_suffix",
+      "help": "Suffix of the temporary files used while a download is in progress, must start with a dot (default: %(default)s)",
+      "default": ".part"
+    },
+    {
+      "flags": [
+        "--ignore-indexing-state"
+      ],
+      "dest": "ignore_indexing_state",
+      "help": "Continue when iCloud keeps reporting the library as still indexing; the listing may then be incomplete. Can't be combined with options that delete",
+      "action": "store_true"
+    }
+  ],
+  "USER": [
+    {
+      "flags": [
+        "-u",
+        "--username"
+      ],
+      "dest": "username",
+      "help": "Apple ID email address. Starts a new configuration group."
+    },
+    {
+      "flags": [
+        "-p",
+        "--password"
+      ],
+      "dest": "password",
+      "help": "iCloud password for the account if `--password-provider` specifies `parameter`"
+    }
+  ]
+}

@@ -51,7 +51,8 @@ def expiration(cmd,invoke,root):
     marker=root/"expired-result"
     for mode in ("success","error"):
         key="expiry."+mode
-        script.write_text("#!/bin/sh\n"+("exit 7\n" if mode=="error" else f"printf x >> {marker}\n"))
+        attempted=root/"expired-attempted"
+        script.write_text(f"#!/bin/sh\nprintf x >> {attempted}\n"+("exit 7\n" if mode=="error" else f"printf x >> {marker}\n"))
         script.chmod(0o700)
         options=["--notification-script",str(script)]
         fixture=[key,"expired"]
@@ -60,10 +61,14 @@ def expiration(cmd,invoke,root):
         status,out,err,seen,left=oracle(["--auth-only","--adp-web-access",*options],
                                        owner="fixture-login",fixture=fixture,expired=True)
         ref=receipt()
+        assert attempted.read_bytes()==b"x"
+        attempted.unlink()
         marker.unlink(missing_ok=True)
         trial=invocation([*cmd,*options],fixture)
         result=invoke(options,1,capture=True)
         actual=receipt()
+        assert attempted.read_bytes()==b"x"
+        attempted.unlink()
         assert seen==["fixture-login"] and actual==ref==dict(notified=mode=="success")
         marker.unlink(missing_ok=True)
         stages=None
@@ -188,10 +193,10 @@ def browser(adapter):
             assert ready.wait(4)
             url=stream.getvalue().strip()
             assert re.fullmatch(r"http://127[.]0[.]0[.]1:[0-9]+",url)
-            def request(path,body=None):
+            def request(path,body=None,**headers):
                 connection=http.client.HTTPConnection(url[7:],timeout=3)
                 connection.request("GET" if body is None else "POST",path,body,
-                                   {"Origin":url,"Content-Type":"application/x-www-form-urlencoded"})
+                                   {"Origin":url,"Content-Type":"application/x-www-form-urlencoded",**headers})
                 reply=connection.getresponse()
                 data=reply.read()
                 connection.close()
@@ -199,9 +204,20 @@ def browser(adapter):
             nonce=re.search(rb'value="([a-zA-Z0-9_-]+)"',request("/")[1])[1]
             trial=invocation([method,endpoint],fixture)
             form=b"approve="+nonce if positive else b""
-            code,body=request(endpoint,None if method=="GET" else form)
+            control=name in ("cancel","resume")
+            if control:
+                assert form==b""
+                for headers in ({},{"X-CSRF-Token":"wrong"},{"X-CSRF-Token":nonce.decode(),"Origin":"https://other.invalid"}):
+                    assert request(endpoint,form,**headers)==(403,b"")
+                    assert not feed.stop.is_set() and not feed.resume.is_set()
+                code,body=request(endpoint,form,**{"X-CSRF-Token":nonce.decode()})
+                applied=feed.resume.is_set() and feed.stop.is_set()==(name=="cancel")
+                assert applied
+            else:
+                code,body=request(endpoint,None if method=="GET" else form)
             if feed:
-                assert not feed.stop.is_set() and not feed.resume.is_set()
+                if not control:
+                    assert not feed.stop.is_set() and not feed.resume.is_set()
                 feed.stop.set()
             elif not positive:
                 request("/",b"cancel="+nonce)
@@ -209,7 +225,7 @@ def browser(adapter):
             assert not server.is_alive()
         baseline=invocation([method,endpoint],fixture)
         reply=client.open(endpoint,method=method,data={endpoint[1:]:"synthetic"} if positive and authentication else {})
-        if positive:
+        if positive or control:
             assert code==reply.status_code==200
         else:
             assert code>=400
@@ -220,10 +236,10 @@ def browser(adapter):
         accepted=progress.resume or progress.cancel or (authentication and state.get_payload() is not None)
         traces=None
         if name in ("cancel","resume"):
-            assert getattr(progress,name) and reply.status_code==200 and code==403 and form==b""
-            traces=[["empty-post",name,"returned"],["empty-post","forbidden","returned"]]
+            assert getattr(progress,name) and applied and form==b"" and body==b"Ok"
+            traces=[["empty-post",name,"returned"] for _ in range(2)]
         compare("automation",key,observation(reply.status_code,reply.data,accepted),
-                observation(code,body,authentication and result==[True]),baseline,trial,traces)
+                observation(code,body,applied if control else authentication and result==[True]),baseline,trial,traces)
 
 
 if __name__=="__main__":
@@ -253,9 +269,20 @@ def cycles(cmd,more,mirror,other,select):
         extra=more if dual else []
         if dual and not positive:
             extra=["alice" if v=="bob" else v for v in more]
+            # The existing second cache belongs to another account. Even
+            # with a valid Alice session it must be refused before HTTP.
+            calls=select("pair-ok")
+            start=len(calls)
+            bad=subprocess.run([*cmd,*extra,*flags],input=b"{}",capture_output=True,timeout=20)
+            assert bad.returncode==2 and not calls[start:] and not bad.stdout
+            same=mirror.parent/"second-alice"
+            same.mkdir(mode=0o700)
+            single=[str(same) if v==str(mirror) else v for v in cmd]
+            subprocess.run([*single,*flags],input=b"{}",capture_output=True,timeout=20,check=True)
+            extra=[str(same) if v==str(other) else v for v in extra]
         args=cmd+["--no-progress-bar","--log-level","error"]+extra+flags
         def state():
-            return [d.joinpath("ferrylight.state").read_bytes() for d in (mirror,other)]
+            return [d.joinpath("ferrylight.state").read_bytes() for d in ((mirror,other,same) if dual and not positive else (mirror,other))]
         before=state()
         calls=select("pair-ok" if dual else "watch-unavailable" if name=="retry" or key=="restart.error" else "ok")
         start=len(calls)
@@ -272,7 +299,7 @@ def cycles(cmd,more,mirror,other,select):
                     recovered=False
                     while len(commits)<2:
                         assert child.poll() is None and time.monotonic()<deadline
-                        if name=="retry" and events("zones/list")>=3:
+                        if name=="retry" and events("private/zones/list")>=1:
                             select("ok")
                             recovered=True
                         current=target.stat().st_ino
@@ -292,7 +319,7 @@ def cycles(cmd,more,mirror,other,select):
         else:
             p=subprocess.run(args,input=b"{}",capture_output=True,timeout=20)
             code,stdout,stderr=p.returncode,p.stdout,p.stderr
-            assert bool(code)!=positive,key
+            assert bool(code)!=(positive or dual),key
             if key=="providers.error":
                 assert code==2 and b"<redacted>" in stdout and not stderr
                 hostile=os.urandom(16).hex()+"\nexample@example.invalid"
@@ -327,10 +354,12 @@ def cycles(cmd,more,mirror,other,select):
             assert status==code==130 and len(commits)==2 and not files and state()==before
             ref=(["unavailable"] if name=="retry" else [])+["cycle"]*seen.count("index")
             candidate=(["unavailable"] if recovered else [])+["cycle"]*len(commits)
+            assert events("private/zones/list")==seen.count("alice")
             traces=[t+["interrupt","reaped"] for t in (ref,candidate)]
         if key=="profiles.error":
-            assert seen.count("alice")==2 and not calls[start:] and status==0 and code==2
-            traces=[["duplicate-owner","processed","reaped"],["duplicate-owner","refused","reaped"]]
+            assert seen.count("alice")==2 and status==code==0
+            assert events("private/zones/list")==events("changes/zone")==2
+            traces=[["duplicate-owner","processed","reaped"] for _ in range(2)]
         compare("automation",key,(status,out,err,dict(attempts=seen.count("alice")+seen.count("bob"),files=[])),
                 (code,stdout,stderr,dict(attempts=events("private/zones/list"),files=[])),baseline,trace,traces)
     select("ok")

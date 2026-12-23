@@ -1,4 +1,5 @@
 """Loopback CloudKit fixtures. Requires a disposable D-Bus and keyring from tests/vault.sh."""
+import hashlib
 import json
 import wire
 import media_wire
@@ -55,6 +56,17 @@ class Handler(BaseHTTPRequestHandler):
                 return
         else:
             assert self.headers["Cookie"] == f"X-APPLE-WEBAUTH-TOKEN={canary}-{owner}"
+        if self.path=="/validate":
+            assert not data
+            calls.append(("validate",data))
+            reply={"dsInfo":{"dsid":signature},"webservices":{
+                key:{"url":f"https://localhost:{server.server_port}/{key}"} for key in ("ckdatabasews","photosupload")}}
+            if mode=="no-upload-service":
+                del reply["webservices"]["photosupload"]
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps(reply).encode())
+            return
         assert self.path.startswith("/database/1/com.apple.photos.cloud/production/")
         action = self.path.split("/production/")[1]
         calls.append((action, data))
@@ -172,6 +184,21 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     assert rank == 3 and "continuationMarker" not in data
                     out = dict(records=[], syncToken="t0")
+        # Standard record metadata and signed resources on both endpoints.
+        if op in ("records/query","records/lookup") and mode in ("ok","operations"):
+            for record in out.get("records",[]):
+                if record.get("recordName") not in ("a","m","master-a"):
+                    continue
+                record.setdefault("zoneID",zone)
+                record.setdefault("recordChangeTag","v1")
+                values=record["fields"]
+                if record["recordType"]=="CPLAsset":
+                    values.setdefault("assetDate",{"value":86400000})
+                elif record["recordType"]=="CPLMaster":
+                    for key in ("resOriginalRes","resJPEGThumbRes"):
+                        values.setdefault(key,{"value":dict(size=len(media_wire.SMALL),
+                            downloadURL=f"https://localhost:{server.server_port}/media/a?sig={signature}",
+                            fileChecksum="fixture",sha256=hashlib.sha256(media_wire.SMALL).hexdigest())})
         self.send_response(200)
         self.end_headers()
         self.wfile.write(json.dumps(out).encode())
@@ -252,9 +279,14 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
     assert mobile("live-check")==run("--list-libraries")=="PrimarySync\nSharedSync\n"
     media_wire.requests.clear()
     report=json.loads(mobile("contract-check","--session",owner))
-    assert report==dict(status="ok",libraries=2,visible=2,thumbnailBytes=len(media_wire.SMALL))
+    assert report==dict(status="ok",exitCode=0,reason="",step="done",shape=sorted(set(report["shape"])))
+    assert not any(secret in str(report) for secret in (signature,canary,"same.jpg","IMG_42.JPG","localhost"))
+    assert "validate HTTP 200" in report["shape"] and ("validate",{}) in calls
+    assert "records/query syncToken: string" in report["shape"]
+    for endpoint in ("records/query","records/lookup"):
+        assert f"{endpoint} records[CPLMaster].fields.resJPEGThumbRes.value.size: number" in report["shape"]
     assert media_wire.requests==[(0,len(media_wire.SMALL)-1)]
-    for mode in ("media-bad","media-short","media-redirect","busy","marker"):
+    for mode in ("media-bad","media-short","media-redirect","busy","marker","no-upload-service"):
         invalid=[sys.argv[1],"--mobile","contract-check","--session",owner,"-u",owner,"--test-ca",str(root/"ca")]
         p=subprocess.run(invalid,capture_output=True,timeout=12)
         assert p.returncode==1 and not p.stdout and signature.encode() not in p.stderr

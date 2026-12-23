@@ -76,7 +76,7 @@ def parse():
             or a.auth_only and set(a.username)!={"fixture-login"} or a.directory and a.providers!=["keyring"]):
         parser.error("")
     count=len(a.username)
-    if (count>8 or a.directory and (len(a.directory)!=count or len(set(a.username))!=count)
+    if (count>8 or a.directory and len(a.directory)!=count
             or a.cookie_directory and len(a.cookie_directory)!=count
             or count>1 and a.auth_only and not a.cookie_directory):
         parser.error("")
@@ -193,6 +193,13 @@ def approval(a,feed=None):
                     self.headers.get_all("Content-Type")!=["application/x-www-form-urlencoded"] or
                     self.headers.get_all("Content-Length") not in (["0"],[str(len(token)+8)],[str(len(token)+7)])):
                 return self.respond(403)
+            tokens=self.headers.get_all("X-CSRF-Token")
+            if tokens is not None:
+                if (not feed or not a.webui_api or self.path not in ("/resume","/cancel")
+                        or self.headers["Content-Length"]!="0" or len(tokens)!=1
+                        or not tokens[0].isascii() or not secrets.compare_digest(tokens[0],token)):
+                    return self.respond(403)
+                return self.control(self.path[1:])
             if self.headers["Content-Length"]=="0":
                 if self.path==approval_path and not feed:
                     return self.respond(400,acknowledgement(self.path,a.username,False),"text/html")
@@ -204,15 +211,18 @@ def approval(a,feed=None):
                     continue
                 if secrets.compare_digest(body,(action+"="+token).encode()):
                     if feed:
-                        if action=="cancel":
-                            feed.stop.set()
-                        feed.resume.set()
-                        return self.respond(200,b"Ok")
+                        return self.control(action)
                     self.server.decision=action
                     if self.path==approval_path:
                         return self.respond(200,acknowledgement(self.path,a.username,True),"text/html")
                     return self.respond(200,b"Complete")
             self.respond(403)
+
+        def control(self,action):
+            if action=="cancel":
+                feed.stop.set()
+            feed.resume.set()
+            return self.respond(200,b"Ok")
 
     # Quiet mode has a documented rendezvous port, as in the downloader.
     # Fail on a collision rather than connecting to another process.
@@ -248,8 +258,7 @@ def hook(path):
                               cwd="/",env={"PATH":"/usr/bin:/bin"},stdin=subprocess.DEVNULL,
                               stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL) as child:
             try:
-                if child.wait(timeout=2):
-                    raise ValueError()
+                return child.wait(timeout=2)==0
             except (subprocess.TimeoutExpired,KeyboardInterrupt):
                 os.killpg(child.pid,signal.SIGKILL)
                 raise
@@ -263,7 +272,12 @@ def notify(a,mail_secret):
     failed=False
     if a.notification_script:
         try:
-            hook(a.notification_script)
+            if not hook(a.notification_script):
+                failed=True
+                if not a.notification_email and getattr(a,"auth_only",False):
+                    # A completed hook cannot replace the primary authentication
+                    # error. Timeouts and unsafe hooks still fail separately.
+                    a.hook_failed=True
         except (OSError,ValueError,subprocess.TimeoutExpired):
             failed=True
     if a.notification_email:
@@ -468,6 +482,15 @@ def run():
         jobs=[(p,stack.enter_context(profile_lock(p)),[binary,"-u",p.username,"--test-ca",a.test_ca])
               for p in profiles]
         if a.directory:
+            if len(set(a.username))!=len(a.username):
+                # Before a duplicate-owner refresh, require independent
+                # existing snapshots and verify every scope without network.
+                for profile,env,cmd in jobs:
+                    check=subprocess.run([*cmd,"--cache",profile.directory,"--offline"],env=env,
+                                         stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,
+                                         stderr=subprocess.DEVNULL,timeout=10)
+                    if check.returncode:
+                        return 2
             return watch(a,jobs,mail_secret)
         status=0
         for (profile,env,cmd),item in zip(jobs,inputs):
@@ -499,7 +522,7 @@ def authenticate(a,env,binary,args,data,mail_secret):
         p=subprocess.run([binary,"session","login",*args],env=env,input=json.dumps(data).encode(),timeout=30,capture_output=True)
         break
     if p.returncode and p.stderr.strip()==b"Expired":
-        if not notify(a,mail_secret):
+        if not notify(a,mail_secret) and not getattr(a,"hook_failed",False):
             raise ValueError()
         print("expired",file=sys.stderr)
     elif a.log_level!="error" or p.returncode:

@@ -298,10 +298,13 @@ impl Options {
                 }
                 for path in ROOTS.iter().filter_map(|k| o.get(k)) {
                     let path = fs::canonicalize(path).map_err(|_| None)?;
-                    if destinations
-                        .iter()
-                        .any(|d| d.starts_with(&path) || path.starts_with(d))
-                    {
+                    // A read-only batch may plan paths below another root.
+                    // Identical roots and every overlapping write stay forbidden.
+                    if destinations.iter().any(|d| {
+                        d == &path
+                            || (!o.has("--only-print-filenames")
+                                && (d.starts_with(&path) || path.starts_with(d)))
+                    }) {
                         return Err(None);
                     }
                     destinations.push(path);

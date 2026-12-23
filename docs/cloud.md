@@ -279,7 +279,12 @@ offline diagnostic behavior.
   `live-check --relogin` exercises refresh. `contract-check --session PROFILE`
   verifies the stored session by reading zones, scanning the private library
   and verifying a bounded thumbnail range against the declared size and SHA-256.
-  A read failure stops the check before any upload.
+  A read failure stops the check before any upload. The fixture also serves
+  `/validate` under the same pinned authority. Service URLs are never followed.
+  After success the command reports status, exitCode, step, reason and an
+  ordered list of field types from the validate, query and lookup responses.
+  Arbitrary field names and values are excluded. The report is deferred until
+  an optional upload succeeds.
 * `live-check` lists libraries. Add `--albums`, `--storage` or `--people`
   to select a read.
 * `live-check --album-create FOLDER TITLE --confirm-write` derives a stable
@@ -289,6 +294,10 @@ offline diagnostic behavior.
 * `live-check --write DIR --confirm-write` and `contract-check --session PROFILE
   --upload DIR --confirm-write` take a JSON object such as
   `{"names":["photo","video"]}` on stdin. The transfer cap is 16 MiB per part.
+  A live-check fixture write probes the library and thumbnail before and
+  after upload. It resubmits the same immutable manifest for reservation
+  and requires confirmation that the object already exists. An ambiguous
+  acknowledgment stops the check without retransmitting bytes.
 
 These fixture actions use a normalized protocol. Live login, legacy snapshot
 import, the external large video generator and live mutations remain
