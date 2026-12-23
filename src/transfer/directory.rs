@@ -1,5 +1,7 @@
 //! Linux publication anchored at an open directory, with no symlink traversal.
-use super::{io, safe, verify, Error, Resource};
+#[cfg(target_os = "linux")]
+use super::{io, safe, verify};
+use super::{Error, Resource};
 use std::path::Path;
 
 pub struct Directory {

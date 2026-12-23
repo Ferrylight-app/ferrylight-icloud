@@ -13,11 +13,25 @@ bin="$ANDROID_HOME/ndk/$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
 export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$bin/x86_64-linux-android26-clang"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$bin/aarch64-linux-android26-clang"
 cargo build --locked --release --bin ferrylight-page --target x86_64-linux-android --target aarch64-linux-android
-echo no | avdmanager create avd --name test --package "$image" --force
+export ANDROID_USER_HOME="$RUNNER_TEMP/android-user"
+export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+mkdir -p "$ANDROID_AVD_HOME"
+avd="$ANDROID_AVD_HOME/test.avd"
+echo no | avdmanager create avd --name test --package "$image" --path "$avd" --force
+test -s "$avd/config.ini"
+# Keep the emulator and command-line tools on the same isolated AVD registry.
+printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$avd" > "$ANDROID_AVD_HOME/test.ini"
+emulator -list-avds | grep -Fx test
 if [[ ! -w /dev/kvm ]]; then sudo setfacl -m "u:$(id -un):rw" /dev/kvm; fi
-emulator @test -no-window -no-snapshot -no-boot-anim -no-audio -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+emulator -avd test -no-window -no-snapshot -no-boot-anim -no-audio -gpu swiftshader -memory 2048 -cores 2 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+pid=$!
 trap 'if [[ $? != 0 ]]; then tail -40 "$RUNNER_TEMP/emulator.log"; fi; timeout 10 adb emu kill || true' EXIT
-timeout 240 adb wait-for-device
+for _ in {1..120}; do
+    kill -0 "$pid"
+    if adb get-state 2>/dev/null | grep -qx device; then break; fi
+    sleep 2
+done
+adb get-state | grep -qx device
 timeout 300 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 3; done'
 adb push target/x86_64-linux-android/release/ferrylight-page /data/local/tmp/projection
 adb shell chmod 700 /data/local/tmp/projection

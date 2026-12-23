@@ -46,9 +46,9 @@ Use `--help` or `--version` without stdin for discovery. Replay output is JSON. 
   Authenticate the manifest separately. The CLI keeps partial bytes only for the current process.
 * Output requires both `--directory` and `--name`. Supply a private, existing, stable directory with trusted ancestors.
   Use a single ASCII filename of 1–120 letters, digits, underscores, hyphens or dots, without leading or trailing dots
-  or Windows device stems. The publisher uses exclusive temporary creation, file sync and a no-replace hard link.
-  Use a filesystem supporting hard links. A crash can leave a hidden part file. Inspect it before retrying.
-  Concurrent hostile directory mutation and crash recovery of directory metadata are outside this preview.
+  or Windows device stems. Linux publication pins directory handles, syncs file contents, links without replacement and syncs the directory.
+  Use procfs and a filesystem supporting hard links. A process crash can leave a private hidden staging file.
+  See [publication boundaries](network.md#linux-publication-boundary) for crash recovery and supported filesystems.
 
 ## Reference check
 

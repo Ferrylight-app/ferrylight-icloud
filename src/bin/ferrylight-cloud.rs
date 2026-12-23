@@ -10,7 +10,7 @@ const HELP: &str =
 [--test-favorite ID with --test-ca only]
 [--library NAME] [--refresh] [--ignore-indexing-state] [--recent N]
 [--exclude-filename PATTERN]... [--skip-screenshots] [--skip-photos | --skip-videos] [--skip-live-photos]
-[--skip-created-before YYYY-MM-DD] [--skip-created-after YYYY-MM-DD]
+[--skip-created-before ISO_DATE_OR_TIMESTAMP] [--skip-created-after ISO_DATE_OR_TIMESTAMP]
 Reads a preprovisioned Secret Service profile. No sign-in. Test CA mode accepts localhost only.";
 
 fn midnight(s: &str) -> Result<i64, ()> {
@@ -53,6 +53,60 @@ fn midnight(s: &str) -> Result<i64, ()> {
         + day
         - 1;
     Ok((days - 719162) * 86400000)
+}
+
+/// ISO dates use UTC midnight. Timestamps require an explicit zone to avoid host-local ambiguity.
+fn timestamp(value: &str) -> Result<i64, ()> {
+    if !value.is_ascii() || value.len() < 10 {
+        return Err(());
+    }
+    let base = midnight(&value[..10])?;
+    if value.len() == 10 {
+        return Ok(base);
+    }
+    let digits = |s: &str, max: i64| {
+        if s.len() != 2 || !s.bytes().all(|v| v.is_ascii_digit()) {
+            return Err(());
+        }
+        let number = s.parse::<i64>().map_err(|_| ())?;
+        (number <= max).then_some(number).ok_or(())
+    };
+    let time = value[10..].strip_prefix('T').ok_or(())?;
+    let (clock, offset) = if let Some(clock) = time.strip_suffix('Z') {
+        (clock, 0)
+    } else {
+        let (clock, zone) = time.split_at(time.len().checked_sub(6).ok_or(())?);
+        let sign = match zone.as_bytes()[0] {
+            b'+' => 1,
+            b'-' => -1,
+            _ => return Err(()),
+        };
+        if &zone[3..4] != ":" {
+            return Err(());
+        }
+        (
+            clock,
+            sign * (digits(&zone[1..3], 23)? * 60 + digits(&zone[4..], 59)?),
+        )
+    };
+    let (h, rest) = clock.split_once(':').ok_or(())?;
+    let (m, sec) = rest.split_once(':').ok_or(())?;
+    let (s, millis) = if let Some((s, fraction)) = sec.split_once('.') {
+        if fraction.is_empty()
+            || fraction.len() > 3
+            || !fraction.bytes().all(|c| c.is_ascii_digit())
+        {
+            return Err(());
+        }
+        (
+            s,
+            fraction.parse::<i64>().map_err(|_| ())? * 10_i64.pow(3 - fraction.len() as u32),
+        )
+    } else {
+        (sec, 0)
+    };
+    let minutes = digits(h, 23)? * 60 + digits(m, 59)? - offset;
+    Ok(base + (minutes * 60 + digits(s, 59)?) * 1000 + millis)
 }
 
 struct Options {
@@ -128,15 +182,15 @@ fn parse(args: Vec<String>) -> Result<Options, ()> {
     }
     let before = values
         .get("--skip-created-before")
-        .map(|v| midnight(v))
+        .map(|v| timestamp(v))
         .transpose()?
         .unwrap_or(i64::MIN);
     let after = values
         .get("--skip-created-after")
-        .map(|v| midnight(v))
+        .map(|v| timestamp(v))
         .transpose()?
         .unwrap_or(i64::MAX);
-    if before >= after {
+    if before > after {
         return Err(());
     }
     let recent = values
@@ -312,6 +366,24 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn offset_boundaries() {
+        assert_eq!(timestamp("1970-01-01T01:00:00+01:00"), Ok(0));
+        assert_eq!(timestamp("1969-12-31T23:59:59.999Z"), Ok(-1));
+        assert_eq!(timestamp("1970-01-01T00:00:00.1-00:01"), Ok(60100));
+        for part in [
+            "",
+            "12:00:00",
+            "12:00:00+24:00",
+            "12:00:00+01:60",
+            "00:00:60Z",
+            "00:00:00.0001Z",
+            "Ω",
+        ] {
+            assert!(timestamp(&format!("1970-01-01T{part}")).is_err());
+        }
+    }
+
     #[test]
     fn utc_boundaries() {
         assert_eq!(midnight("1970-01-01"), Ok(0));

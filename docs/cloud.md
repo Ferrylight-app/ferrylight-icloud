@@ -2,7 +2,7 @@
 
 This read-only subset speaks CloudKit-shaped HTTPS directly. The integration suite uses a disposable loopback server
 and synthetic accounts. Live service compatibility is unverified. There is no Apple login, credential acquisition,
-2FA, token refresh, remote logout, write operation or direct CDN download. The separate [fetch](network.md) command
+2FA, token refresh, remote logout, production write operation or direct CDN download. The separate [fetch](network.md) command
 still requires its own gateway. MCP has no access to either client or its sessions.
 
 ## Run the synthetic test
@@ -18,8 +18,8 @@ bash ci/keyring.sh target/debug/ferrylight-cloud
 bash ci/reference.sh
 ~~~
 
-The last command checks a pinned icloudpd checkout. The parser suite compares 19 exit codes with the upstream engine
-stubbed. Separately, tests/behavior.py runs the real where_builder predicate in 11 cases and compares the selected IDs
+The last command checks a pinned icloudpd checkout. The parser suite checks the aliases of all 66 groups and compares 19 exit codes with the upstream engine
+stubbed. Separately, tests/behavior.py runs the real where_builder predicate in 16 cases and compares the selected IDs
 to CLI output from the HTTPS server. This covers inclusive UTC dates, filename patterns, screenshots and media filters.
 It does not establish parity for the complete CLI or storage effects.
 
@@ -63,7 +63,7 @@ Run ferrylight-cloud --help to inspect options. With a provisioned synthetic pro
   five-minute lifetime. There is no persistent index. This preview queries visible assets and returns a JSON array
   of IDs and selected metadata. Hidden and deleted entries stay out of CLI output. Treat the output as sensitive.
 * --recent selects newest items before filtering. --skip-created-before and --skip-created-after accept YYYY-MM-DD
-  at UTC midnight. Undated records fail active date filters. --skip-screenshots uses assetSubtypeV2 equal to 3.
+  at UTC midnight or YYYY-MM-DDTHH:MM:SS with optional 1–3 fractional digits and a required Z or ±HH:MM offset. Equal endpoints select that instant. Undated records fail active date filters. --skip-screenshots uses assetSubtypeV2 equal to 3.
   Repeated --exclude-filename patterns support ASCII case-insensitive literals, * and ? on STRING filenameEnc.
   Reject bracket patterns, unsupported encodings and missing names when required. Names are never printed.
   --skip-live-photos drops the companion indication. No media bytes are fetched.

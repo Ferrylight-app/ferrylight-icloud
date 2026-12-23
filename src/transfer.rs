@@ -1,7 +1,9 @@
 //! Bounded range transport. The caller supplies a trusted resource and byte source.
 use crate::library::{status, Error, Resource};
 use sha2::{Digest, Sha256};
-use std::{io::ErrorKind, path::Path};
+#[cfg(target_os = "linux")]
+use std::io::ErrorKind;
+use std::path::Path;
 
 pub struct Reply {
     pub status: u64,
@@ -96,6 +98,7 @@ pub fn safe(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
 }
 
+#[cfg(target_os = "linux")]
 fn io(error: std::io::Error) -> Error {
     if error.kind() == ErrorKind::AlreadyExists {
         Error::Conflict

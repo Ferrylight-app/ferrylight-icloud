@@ -1,5 +1,5 @@
 import unittest
-from paired import validate, EXPECTED, METRICS, PAIRS, ROUNDS, assess, summarize
+from paired import audit, TEMPLATE, validate, EXPECTED, METRICS, PAIRS, ROUNDS, assess, summarize
 
 
 def case(loss=0):
@@ -26,6 +26,26 @@ class Controls(unittest.TestCase):
             metrics[i] += 1
             with self.assertRaises(ValueError):
                 validate(dict(data, metrics=metrics))
+
+    def test_full_report_is_recomputed(self):
+        measurement = dict(samples=[100]*5000, metrics=[100, 100, 100, 10000000, 4000], peak_KiB=4000, digest=EXPECTED)
+        rounds = {key: [dict(left=measurement, right=measurement,
+                             order=["left", "right"] if i % 2 == 0 else ["right", "left"])
+                        for i in range(PAIRS)] for key in ROUNDS}
+        report = dict(template=TEMPLATE, expected=EXPECTED, samples=5000, warmup=500, rust="rustc 1.91.1 (test)",
+                      arch="x86_64", binaries=["a"*64, "b"*64], cpu=0, rounds=rounds,
+                      summary={k: summarize(rows) for k, rows in rounds.items()}, outcome="pass", reasons=[])
+        audit(report)
+        for key, value in (("summary", {}), ("warmup", 0), ("expected", "bad"), ("outcome", "inconclusive")):
+            with self.assertRaises(ValueError):
+                audit({**report, key:value})
+        rounds["control"][0]["order"].reverse()
+        with self.assertRaises(ValueError):
+            audit(report)
+        rounds["control"][0]["order"].reverse()
+        rounds["repeat"].pop()
+        with self.assertRaises(ValueError):
+            audit(report)
 
     def test_decisions(self):
         clean = {k: case() for k in ROUNDS}

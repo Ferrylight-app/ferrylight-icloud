@@ -7,6 +7,11 @@ from pyicloud_ipd.services.photos import PhotoAsset
 
 def compare(run, asset, master):
     cases = [
+        ["--skip-created-after", "1970-01-02T00:00:00+01:00"],
+        ["--skip-created-before", "1970-01-01T00:00:00.001Z"],
+        ["--skip-created-before", "1969-12-31T23:59:59-01:00"],
+        ["--skip-created-after", "1970-01-01T23:59:59-00:01"],
+        ["--skip-created-before", "1970-01-01T00:00:00Z", "--skip-created-after", "1970-01-01T00:00:00Z"],
         [], ["--skip-screenshots"], ["--skip-videos"], ["--skip-photos"],
         ["--skip-created-before", "1970-01-02"], ["--skip-created-after", "1970-01-01"],
         ["--skip-created-before", "1970-01-01", "--skip-created-after", "1970-01-02"],
@@ -18,7 +23,8 @@ def compare(run, asset, master):
         def cutoff(key):
             if key not in flags:
                 return None
-            return datetime.datetime.fromisoformat(flags[flags.index(key) + 1]).replace(tzinfo=datetime.timezone.utc)
+            value = datetime.datetime.fromisoformat(flags[flags.index(key) + 1])
+            return value if value.tzinfo else value.replace(tzinfo=datetime.timezone.utc)
         patterns = [flags[i + 1] for i, key in enumerate(flags) if key == "--exclude-filename"]
         expected = []
         for key in ("a", "b"):

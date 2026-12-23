@@ -1,4 +1,6 @@
 """Invoke the pinned parser with the upstream engine replaced before entry."""
+import argparse
+from pathlib import Path
 import contextlib
 import io
 import sys
@@ -20,6 +22,15 @@ def expected(flags):
 
 if __name__ == "__main__":
     from network import run
+    options = Path("docs/options.md").read_text().splitlines()[7:]
+    declared = [line.split(" | ")[1].split() for line in options]
+    actual = []
+    for prepare in (reference.add_options_for_user, reference.add_user_option, reference.add_global_options):
+        parser = prepare(argparse.ArgumentParser(add_help=False))
+        actual.extend(action.option_strings for action in parser._actions if action.option_strings)
+    assert len({line.split(" | ")[0] for line in options}) == 66
+    assert len(actual) == 66 and sorted(actual) == sorted(declared)
+    print("PASS 66 option groups and aliases against upstream parser")
     with run() as host:
         count = 0
         for flags in [
