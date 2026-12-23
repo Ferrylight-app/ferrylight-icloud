@@ -202,3 +202,10 @@ Kotlin runtime dependency. CI-only JVM tooling is checksum-pinned. No dashboard 
 treated as a successful scan. Reject missing languages, failed invocations, high or critical
 results, errors, incomplete dependency summaries and leaks. Only report digests and non-sensitive
 counts are archived. The independent assessment of unresolved findings remains separate.
+
+The WebView test leaves scripting off. A synthetic projection from the Android binary is
+validated, persisted privately and read again after force-stop with network availability
+disabled. Both launches request two cross-origin stylesheets. The probe checks both
+interceptions and the rendered pixel (green for the allowed response, red if the denied
+response overrides it, blue if neither applied). The second launch deletes the private
+copy. Chromium separately tests JavaScript fetch, Cache Storage, offline denial and clearing.

@@ -28,16 +28,21 @@ keytool -genkeypair -keystore probe.jks -alias probe -keyalg RSA -validity 1 -dn
 apksigner sign --ks probe.jks --ks-pass env:FIXTURE_PASS aligned.apk
 adb install aligned.apk
 python3 -B "$here/tests/android_sessions.py" assets/loopback.pem key
-adb logcat -c
-adb shell am start -W -n test.projection/.Probe
-for _ in {1..60}; do
-    result=$(adb logcat -d -s FixtureProbe:I)
-    if [[ "$result" == *OFFLINE_OK* ]]; then
-        echo 'PASS WebView offline cache and CORS'
-        exit 0
+for phase in CACHE_READY OFFLINE_OK; do
+    offline=false
+    if [[ "$phase" == OFFLINE_OK ]]; then offline=true; fi
+    adb shell am force-stop test.projection
+    adb logcat -c
+    adb shell am start -W -n test.projection/.Probe --ez offline "$offline"
+    for _ in {1..60}; do
+        result=$(adb logcat -d -s FixtureProbe:I)
+        if [[ "$result" == *FAILED* || "$result" == *ERROR* ]]; then break; fi
+        if [[ "$result" == *"$phase"* ]]; then break; fi
+        sleep 1
+    done
+    if [[ "$result" != *"$phase"* || "$result" == *FAILED* || "$result" == *ERROR* ]]; then
+        adb logcat -d -s FixtureProbe:I AndroidRuntime:E
+        exit 1
     fi
-    if [[ "$result" == *FAILED* || "$result" == *ERROR* ]]; then break; fi
-    sleep 1
 done
-adb logcat -d -s FixtureProbe:I AndroidRuntime:E
-exit 1
+echo 'PASS WebView offline cache and CORS'
