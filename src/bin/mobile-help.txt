@@ -5,15 +5,18 @@ Never pass credentials as arguments. Linux Direct reads prompts from stdin.
   login PROFILE | live-check [--relogin | --storage | --albums | --people]
   contract-check --session PROFILE [--upload FILE JOB SHA256 --confirm-write]
   live-check --album-create FOLDER JOB --confirm-write   (title on stdin)
+  live-check --album-create FOLDER JOB --since-stdin --confirm-write   (title then change token on stdin, reconcile only)
   live-check --folder-create JOB --confirm-write   (title on stdin)
   live-check --album-add ALBUM ASSET [ASSET ...] --confirm-write
   live-check --write DIR --confirm-write   (private relative directory, one JPEG or MP4)
-  contract-check --session PROFILE --upload DIR --confirm-write
+  contract-check --session PROFILE --upload DIR --confirm-write   (private relative directory, 1 to 64 JPEG or MP4 files)
   live-check --write FILE JOB SHA256 --confirm-write
   live-check --write-live JOB JPG SHA256 SLOT MOV SHA256 --confirm-write (loopback only)
   live-check --recover-upload JOB MASTER ASSET --confirm-write
   fixtures <dir>
-Contract checks count visible assets and verify a JPEG thumbnail before upload.
+A bare live-check lists zones and counts albums before reporting changes for the primary library.
+Contract checks validate the first joined page and a thumbnail Range before upload.
+Contract exits include 3 for shape, 4 for session and 5 for transport errors.
 People are existing classifications. Face recognition is unavailable.
 Use a UUID per upload and a different UUID for its companion. Keep them for retries.
 Append --confirm-write before --profile for writes. Direct returns JSON.

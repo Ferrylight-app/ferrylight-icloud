@@ -79,6 +79,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, {"libraries": [{"zone": secret, "indexed": True}]})
         if mode == "wrong":
             return self.send(200, b'{"owner":"bob","libraries":[]}')
+        if mode=="secondary" and self.path=="/libraries":
+            return self.send(200,{"libraries":[dict(zone="SharedSync",indexed=True)]})
+        if mode=="secondary" and self.path.startswith("/pages?zone=SharedSync"):
+            return self.send(200,dict(zone="SharedSync",status=200,changes=[],token="v1",
+                                      albums=[dict(id="album",kind="album",name="Park",members=[])]))
         if self.path == "/libraries":
             return self.send(200, {"libraries": [{"zone": "PrimarySync", "indexed": mode != "indexing"}]})
         if self.path.startswith("/pages?zone=PrimarySync"):
@@ -89,6 +94,9 @@ class Handler(BaseHTTPRequestHandler):
             if mode=="jpeg-library" and not more:
                 item["master"]["resOriginalFileType"]={"value":"public.jpeg"}
                 page["albums"]=[dict(id="album",kind="album",name="Trip",members=["asset"])]
+            if mode=="subset" and not more:
+                page["changes"].append(dict(item,id="second"))
+                page["albums"]=[dict(id="album",kind="album",name="Park",members=["second"])]
             if mode=="two" and not more:
                 page["changes"].append(dict(item,id="second"))
             if mode == "video":
@@ -101,6 +109,7 @@ class Handler(BaseHTTPRequestHandler):
             if mode == "live" and not more:
                 item["master"]["resOriginalFileType"]={"value":"public.heic"}
                 item["master"]["resOriginalVidComplRes"] = item["master"]["resOriginalRes"]
+                item["master"]["resVidMedRes"] = item["master"]["resOriginalRes"]
                 page["albums"] = [dict(id="album", kind="album", name="Trip", members=["asset"])]
             if more:
                 page.update(cursor="second", token="t1")

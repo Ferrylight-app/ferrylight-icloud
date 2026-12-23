@@ -779,23 +779,28 @@ fn mobile_direct(args: &[String]) -> Option<ExitCode> {
             vec!["recover-upload", "PrimarySync", job, master, asset]
         }
         ["contract-check", "--session", p, "--upload", file, job, hash, "--confirm-write"]
-            if named == Some(*p) =>
+            if named.is_none() || named == Some(*p) =>
         {
+            profile = p;
             vec!["contract", "PrimarySync", job, file, hash]
         }
-        ["live-check"] => vec!["delta", "PrimarySync"],
+        ["live-check"] => vec!["live-check", "PrimarySync"],
         ["contract-check", "--session", p] if named.is_none() || named == Some(*p) => {
             profile = p;
             vec!["contract", "PrimarySync"]
         }
         ["live-check", "--write", dir, "--confirm-write"] => vec!["write-directory", dir],
         ["contract-check", "--session", p, "--upload", dir, "--confirm-write"]
-            if named == Some(*p) =>
+            if named.is_none() || named == Some(*p) =>
         {
+            profile = p;
             vec!["probe-directory", dir]
         }
         ["live-check", "--write", file, job, hash, "--confirm-write"] => {
             vec!["upload", "PrimarySync", job, file, hash]
+        }
+        ["live-check", "--album-create", folder, job, "--since-stdin", "--confirm-write"] => {
+            vec!["reconcile-album", "PrimarySync", job, folder]
         }
         ["live-check", "--album-create", folder, job, "--confirm-write"] => {
             vec!["create-album", "PrimarySync", job, folder]
@@ -914,57 +919,63 @@ fn directory_job(dir: &str, probe: bool) -> Option<Vec<String>> {
     {
         return None;
     }
-    let mut entries = fs::read_dir(".").ok()?;
-    let name = entries.next()?.ok()?.file_name().into_string().ok()?;
-    if entries.next().is_some()
-        || !matches!(
-            name.to_ascii_lowercase().rsplit('.').next(),
-            Some("jpg" | "jpeg" | "mp4")
-        )
-    {
+    let mut names = fs::read_dir(".")
+        .ok()?
+        .take(65)
+        .map(|entry| entry.ok()?.file_name().into_string().ok())
+        .collect::<Option<Vec<_>>>()?;
+    if names.is_empty() || names.len() > 64 || !probe && names.len() != 1 {
         return None;
     }
-    let f = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(&name)
-        .ok()?;
-    let m = f.metadata().ok()?;
-    if !m.is_file() || m.nlink() != 1 || !(8..=1 << 34).contains(&m.len()) {
-        return None;
-    }
-    let mut h = Sha256::new();
-    let mut input = f.take(m.len() + 1);
-    let mut buf = [0; 65536];
-    let mut count = 0u64;
-    loop {
-        let n = input.read(&mut buf).ok()?;
-        if n == 0 {
-            break;
-        }
-        h.update(&buf[..n]);
-        count += n as u64;
-    }
-    if count != m.len() {
-        return None;
-    }
-    let digest = ferrylight_icloud::hex(&h.finalize());
-    let hex = ferrylight_icloud::hex(&Sha256::digest(format!("mobile-v1/{name}/{digest}")));
-    let job = format!(
-        "{}-{}-8{}-a{}-{}",
-        &hex[..8],
-        &hex[8..12],
-        &hex[13..16],
-        &hex[17..20],
-        &hex[20..32]
-    );
-    Some(vec![
+    names.sort();
+    let mut plan = vec![
         if probe { "contract" } else { "upload" }.into(),
         "PrimarySync".into(),
-        job,
-        name,
-        digest,
-    ])
+    ];
+    for name in names {
+        if !matches!(
+            name.to_ascii_lowercase().rsplit('.').next(),
+            Some("jpg" | "jpeg" | "mp4")
+        ) {
+            return None;
+        }
+        let f = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(&name)
+            .ok()?;
+        let m = f.metadata().ok()?;
+        if !m.is_file() || m.nlink() != 1 || !(8..=1 << 34).contains(&m.len()) {
+            return None;
+        }
+        let mut h = Sha256::new();
+        let mut input = f.take(m.len() + 1);
+        let mut buf = [0; 65536];
+        let mut count = 0u64;
+        loop {
+            let n = input.read(&mut buf).ok()?;
+            if n == 0 {
+                break;
+            }
+            h.update(&buf[..n]);
+            count += n as u64;
+        }
+        if count != m.len() {
+            return None;
+        }
+        let digest = ferrylight_icloud::hex(&h.finalize());
+        let hex = ferrylight_icloud::hex(&Sha256::digest(format!("mobile-v1/{name}/{digest}")));
+        let job = format!(
+            "{}-{}-8{}-a{}-{}",
+            &hex[..8],
+            &hex[8..12],
+            &hex[13..16],
+            &hex[17..20],
+            &hex[20..32]
+        );
+        plan.extend([job, name, digest]);
+    }
+    Some(plan)
 }
 
 #[cfg(target_os = "linux")]

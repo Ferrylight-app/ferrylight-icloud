@@ -31,7 +31,7 @@ fn options() -> OpenOptions {
     o
 }
 
-struct Source<'a> {
+pub(super) struct Source<'a> {
     group: &'a str,
     name: &'a str,
     digest: &'a str,
@@ -40,7 +40,12 @@ struct Source<'a> {
     millis: u64,
 }
 impl<'a> Source<'a> {
-    fn open(s: &mut Direct<'_>, group: &'a str, name: &'a str, digest: &'a str) -> Result<Self> {
+    pub(super) fn open(
+        s: &mut Direct<'_>,
+        group: &'a str,
+        name: &'a str,
+        digest: &'a str,
+    ) -> Result<Self> {
         check(
             group.len() == 36
                 && group.bytes().enumerate().all(|(i, c)| {
@@ -129,10 +134,12 @@ impl<'a> Source<'a> {
                 .configure_request(req)
                 .timeout_global(Some(Duration::from_secs(300)))
                 .build();
+            s.last_status = None;
             let response = s.agent.run(req);
             s.active()?;
             match response {
                 Ok(r) => {
+                    s.observe(&r)?;
                     check(matches!(r.status().as_u16(), 200 | 201))?;
                     break r;
                 }
@@ -240,7 +247,9 @@ impl Library<'_, '_> {
                 .timeout_global(Some(Duration::from_secs(300)))
                 .build();
             self.session.active()?;
+            self.session.last_status = None;
             let mut response = self.session.agent.run(req).map_err(|_| Failure)?;
+            self.session.observe(&response)?;
             check(
                 response.status().as_u16() == 200
                     && response
@@ -395,7 +404,7 @@ impl Library<'_, '_> {
         Ok(())
     }
     pub(super) fn probe(&mut self) -> Result<()> {
-        self.smart("ALL")?;
+        self.walk("ALL", true)?;
         let ids = self.session.result["items"].take();
         self.session
             .result
@@ -423,6 +432,25 @@ impl Library<'_, '_> {
         let size = number(&res["size"])?;
         check((4..=LIMIT as u64).contains(&size))?;
         let (host, path) = signed(&res["downloadURL"])?;
+        let n = size.min(1024);
+        let mut partial = self.session.send(
+            self.session
+                .request("GET", host, path)
+                .header("Range", "bytes=0-1023"),
+            &[],
+        )?;
+        check(
+            partial.status().as_u16() == 206
+                && partial.headers().get_all("content-range").iter().count() == 1
+                && partial.headers()["content-range"] == format!("bytes 0-{}/{size}", n - 1),
+        )?;
+        let mut prefix = Zeroizing::new(Vec::new());
+        partial
+            .body_mut()
+            .as_reader()
+            .take(n + 1)
+            .read_to_end(&mut prefix)?;
+        check(prefix.len() as u64 == n)?;
         let mut r = self
             .session
             .send(self.session.request("GET", host, path), &[])?;
@@ -434,6 +462,7 @@ impl Library<'_, '_> {
             .read_to_end(&mut bytes)?;
         check(
             bytes.len() as u64 == size
+                && bytes.starts_with(&prefix)
                 && bytes.starts_with(&[255, 216])
                 && bytes.ends_with(&[255, 217]),
         )?;

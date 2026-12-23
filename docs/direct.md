@@ -175,9 +175,15 @@ Use `ferrylight-cloud --mobile --local-ca CA --port PORT COMMAND --profile PROFI
 against the isolated peer. Commands include session login, status, refresh and
 logout (local only), live-check with --storage, --relogin, --albums or --people,
 and contract-check --session PROFILE for a visible snapshot count and a
-bounded thumbnail length, JPEG marker and digest check. Add
+first-page sync token, positive asset date, linked master size and Base64
+filename checks. The thumbnail must return HTTP 206 with a consistent byte
+range for bytes 0 through 1023 (or EOF), then a bounded complete JPEG with
+the same prefix. The reported digest covers the complete thumbnail. Add
 --upload FILE JOB_UUID SHA256 --confirm-write to upload after this check.
-A bare live-check reads the primary delta. The album and people views project
+A bare live-check lists private and shared zones, walks the visible primary
+index, probes a JPEG, counts non-folder albums and reads the primary delta.
+Its cursor is separate from application sync. This does not yet test every
+HEIC, Live and video variant or walk every shared library. The album and people views project
 distinct fields without committing a shared cursor. People are provider
 labels and memory links. The client does no face recognition.
 For live-check writes use --write FILE JOB_UUID SHA256, --album-create FOLDER JOB
@@ -185,10 +191,23 @@ or --folder-create JOB with the title on stdin, or --album-add ALBUM ASSET
 followed by up to 63 more distinct asset IDs. Append --confirm-write before
 --profile. Batch membership reports the verified prefix as completed. After
 a partial failure retry the whole list to recheck existing links and add missing
-ones. The batch is not atomic. The --write DIR and contract-check --session
-PROFILE --upload DIR forms require a private relative directory containing
-exactly one JPEG or MP4. The client derives a stable job from its name and
-digest and rejects symlinks, extra files and unconfirmed writes. The session
+ones. The batch is not atomic. For an earlier album create, insert
+--since-stdin immediately before --confirm-write and supply the title followed
+by the prior change token on separate lines. This only reconciles an unambiguous
+matching album with a fresh lookup. Missing or conflicting results stop the
+operation without a create. Keep both inputs out of the command line.
+
+Use --write DIR for one JPEG or MP4. The contract-check --session PROFILE
+--upload DIR form accepts one to 64 files in a private relative directory.
+An explicit --confirm-write is required. Names are sorted and all sources
+are checked before the first registration. Each name and digest identifies
+one job. Retrying checks previous registrations by reading the remote bytes
+and linked records. After a lost registration response use --recover-upload
+with a verified pair of provider identifiers and the original job. The
+directory job is the first 32 hex characters of SHA-256 over UTF-8
+`mobile-v1/NAME/LOWERCASE_SHA256`, hyphenated as a UUID with hex characters
+13 and 17 (one-based) set to 8 and a. The CLI rejects symlinks, extra
+unrecognized files and unconfirmed writes. The session
 subcommands also work without --mobile with an explicit --profile. Use synthetic
 inputs only. A terminal prompts without echo. Never put secrets in arguments.
 This adapter does not implement every legacy fixture command or its text output.
@@ -197,6 +216,10 @@ compatibility harness is not direct service evidence.
 
 The output is one JSON object. Check exit status (0 success, 1 failure,
 130 cancellation), ok, stage, authenticated and codeAccepted separately.
+Contract checks additionally return status, exitCode, step, reason and a
+value-free sequence of HTTP phases. Exit 3 signals an invalid response or
+an unresolved registration, 4 an unavailable or rejected session and 5 a
+transport failure, HTTP 429 or server error. Usage errors return 2.
 An accepted code can still leave the client unauthenticated. No raw server
 error is forwarded. Only a trusted, owner-bound account with a secure
 web cookie is stored. Local session material stays in Secret Service.
@@ -241,3 +264,17 @@ executable with an absolute path. It runs with no arguments, no vault
 environment and a two-second timeout only after a validation HTTP 401.
 No SMTP or web UI is configured by this mode. For an isolated peer supply
 both --local-ca and --port. Omitting both selects provider routing.
+
+
+## Profile monitoring
+
+Run `ferrylight-download direct --local-ca CA --port PORT -u PROFILE --auth-only
+--watch-with-interval 60 --webui-api --webui-host 127.0.0.1` with a disposable
+session. The first stdout line gives a loopback URL. Subsequent lines contain
+JSON per profile. Use the form to resume or stop. Requests require the
+original Host, matching Origin and the per-process token. No account data
+or credentials are collected by the UI. Quiet error logging uses port 8080.
+The UI is limited to monitoring and run control. It does not implement a
+password or MFA provider. Use --list-libraries instead of --auth-only for
+private and shared zone names, or --list-albums for primary membership.
+Only local opt-in expiry hooks are supported here.

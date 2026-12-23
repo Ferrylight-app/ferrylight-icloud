@@ -34,6 +34,14 @@ def test(source, sha):
                 dict(direct,writes=[w for w in direct["writes"] if w[0]!=next(c[0] for c in direct["cases"] if c[1]=="gap-apply")]),
                 dict(direct,server=[e for e in direct["server"] if e[0]!=next(c[0] for c in direct["cases"] if c[1]=="gap-retry")]),
                 dict(direct,launcher=direct["program"]),dict(direct,options=direct["options"][1:]),
+                dict(direct,controls=direct["controls"][1:]),dict(direct,interval=[direct["interval"][0],0]),
+                dict(direct,commands=direct["commands"][1:]),
+                dict(direct,commands=[[c,"session login",*r] for c,_,*r in direct["commands"]]),
+                dict(direct,commands=[[*r[:3],None,r[4]] for r in direct["commands"]]),
+                dict(direct,contracts=direct["contracts"][:-1]),
+                dict(direct,contracts=[[*r[:5],r[5][:-1],r[6]] for r in direct["contracts"]]),
+                dict(direct,contracts=[[r[0],"ok",0,"done","",*r[5:]] for r in direct["contracts"]]),
+                dict(direct,server=[e for e in direct["server"] if e[4]!=206]),
                 dict(direct,profiles=direct["profiles"][::-1]),
                 dict(direct,profiles=[[*v[:-1],0] for v in direct["profiles"]]),
                 dict(direct,indexChecks=direct["indexChecks"][1:]),
@@ -58,6 +66,13 @@ def test(source, sha):
         except (ValueError,TypeError,IndexError):
             continue
         raise RuntimeError("unbound direct observations accepted")
+    pairs=row["effects"]["comparisons"]
+    for variant in (pairs[:-1], [[m,a,a] for m,a,b in pairs], [[m,a,[*b[:5],[],[]]] for m,a,b in pairs]):
+        try:
+            delivery.gateway(dict(row,effects=dict(row["effects"],comparisons=variant)),sha,package)
+        except ValueError:
+            continue
+        raise RuntimeError("incorrect option effect accepted")
     for key in row:
         changed=dict(row)
         del changed[key]

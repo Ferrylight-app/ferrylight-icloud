@@ -18,12 +18,75 @@ def require(ok):
         raise ValueError("invalid installed-client evidence")
 
 
+def option_effects(evidence):
+    """Check both members of each installed comparison against expected behavior."""
+    require(isinstance(evidence,dict) and set(evidence)=={"blob","comparisons"})
+    blob=evidence["blob"]
+    require(re.fullmatch("[0-9a-f]{64}",blob))
+    rows=evidence["comparisons"]
+    seen=set()
+    expected=[]
+    zones=[["/libraries",None]]
+    pages=zones+[["/pages",None]]*2
+    get=pages+[["/media","bytes=0-"]]
+    file=["out/asset.original",blob]
+    sidecar=["out/asset.original.xmp","xml"]
+    base=["--directory","out"]
+    names=base+["--only-print-filenames"]
+    def result(stdout="",stderr="",status=0,steps=pages,files=()):
+        return [status,hashlib.sha256(stdout.encode()).hexdigest(),hashlib.sha256(stderr.encode()).hexdigest(),steps,list(files)]
+    def pair(mode,args,flag,left,right):
+        require(left!=right)
+        expected.append([mode,[args,*left],[args+flag.split(),*right]])
+    first="out/1970/01/01/asset.original\n"
+    second="out/1970/01/01/asset.live-original\n"
+    live=first+second
+    for mode,flag,output in (
+            ("live","--skip-live-photos",first),("live","--skip-photos",""),
+            ("video","--skip-videos",""),("screen","--skip-screenshots",""),
+            ("live","--live-photo-mov-filename-policy suffix",first+"out/1970/01/01/asset_HEVC.MOV\n"),
+            ("live","--live-photo-directory route",first+second.replace("out/","route/")),
+            ("video","--video-directory route",first.replace("out/","route/")),
+            ("screen","--screenshot-directory route",first.replace("out/","route/")),
+            ("raw","--align-raw original",first.replace("original","alternative")),
+            ("raw","--size alternative",first.replace("original","alternative")),
+            ("live","--recent 0",""),("live","--folder-structure none",live.replace("1970/01/01/","")),
+            ("live","--exclude-filename *.original",second),
+            ("ok","--file-match-policy name-id7",first.replace("asset.","asset_YXNzZXQ.")),
+            ("ok","--skip-created-before 2001-01-01",""),("ok","--skip-created-after 1970-01-01",""),
+            ("live","--live-photo-size medium",live.replace("live-original","live-medium"))):
+        pair(mode,names,flag,result(live if mode=="live" else first),result(output))
+    other=first.replace("asset.","second.")
+    pair("subset",names,"--album Park",result(first+other),result(other))
+    pair("secondary",["--list-albums"],"--library SharedSync",result("","Missing\n",1,zones),result("Albums:\nPark\n",steps=pages[:2]))
+    pair("ok",names+["--size","thumb"],"--force-size",result(first),result("","Missing\n"))
+    write=result(steps=get,files=[file])
+    pair("ok",base,"--set-exif-datetime",write,result(steps=get,files=[file,["out/asset.original.dated.jpg","dated"]]))
+    pair("ok",base,"--dry-run",write,result(steps=pages+[["/media","bytes=0-0"]]))
+    pair("ok",base,"--only-print-filenames",write,result(first))
+    pair("ok",base,"--xmp-sidecar",write,result(steps=get,files=[file,sidecar]))
+    pair("ok",base,"--xmp-sidecar-only",write,result(files=[sidecar]))
+    pair("indexing",base,"--ignore-indexing-state",result("","Indexing\n",1,zones),write)
+    for flag,reply in (("--auth-only",result(steps=zones)),("--list-libraries",result("PrimarySync\n",steps=zones)),
+                       ("--list-albums",result("Albums:\nTrip\n"))):
+        pair("live",[],flag,result("","Invalid arguments\n",2,[]),reply)
+    require(len(rows)==len(expected)==29)
+    for row,(mode,left,right) in zip(rows,expected,strict=True):
+        require(len(row)==3 and row[0]==mode)
+        for actual,want in zip(row[1:],(left,right),strict=True):
+            require(re.fullmatch("[0-9a-f]{32}",actual[0]) and actual[0] not in seen)
+            seen.add(actual[0])
+            require(type(actual[2]) is int and actual[1:]==want)
+
+
 def gateway(row, revision, archive):
-    require(set(row) == set("archive exits favorite get members offsets original post program received "
+    require(set(row) == set("archive effects download exits favorite get members offsets original post program received "
                             "revision revisionNumber revoked source".split()))
     require(row["revision"] == revision and row["archive"] == hashlib.sha256(archive.read_bytes()).hexdigest())
     require(all(re.fullmatch("[0-9a-f]{64}",row[k]) for k in ("program","source")))
     require(row["program"] == hashlib.sha256((archive.parent/"fetch.bin").read_bytes()).hexdigest())
+    require(row["download"]==hashlib.sha256((archive.parent/"download.bin").read_bytes()).hexdigest())
+    option_effects(row["effects"])
     require(row["source"] == row["original"] == row["received"])
     require(row["revoked"] is True and row["favorite"] is True and type(row["members"]) is int and row["members"]==1)
     require(row["revisionNumber"]==5 and row["offsets"]==[0,65536,131072])
@@ -44,11 +107,12 @@ def gateway(row, revision, archive):
 def single_file_upload(row):
     """Match individual register calls and subsequent GETs to the same linked records."""
     names={c[1]:c[0] for c in row["cases"]}
-    checks="mobile-probe-write mobile-directory index-busy upload-pending private-slot quota-full duplicate lost-commit cancel-stream mobile-auto-upload large".split()
+    checks="mobile-probe-write mobile-directory mobile-movie-lost index-busy upload-pending private-slot quota-full duplicate lost-commit cancel-stream mobile-auto-upload large".split()
     require(row["indexChecks"]==[[names[name],name!="index-busy"] for name in checks])
     groups=(
         ("mobile-probe-write","original","mobile-probe-write"),
-        ("mobile-directory","original","mobile-directory mobile-repeat-directory"),
+        ("mobile-directory","original","mobile-directory mobile-repeat-directory mobile-movie-lost mobile-movie-blocked"),
+        ("mobile-movie-lost","movie","mobile-recover mobile-movie-repeat"),
         ("upload-pending","original","index-corrupt upload repeat-upload"),
         ("duplicate","original","duplicate relinked"),
         ("lost-commit","original","bad-original moved reconcile after-recovery missing-motion bad-motion verify-live"),
@@ -64,6 +128,8 @@ def single_file_upload(row):
         require(all(re.fullmatch("[0-9a-f]{64}",v) for v in (job,linked,received)))
         jobs.add(job)
         for key in reads.split():
+            if key=="mobile-movie-repeat":
+                expected.append([names[key],row["registrations"][1][2],row["original"]])
             digest=received
             if key in ("index-corrupt","bad-original"):
                 digest=row["readbacks"][len(expected)][2]
@@ -77,14 +143,15 @@ def single_file_upload(row):
 def direct(row, revision, archive):
     """Check each observed operation against the installed product, never a gateway trace."""
     import os
-    require(set(row) == set("revision run attempt archive program launcher options profiles registrations readbacks indexChecks cases server files source original uploaded writes ranges motion edited prefix cursors chain vectors outcomes clip clipPrefix interrupted streamed big edits collections paired safety".split()))
+    require(set(row) == set("revision run attempt archive program launcher commands controls interval contracts options profiles registrations readbacks indexChecks cases server files source original uploaded writes ranges motion edited prefix cursors chain vectors outcomes movie clip clipPrefix interrupted streamed big edits collections paired safety".split()))
     require(row["revision"] == revision and row["run"] == os.environ["GITHUB_RUN_ID"]
             and row["attempt"] == os.environ["GITHUB_RUN_ATTEMPT"])
     require(row["archive"] == hashlib.sha256(archive.read_bytes()).hexdigest())
     program = (archive.parent/"cloud.bin").read_bytes()
     require(program.startswith(b"\x7fELF") and row["program"] == hashlib.sha256(program).hexdigest())
     require(all(re.fullmatch("[0-9a-f]{64}",row[k]) for k in ("source","original")))
-    require(row["uploaded"] == [row["original"]]*5+[row["clip"]] and row["source"] != row["original"])
+    require(len({row["movie"],row["original"],row["clip"]})==3)
+    require(row["uploaded"] == [row["original"]]*2+[row["movie"]]+[row["original"]]*3+[row["clip"]] and row["source"] != row["original"])
     launcher=(archive.parent/"download.bin").read_bytes()
     require(launcher.startswith(b"\x7fELF") and row["launcher"]==hashlib.sha256(launcher).hexdigest() and launcher!=program)
     digest=lambda text: hashlib.sha256(text.encode()).hexdigest()
@@ -226,7 +293,7 @@ def direct(row, revision, archive):
             ("move-resume","resumed",held),("move-restore","restored",visible))])
         expect("upload-digest",1,"source",[validate],authenticated=True)
         upload="p99-photosupload.icloud.com"
-        contract=[c("records/query"),c("records/query"),lookup,lookup,["GET",cdn,"/thumb",200]]
+        contract=[c("records/query"),c("records/query"),lookup,lookup,["GET",cdn,"/thumb",206],["GET",cdn,"/thumb",200]]
         ready=quota+[c("records/query")]
         reserve=["POST",upload,"/photosupload/createUploadUrl",200]
         commit=["POST",upload,"/photosupload/putAsset"]
@@ -242,6 +309,13 @@ def direct(row, revision, archive):
         expected_files.pop()
         expect("mobile-directory",0,"readback",registered,authenticated=True)
         expect("mobile-repeat-directory",0,"readback",[validate]+contract+verified,authenticated=True)
+        expected_files.append(row["movie"])
+        batch=[validate]+contract+[lookup,["GET",cdn,"/still",200],lookup]
+        expect("mobile-movie-lost",5,"commit",batch+transfer[1:]+[commit+[None]],authenticated=True)
+        expect("mobile-movie-blocked",3,"commit-uncertain",batch,authenticated=True)
+        expect("mobile-recover",0,"reconciled",[validate]+verified,authenticated=True)
+        expect("mobile-movie-repeat",0,"readback",batch+verified,authenticated=True)
+        expected_files.pop()
         expect("index-busy",1,"indexing",ready,authenticated=True)
         expect("upload-pending",1,"records/lookup",transfer+[commit+[200],lookup],authenticated=True)
         expect("wrong-candidate",1,"commit-uncertain",[validate],authenticated=True)
@@ -338,7 +412,7 @@ def direct(row, revision, archive):
         expect("recover",0,"delta",read+[modify,lookup,delta,lookup],authenticated=True)
         expect("again",1,"records/lookup",read,authenticated=True)
         by_name = {r[1]:r[0] for r in row["cases"]}
-        proofs=[(k,k) for k in ("mobile-albums","installed-albums","mobile-people","mobile-contract","mobile-probe-write")]
+        proofs=[(k,k) for k in ("mobile-albums","installed-albums","mobile-people","mobile-live","mobile-live-repeat","mobile-contract","mobile-probe-write")]
         proofs+=[("catalog","membership"),("catalog","crops"),("catalog","hierarchy"),
                 ("labels","persons"),("labels","memories"),("album-feed","invalidated"),("album-expired","reset")]
         proofs.extend((k,k) for k in queries)
@@ -410,7 +484,18 @@ def direct(row, revision, archive):
         invalid="Invalid direct options\n"
         success='{"index":1,"ok":true}\n'
         profiles=[]
+        zones=[validate,c("zones/list"),["POST",cloud,db.replace("/private/","/shared/")+"zones/list",200]]
+        libraries=[dict(database="private",name="PrimarySync"),dict(database="shared",name="SharedSync")]
+        listing=json.dumps(dict(index=1,ok=True,libraries=libraries),separators=(",",":"))+"\n"
         for label,status,stdout,stderr,steps in (
+            ("zones",0,listing,progress,zones),
+            ("clash",1,'{"index":1,"ok":false}\n',progress,zones),
+            ("no-owner",1,'{"index":1,"ok":false}\n',progress,zones),
+            ("baseline",0,success,progress,[validate]),
+            ("quiet",0,success,"",[validate]),
+            ("errors-only",0,success,"",[validate]),
+            ("invalid-ui",2,"",invalid,[]),("public-ui",2,"",invalid,[]),
+            ("ui",130,success*2,progress*2,[validate,validate]),
             ("check",0,success,progress,[validate]),
             ("profiles",1,'{"index":1,"ok":false}\n{"index":2,"ok":true}\n',"",[validate]),
             ("duplicate",2,"",invalid,[]),("conflict",2,"",invalid,[]),
@@ -436,15 +521,35 @@ def direct(row, revision, archive):
                 require(row["collections"][1][2:]==[expected,expected])
                 profiles.append([records[-1],"installed-albums",0,summary,digest(progress),0])
         require(row["profiles"]==profiles)
+        runs={p[1]:p[0] for p in profiles}
+        case,elapsed=row["interval"]
+        require(case==runs["watch"] and type(elapsed) is int and 10**9<=elapsed<10**10)
+        require(row["controls"]==[[runs["ui"],path,code] for path,code in
+            (("/status",200),("/",200),("/api/activity",200),("/",403),("/",403),("/",200))]*2)
         lookup,modify=c("records/lookup"),c("records/modify")
         snapshot=[validate,c("records/query"),c("records/query"),lookup,lookup]
         thumb=["GET",cdn,"/thumb",200]
-        expect("mobile-contract",0,"contract",snapshot+[thumb],authenticated=True)
-        expect("mobile-private",1,"thumbnail",snapshot,authenticated=True)
-        expect("mobile-bad",1,"thumbnail",snapshot+[thumb],authenticated=True)
+        partial=["GET",cdn,"/thumb",206]
+        for phase in ("live","live-repeat"):
+            expect("mobile-"+phase,0,"live-check",zones+snapshot[1:]+[partial,thumb]+[c("changes/zone")]*3,authenticated=True)
+        expect("mobile-contract",0,"contract",snapshot+[partial,thumb],authenticated=True)
+        expect("mobile-expired",4,"validate",[s("validate",401)])
+        expect("mobile-offline",5,"validate",[s("validate",503)])
+        for failure in ("date","size","token","name","ref"):
+            expect("mobile-"+failure,3,"records/query",snapshot[:2],authenticated=True)
+        expect("mobile-ignore",3,"thumbnail",snapshot+[thumb],authenticated=True)
+        expect("mobile-range",3,"thumbnail",snapshot+[partial],authenticated=True)
+        expect("mobile-prefix",3,"thumbnail",snapshot+[partial,thumb],authenticated=True)
+        expect("mobile-private",3,"thumbnail",snapshot,authenticated=True)
+        expect("mobile-bad",3,"thumbnail",snapshot+[partial,thumb],authenticated=True)
         expect("mobile-create",0,"collection",[validate,lookup,modify,lookup],authenticated=True)
         created=records[-1]
         expect("mobile-repeat-create",0,"collection",[validate,lookup,lookup],authenticated=True)
+        since=[validate,lookup,c("changes/zone"),c("changes/zone")]
+        for reason in ("many","gone"):
+            expect("mobile-since-"+reason,1,"changes/zone",since,authenticated=True)
+        expect("mobile-since",0,"collection",since+[lookup],authenticated=True)
+        expect("mobile-bound",0,"collection",[validate,lookup,lookup],authenticated=True)
         expect("mobile-attach",0,"membership",[validate,lookup,lookup,c("records/query"),modify,lookup],authenticated=True)
         attached=records[-1]
         expect("mobile-repeat-attach",0,"membership",[validate,lookup,lookup,lookup],authenticated=True)
@@ -453,6 +558,9 @@ def direct(row, revision, archive):
         expect("mobile-repeat-folder",0,"collection",[validate,lookup],authenticated=True)
         exists=[lookup]*3
         add=[lookup,lookup,c("records/query"),modify,lookup]
+        for reason in ("duplicates","self"):
+            expect("mobile-"+reason,1,"add-member",[validate],authenticated=True)
+        expect("mobile-over-limit",2,None,[],None,None)
         expect("mobile-partial",1,"records/lookup",[validate]+exists+add+[lookup[:-1]+[503]],authenticated=True)
         partial=records[-1]
         expect("mobile-resume-batch",0,"membership",[validate]+exists*2+add,authenticated=True)
@@ -461,6 +569,9 @@ def direct(row, revision, archive):
         expect("mobile-repeat-batch",0,"membership",[validate]+exists*3,authenticated=True)
         expect("mobile-logout",0,"local-logout")
         expect("mobile-empty",1,"vault")
+        expect("mobile-no-session",4,"vault")
+        expect("mobile-login-alias",0,"login",[init,a("signin/complete"),account],authenticated=True)
+        expect("mobile-clear-alias",0,"local-logout")
 
     for operation in (mobile,login,challenge,restore,renewal,media,logout,failed_persistence):
         operation()
@@ -471,6 +582,8 @@ def direct(row, revision, archive):
                 expect("interop",0,"login",[init,a("signin/complete"),account],authenticated=True)
                 vectors.append([records[-1],protocol,count,ascii_only])
                 expect("forget",0,"logout",[s("logout"),s("validate",401)])
+    validate_contracts(row)
+    validate_commands(row)
     require(row["outcomes"]==outcomes and row["vectors"]==vectors)
     require(len(records)==len(row["cases"]) and row["server"]==network and row["files"]==snapshots)
     # These are installed read paths. Destructive edits and Live registration
@@ -483,6 +596,73 @@ def missing(observed):
     required={f"{kind}.{op}" for kind,ops in REQUIRED.items() for op in ops.split()}
     require(observed <= required)
     return sorted(required-observed)
+
+
+def validate_commands(row):
+    """Match installed invocations and stream envelopes to checked network and disk observations."""
+    grammar={}
+    def add(keys,text):
+        for key in keys.split():
+            require(key not in grammar)
+            grammar[key]=text
+    add("login second","session login")
+    add("login-alias","login _")
+    add("status empty","session status")
+    add("refresh","session refresh")
+    add("logout forget-second clear-alias","session logout")
+    add("live live-repeat","live-check")
+    for option in ("relogin","storage","albums","people"):
+        add(option,"live-check --"+option)
+    probe="contract-check --session _"
+    add("contract expired offline date size token name ref ignore range prefix private no-session",probe)
+    add("bad probe-write",probe+" --upload _ _ _ --confirm-write")
+    add("repeat-directory movie-lost movie-blocked movie-repeat",probe+" --upload _ --confirm-write")
+    add("create repeat-create bound","live-check --album-create _ _ --confirm-write")
+    add("since since-many since-gone","live-check --album-create _ _ --since-stdin --confirm-write")
+    add("folder repeat-folder","live-check --folder-create _ --confirm-write")
+    for count,keys in ((1,"attach repeat-attach"),(2,"duplicates self"),(3,"partial resume-batch repeat-batch"),(65,"over-limit")):
+        add(keys,"live-check --album-add _"+" _"*count+" --confirm-write")
+    add("directory directory-link directory-extra","live-check --write _ --confirm-write")
+    add("unconfirmed","live-check --write _ _ _")
+    add("auto-upload","live-check --write _ _ _ --confirm-write")
+    add("recover","live-check --recover-upload _ _ _ --confirm-write")
+    expected=[]
+    for case,label,status,stage,accepted,active in row["cases"]:
+        if not label.startswith("mobile-"):
+            continue
+        key=label[7:]
+        require(key in grammar)
+        command=grammar.pop(key)
+        if key not in ("login-alias","movie-repeat","no-session"):
+            command+=" --profile _"
+        out=None if stage is None else [status==0,stage,accepted,active]
+        err=b"Usage: ferrylight-cloud --mobile --help\n" if stage is None else b""
+        expected.append([case,command,status,out,hashlib.sha256(err).hexdigest()])
+    require(not grammar and json.dumps(row["commands"])==json.dumps(expected))
+
+
+def validate_contracts(row):
+    """Derive the permissible value-free stdout trace from independently checked peer traffic."""
+    labels="contract expired offline date size token name ref ignore range prefix private bad no-session probe-write repeat-directory movie-lost movie-blocked movie-repeat"
+    expected=[]
+    steps={"validate":"validate","storageUsageInfo":"quota","createUploadUrl":"reserve","upload":"transfer",
+           "putAsset":"commit","lookup":"records/lookup","thumb":"thumbnail","readback":"verify-original","still":"verify-original"}
+    for case,label,code,stage,_,_ in row["cases"]:
+        if label not in {"mobile-"+k for k in labels.split()}:
+            continue
+        status,reason={0:("ok",""),3:("contract_broken","response failed validation"),
+                       4:("reauth_required","session unavailable" if stage=="vault" else "session rejected"),
+                       5:("network","transport unavailable")}[code]
+        trace=[]
+        for ident,_,_,path,http in row["server"]:
+            if ident!=case or http is None:
+                continue
+            key=path.rsplit("/",1)[1]
+            phase=("indexing" if trace[-1:]==["quota HTTP 200"] else "records/query") if key=="query" else steps[key]
+            trace.append(f"{phase} HTTP {http}")
+        expected.append([case,status,code,stage if code else "done",reason,trace,hashlib.sha256(b"").hexdigest()])
+    require(len(expected)==len(labels.split()) and row["contracts"]==expected)
+    require(all(type(r[2]) is int for r in row["contracts"]))
 
 
 if __name__=="__main__":

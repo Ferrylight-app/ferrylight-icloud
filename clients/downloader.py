@@ -91,7 +91,7 @@ def main(args):
         raise ValueError()
     if flags in (["--help"],["-h"]):
         if mode=="direct":
-            print("direct -u PROFILE [-u PROFILE ...] (--auth-only | --list-albums) [--password-provider keyring] [--watch-with-interval SECONDS] [--notification-script ABSOLUTE_PATH] [--no-progress-bar] [--log-level LEVEL] [--library PrimarySync] [--domain com]")
+            print("direct -u PROFILE [-u PROFILE ...] (--auth-only | --list-albums | --list-libraries) [--password-provider keyring] [--watch-with-interval SECONDS [--webui-api [--webui-host 127.0.0.1]]] [--notification-script ABSOLUTE_PATH] [--no-progress-bar] [--log-level LEVEL] [--library PrimarySync] [--domain com]")
             return 0
         if mode=="sync":
             print("sync -u PROFILE -d PRIVATE_CACHE [-u PROFILE -d PRIVATE_CACHE ...] [--watch-with-interval SECONDS] [--no-progress-bar]")

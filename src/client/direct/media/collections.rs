@@ -99,6 +99,9 @@ impl Library<'_, '_> {
     }
 
     pub(super) fn smart(&mut self, kind: &str) -> Result<()> {
+        self.walk(kind, false)
+    }
+    pub(super) fn walk(&mut self, kind: &str, probe: bool) -> Result<()> {
         let query = match kind {
             "ALL" => "CPLAssetAndMasterByAssetDateWithoutHiddenOrDeleted",
             "DELETED" => "CPLAssetAndMasterDeletedByExpungedDate",
@@ -121,9 +124,12 @@ impl Library<'_, '_> {
                 filters.push(eq("smartAlbum", "STRING", json!(kind)));
             }
             let page=self.post("records/query",json!({"zoneID":self.z,"query":{"recordType":query,"filterBy":filters},
-                "desiredKeys":["masterRef","isExpunged","isHidden","isDeleted"],"resultsLimit":200}))?;
+                "desiredKeys":["masterRef","isExpunged","isHidden","isDeleted","assetDate","filenameEnc","resOriginalRes"],"resultsLimit":200}))?;
             let records = array(&page["records"])?;
             check(records.len() <= 200)?;
+            if items.is_empty() && probe {
+                validate_snapshot(&page, records)?;
+            }
             if records.is_empty() {
                 self.session.stage("smart");
                 self.session.result["items"] = json!(items);
@@ -163,6 +169,83 @@ impl Library<'_, '_> {
         valid(row, &self.z)?;
         check(row["recordType"] == record["recordType"] && row["deleted"] != true)?;
         Ok(id(text(&row["recordName"])?)?.to_owned())
+    }
+    /// Reconcile an earlier create from a private cursor. Never retry a write
+    /// on missing, stale or ambiguous evidence.
+    pub(super) fn reconcile_album(
+        &mut self,
+        job: &str,
+        parent: &str,
+        title: &str,
+        since: &str,
+    ) -> Result<()> {
+        check(
+            self.z["zoneName"] == "PrimarySync"
+                && job.len() >= 16
+                && (1..=256).contains(&title.len())
+                && since.len() <= 4096,
+        )?;
+        let key = hash(json!([self.key, job]).to_string());
+        let fingerprint = hash(json!([parent, false, title]).to_string());
+        if let Some(saved) = self.session.state["creates"].get(&key) {
+            check(saved["fingerprint"] == fingerprint)?;
+        }
+        let folder = &self.lookup(&[id(parent)?])?[0];
+        check(
+            folder["zoneID"] == self.z
+                && folder["recordType"] == "CPLAlbum"
+                && field(folder, "albumType") == 3
+                && !flag(folder, "isDeleted")?
+                && !flag(folder, "isExpunged")?,
+        )?;
+        let mut seen = HashSet::from([since.to_owned()]);
+        let mut cursor = since.to_owned();
+        let mut candidates = HashSet::new();
+        let encoded = B64.encode(title);
+        let matches = |r: &V| -> Result<bool> {
+            Ok(r["deleted"] != true
+                && r["recordType"] == "CPLAlbum"
+                && field(r, "albumType") == 0
+                && field(r, "parentId") == parent
+                && field(r, "albumNameEnc") == &encoded
+                && !flag(r, "isDeleted")?
+                && !flag(r, "isExpunged")?)
+        };
+        for _ in 0..64 {
+            let v=self.post("changes/zone",json!({"zones":[{"zoneID":self.z,"syncToken":cursor,"reverse":false,
+              "desiredRecordTypes":["CPLAlbum"],"desiredKeys":["albumType","albumNameEnc","parentId","isDeleted","isExpunged"]}],"resultsLimit":200}))?;
+            let page = one(&v["zones"])?;
+            valid(page, &self.z)?;
+            check(page["zoneID"] == self.z)?;
+            let records = array(&page["records"])?;
+            check(records.len() <= 200)?;
+            for row in records {
+                valid(row, &self.z)?;
+                let name = id(text(&row["recordName"])?)?.to_owned();
+                if matches(row)? {
+                    candidates.insert(name);
+                } else {
+                    candidates.remove(&name);
+                }
+            }
+            cursor = text(&page["syncToken"])?.to_owned();
+            check(cursor.len() <= 4096)?;
+            if page["moreComing"] == false {
+                check(candidates.len() == 1)?;
+                let name = candidates.into_iter().next().ok_or(Failure)?;
+                let current = &self.lookup(&[&name])?[0];
+                check(current["zoneID"] == self.z && matches(current)?)?;
+                let prior = &self.session.state["creates"][&key]["id"];
+                check(prior.is_null() || prior == &name)?;
+                self.session.state["creates"][&key] = json!({"fingerprint":fingerprint,"id":name});
+                self.session.save()?;
+                self.session.stage("collection");
+                self.session.result["id"] = json!(name);
+                return Ok(());
+            }
+            check(page["moreComing"] == true && seen.insert(cursor.clone()))?;
+        }
+        Err(Failure)
     }
     pub(super) fn create_collection(
         &mut self,
@@ -280,4 +363,31 @@ impl Library<'_, '_> {
         self.session.stage("membership");
         Ok(())
     }
+}
+
+// Validate the joined first page before trusting a later resource lookup.
+fn validate_snapshot(page: &V, records: &[V]) -> Result<()> {
+    check(!text(&page["syncToken"])?.trim().is_empty())?;
+    let mut masters = HashSet::new();
+    for r in records.iter().filter(|r| r["recordType"] == "CPLMaster") {
+        let name = text(field(r, "filenameEnc"))?;
+        check(
+            name.len() <= 4096
+                && !String::from_utf8(B64.decode(name).map_err(|_| Failure)?)
+                    .map_err(|_| Failure)?
+                    .trim()
+                    .is_empty()
+                && number(&field(r, "resOriginalRes")["size"])? > 0
+                && masters.insert(id(text(&r["recordName"])?)?),
+        )?;
+    }
+    let mut found = false;
+    for r in records.iter().filter(|r| r["recordType"] == "CPLAsset") {
+        found = true;
+        check(
+            number(field(r, "assetDate"))? > 0
+                && masters.contains(text(&field(r, "masterRef")["recordName"])?),
+        )?;
+    }
+    check(found)
 }

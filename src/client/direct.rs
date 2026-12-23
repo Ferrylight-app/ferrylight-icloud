@@ -96,6 +96,8 @@ pub struct Direct<'a> {
     owner: String,
     pending: bool,
     cancelled: bool,
+    trace: Option<Vec<String>>,
+    last_status: Option<u16>,
 }
 impl<'a> Direct<'a> {
     pub fn new(host: &'a dyn Host, profile: &str, local: Option<(u16, &[u8])>) -> Result<Self> {
@@ -135,6 +137,8 @@ impl<'a> Direct<'a> {
             owner: String::new(),
             pending: false,
             cancelled: false,
+            trace: None,
+            last_status: None,
         })
     }
     fn stage(&mut self, s: &str) {
@@ -178,12 +182,26 @@ impl<'a> Direct<'a> {
     }
     fn send(&mut self, b: ureq::http::request::Builder, body: &[u8]) -> Result<Response> {
         self.active()?;
+        self.last_status = None;
         let response = self
             .agent
             .run(b.body(body).map_err(|_| Failure)?)
             .map_err(|_| Failure)?;
         self.active()?;
+        self.observe(&response)?;
         Ok(response)
+    }
+    fn observe(&mut self, response: &Response) -> Result<()> {
+        let status = response.status().as_u16();
+        self.last_status = Some(status);
+        if let Some(trace) = &mut self.trace {
+            // Stages are program constants. Never report signed URLs or headers.
+            trace.push(format!(
+                "{} HTTP {status}",
+                self.result["stage"].as_str().ok_or(Failure)?
+            ));
+        }
+        Ok(())
     }
     fn parse(mut r: Response) -> Result<V> {
         let mut bytes = Zeroizing::new(Vec::new());
@@ -482,10 +500,11 @@ impl<'a> Direct<'a> {
             "login" | "relogin" => Ok(()),
             "renew" | "restore" => check(opts.is_empty()),
             "account" => self.quota(opts),
+            "libraries" if opts.is_empty() => self.libraries(),
             _ => self.media(op, opts, ask),
         }
     }
-    /// Consume one operation. Return 130 on cancellation and 1 on error.
+    /// Consume one operation. Return 130 on cancellation and 1 on ordinary errors. Contract checks distinguish schema (3), session (4) and network (5) failures.
     /// A failed delivery leaves the original sync token available for replay.
     pub fn execute(
         mut self,
@@ -493,14 +512,44 @@ impl<'a> Direct<'a> {
         ask: &mut dyn FnMut(&str) -> Option<String>,
         deliver: &mut dyn FnMut(&str) -> bool,
     ) -> u8 {
+        if args.first().is_some_and(|s| s == "contract") {
+            self.trace = Some(Vec::new());
+        }
         let success = self.run(args, ask).and_then(|_| self.active()).is_ok();
         self.result["ok"] = json!(success);
+        let mut failure = 1;
+        if let Some(trace) = self.trace.take() {
+            let (code, status, reason) = match (success, self.cancelled, self.last_status) {
+                (_, true, _) => (130, "cancelled", "interrupted"),
+                (true, _, _) => (0, "ok", ""),
+                (_, _, _) if self.result["stage"] == "vault" => {
+                    (4, "reauth_required", "session unavailable")
+                }
+                (_, _, Some(401 | 421)) if self.result["stage"] != "thumbnail" => {
+                    (4, "reauth_required", "session rejected")
+                }
+                (_, _, None | Some(429 | 500..=599)) => (5, "network", "transport unavailable"),
+                _ => (3, "contract_broken", "response failed validation"),
+            };
+            failure = code;
+            self.result["status"] = json!(status);
+            self.result["exitCode"] = json!(code);
+            self.result["step"] = if success {
+                json!("done")
+            } else {
+                self.result["stage"].clone()
+            };
+            self.result["reason"] = json!(reason);
+            self.result["shape"] = json!(trace);
+        }
         if !deliver(&self.result.to_string()) {
             return 1;
         }
         if self.cancelled {
             130
-        } else if !success || self.pending && self.save().is_err() {
+        } else if !success {
+            failure
+        } else if self.pending && self.save().is_err() {
             1
         } else {
             0

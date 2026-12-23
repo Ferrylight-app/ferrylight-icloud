@@ -500,6 +500,8 @@ def direct_profiles(args):
         def error(self, message):
             self.exit(2, "Invalid direct options\n")
     parser=DirectArgs(allow_abbrev=False,add_help=False)
+    parser.add_argument("--webui-api",action="store_true")
+    parser.add_argument("--webui-host",choices=["127.0.0.1"])
     parser.add_argument("--client",required=True)
     parser.add_argument("--local-ca")
     parser.add_argument("--port",type=int)
@@ -513,6 +515,7 @@ def direct_profiles(args):
     parser.add_argument("--domain",choices=["com"])
     group=parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--auth-only",action="store_true")
+    group.add_argument("--list-libraries",action="store_true")
     group.add_argument("-l","--list-albums",action="store_true")
     a=parser.parse_args(args)
     if (len(a.username)>8 or len(set(a.username))!=len(a.username) or
@@ -522,16 +525,54 @@ def direct_profiles(args):
             (not 0<a.port<65536 or not a.local_ca) or
             a.notification_script and not Path(a.notification_script).is_absolute()):
         parser.error("")
+    if a.webui_api and not a.watch_with_interval or a.webui_host and not a.webui_api:
+        parser.error("")
+    a.webui_host=a.webui_host or "127.0.0.1"
+    a.mfa_provider="console"
+    feed=Feed()
+    worker=None
+    try:
+        if a.webui_api:
+            worker=threading.Thread(target=approval,args=(a,feed),daemon=True)
+            worker.start()
+            if not feed.ready.wait(3):
+                return 1
+        return profile_loop(a,feed)
+    finally:
+        feed.stop.set()
+        if worker:
+            worker.join(timeout=2)
+
+
+def profile_loop(a,feed):
+    states=[dict(status="starting",cycles=0) for _ in a.username]
+    def publish(i,state):
+        states[i]=dict(status=state,cycles=states[i]["cycles"]+int(state=="idle"))
+        feed.snapshot=dict(states[i],profiles=states.copy())
     peer=[] if a.port is None else ["--local-ca",a.local_ca,"--port",str(a.port)]
-    op=["restore"] if a.auth_only else ["albums",a.library]
+    op=["restore"] if a.auth_only else ["libraries"] if a.list_libraries else ["albums",a.library]
     while True:
         failed=False
         for index,user in enumerate(a.username,1):
+            if feed.stop.is_set():
+                return 130
+            publish(index-1,"reading")
             # Wait for the previous child to stop before advancing to another vault.
             with subprocess.Popen([a.client,"direct",*peer,user,*op],stdin=subprocess.DEVNULL,
                                   stdout=subprocess.PIPE,stderr=subprocess.DEVNULL) as child:
                 try:
-                    output=child.communicate(timeout=180)[0]
+                    end=time.monotonic()+180
+                    while True:
+                        if feed.stop.is_set():
+                            child.kill()
+                            child.wait()
+                            return 130
+                        try:
+                            output=child.communicate(timeout=.25)[0]
+                            break
+                        except subprocess.TimeoutExpired:
+                            if time.monotonic()>=end:
+                                raise
                 except (KeyboardInterrupt,subprocess.TimeoutExpired):
                     child.kill()
                     child.wait()
@@ -541,6 +582,8 @@ def direct_profiles(args):
             result=json.loads(output,object_pairs_hook=unique)
             ok=child.returncode==0 and result["ok"] and result["authenticated"] and result["stage"]==op[0]
             line=dict(index=index,ok=bool(ok))
+            if ok and a.list_libraries:
+                line["libraries"]=result["libraries"]
             if ok and a.list_albums:
                 line["albums"]=result["albums"]
                 line["collections"]=result["collections"]
@@ -548,12 +591,18 @@ def direct_profiles(args):
                 failed=True
                 if result.get("reauthRequired") is True and a.notification_script:
                     line["notified"]=hook(a.notification_script)
+            publish(index-1,"idle" if ok else "failed")
             print(json.dumps(line,separators=(",",":")),flush=True)
             if not a.no_progress_bar and a.log_level!="error":
                 print(f"{index}/{len(a.username)} profiles checked",file=sys.stderr,flush=True)
         if failed or not a.watch_with_interval:
             return int(failed)
-        time.sleep(a.watch_with_interval)
+        feed.deadline=time.monotonic()+a.watch_with_interval
+        feed.resume.wait(a.watch_with_interval)
+        feed.resume.clear()
+        feed.deadline=0
+        if feed.stop.is_set():
+            return 130
 
 
 def run():

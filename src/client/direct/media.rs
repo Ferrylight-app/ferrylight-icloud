@@ -47,6 +47,39 @@ fn identities<'a>(v: &'a V, out: &mut HashSet<&'a str>) -> Result<()> {
 }
 const DB: &str = "/database/1/com.apple.photos.cloud/production";
 impl Direct<'_> {
+    pub(super) fn libraries(&mut self) -> Result<()> {
+        let mut names = HashSet::new();
+        let mut zones = vec![];
+        for database in ["private", "shared"] {
+            let (_, reply) = self.call(
+                "libraries",
+                &self.cloud.clone(),
+                &format!("{DB}/{database}/zones/list?dsid={}", self.owner),
+                "POST",
+                json!({}),
+                &[200],
+            )?;
+            check(
+                reply["serverErrorCode"].is_null() && reply["moreComing"].as_bool() != Some(true),
+            )?;
+            for zone in array(&reply["zones"])? {
+                check(zone["serverErrorCode"].is_null())?;
+                if zone["deleted"] == true {
+                    continue;
+                }
+                check(zone["deleted"].is_null() || zone["deleted"] == false)?;
+                let raw = &zone["zoneID"];
+                let name = id(text(&raw["zoneName"])?)?;
+                if database == "shared" {
+                    id(text(&raw["ownerRecordName"])?)?;
+                }
+                check(names.insert(name.to_owned()) && names.len() <= 256)?;
+                zones.push(json!({"name":name,"database":database}));
+            }
+        }
+        self.result["libraries"] = json!(zones);
+        Ok(())
+    }
     pub(super) fn quota(&mut self, opts: &[String]) -> Result<()> {
         let (_, v) = self.call(
             "quota",
@@ -119,6 +152,11 @@ impl Direct<'_> {
                 let label = lib.session.prompt(ask, "Title")?;
                 lib.create_collection(job, None, op == "create-folder", label.trim())
             }
+            ("reconcile-album", [job, parent]) => {
+                let label = lib.session.prompt(ask, "Title")?;
+                let since = lib.session.prompt(ask, "Change token")?;
+                lib.reconcile_album(job, parent, label.trim(), &since)
+            }
             ("create-album", [job, parent]) => {
                 let label = lib.session.prompt(ask, "Title")?;
                 lib.create_collection(job, Some(parent), false, label.trim())
@@ -154,7 +192,49 @@ impl Direct<'_> {
                 lib.session.stage(op);
                 Ok(())
             }
+            ("live-check", []) => {
+                lib.session.libraries()?;
+                check(
+                    array(&lib.session.result["libraries"])?
+                        .iter()
+                        .any(|z| z["name"] == zone.as_str() && z["database"] == "private"),
+                )?;
+                lib.probe()?;
+                // This diagnostic must never consume the application's change token.
+                lib.key = hash(format!("live-check/{}", lib.key));
+                lib.pages(true)?;
+                let album_count = lib.session.result["collections"]
+                    .as_object()
+                    .ok_or(Failure)?
+                    .values()
+                    .filter(|z| z["folder"] == false)
+                    .count();
+                let result = lib.session.result.as_object_mut().ok_or(Failure)?;
+                for key in ["albums", "collections", "persons", "people", "memories"] {
+                    result.remove(key);
+                }
+                lib.session.result["albumCount"] = json!(album_count);
+                lib.pages(false)?;
+                lib.session.stage("live-check");
+                Ok(())
+            }
             ("contract", []) => lib.probe(),
+            ("contract", items)
+                if items.len() > 3 && items.len() <= 192 && items.len().is_multiple_of(3) =>
+            {
+                let mut unique = HashSet::new();
+                for item in items.chunks_exact(3) {
+                    check(unique.insert(&item[0]))?;
+                    files::Source::open(lib.session, &item[0], &item[1], &item[2])?;
+                }
+                lib.probe()?;
+                lib.session.result["completed"] = json!(0);
+                for (i, item) in items.chunks_exact(3).enumerate() {
+                    lib.upload(&item[0], &item[1], &item[2], None)?;
+                    lib.session.result["completed"] = json!(i + 1);
+                }
+                Ok(())
+            }
             ("contract", [job, file, digest]) => {
                 lib.probe()?;
                 lib.upload(job, file, digest, None)

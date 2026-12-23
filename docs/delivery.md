@@ -90,8 +90,35 @@ The installed downloader and cloud binaries are bound to separate digests.
 The 66 malformed invocations check status, both streams and no peer calls.
 They cannot demonstrate successful execution of 66 option families.
 The Direct profile tests independently check two accounts, duplicate and
-missing profiles, interval cancellation, restart, list output and an opt-in
-local hook for HTTP 401. No external notifications are sent.
+missing profiles, the measured interval between TLS validations, cancellation,
+restart, zone and album lists, the local HTTP control form and an opt-in
+local hook for HTTP 401. An expiry hook can succeed while the profile exits
+1. A changed owner must never trigger that hook.
+
+The separate installed gateway comparison executes 29 pairs in fresh output
+directories. Each pair changes one option on the same input. It checks both
+stream digests, status, the ordered HTTP paths and ranges, and exported files.
+The synthetic gateway uses loopback HTTP. Direct uses an independent HTTPS
+peer. See `tests/option_effects.py` and `ci/delivery.py` for the precise
+cases. No credit for the other 37 families follows from these pairs.
+The additional Direct checks include suppression of progress, multiple
+profiles, local notification, interval and Web UI behavior. They do not prove
+complete upstream semantics for any provider.
+
+Mobile evidence binds redacted command shapes and output envelopes to fresh
+case IDs. Contract traces must match the peer, including 206 followed by 200,
+and fail before a write on incomplete metadata. The 64-member command limit
+has rejection coverage for 65 members, duplicates and self references. A
+three-member partial write proves replay of the verified prefix. No atomicity
+is promised. Legacy plaintext session paths and destructive fixture cleanup
+are excluded from the installed checks.
+
+The synthetic ten-frame MPEG-4 pattern was created with
+`ffmpeg -f lavfi -i testsrc2=size=160x96:rate=10 -frames:v 10 -an -c:v mpeg4 -threads 1 -q:v 8 -fflags +bitexact -flags:v +bitexact -map_metadata -1 tests/pattern.mp4`.
+Decode with `ffmpeg -v error -i tests/pattern.mp4 -f framemd5 -`.
+The peer adds a fresh free-space box for registration loss and the interrupted
+17 MiB transfer. The separate 2 GiB + 65537 byte stream exercises size and
+integrity only. No external notifications are sent.
 
 Retention and cleanup require
 the installed approval, write, readback and filesystem observations in addition

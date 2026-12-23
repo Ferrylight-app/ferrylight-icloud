@@ -259,7 +259,9 @@ with tempfile.TemporaryDirectory() as work, ThreadingHTTPServer(("127.0.0.1",0),
         archive = Path(os.environ["FL_ARCHIVE"])
         def digest(data):
             return hashlib.sha256(data).hexdigest()
-        report = dict(revision=os.environ["EXPECTED_SHA"], archive=digest(archive.read_bytes()),
+        from option_effects import collect
+        launcher=exe.with_name("ferrylight-download")
+        report = dict(download=digest(launcher.read_bytes()),effects=collect(launcher),revision=os.environ["EXPECTED_SHA"], archive=digest(archive.read_bytes()),
                       program=digest(exe.read_bytes()), source=digest(content), received=digest(buffer),
                       original=digest(file.read_bytes()), offsets=offsets, post=requests, get=gets,
                       exits=results, members=len(state["members"]), revisionNumber=state["rev"],
