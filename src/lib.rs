@@ -2,7 +2,8 @@
 pub mod library;
 pub mod scan;
 pub mod transfer;
-use serde_json::{json, Value};
+use serde::Serialize;
+use serde_json::Value;
 use std::collections::HashMap;
 
 /// Maximum UTF-8 bytes accepted per page.
@@ -13,6 +14,25 @@ fn label(v: &Value) -> Option<&str> {
         .filter(|s| !s.trim().is_empty() && s.len() <= 256 && !s.chars().any(char::is_control))
 }
 
+#[derive(Serialize)]
+struct Item<'a> {
+    id: &'a str,
+    live: bool,
+    zone: &'a str,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Projection<'a> {
+    Page {
+        items: Vec<Item<'a>>,
+        next: Option<String>,
+    },
+    Failure {
+        error: &'static str,
+    },
+}
+
 /// Project one normalized photo page. Failures contain only a fixed error label.
 ///
 /// ```
@@ -20,16 +40,15 @@ fn label(v: &Value) -> Option<&str> {
 /// ```
 pub fn read_page(input: String) -> String {
     if input.len() > MAX_PAGE {
-        return json!({"error":"invalid"}).to_string();
+        return r#"{"error":"invalid"}"#.into();
     }
     serde_json::from_str::<Value>(&input)
         .ok()
-        .and_then(|v| project(&v))
-        .unwrap_or_else(|| json!({"error":"invalid"}))
-        .to_string()
+        .and_then(|v| serde_json::to_string(&project(&v)?).ok())
+        .unwrap_or_else(|| r#"{"error":"invalid"}"#.into())
 }
 
-fn project(v: &Value) -> Option<Value> {
+fn project(v: &Value) -> Option<Projection<'_>> {
     let status = v["status"].as_u64()?;
     if !(100..=599).contains(&status) {
         return None;
@@ -40,7 +59,7 @@ fn project(v: &Value) -> Option<Value> {
             429 | 500..=599 => "retry",
             _ => "denied",
         };
-        return Some(json!({"error":error}));
+        return Some(Projection::Failure { error });
     }
     let zone = label(&v["zone"])?;
     let rank = match &v["cursor"] {
@@ -96,7 +115,11 @@ fn project(v: &Value) -> Option<Value> {
         let id = row["recordName"].as_str()?;
         let key = row["fields"]["masterRef"]["value"]["recordName"].as_str()?;
         let live = masters.get(key)?;
-        items.push(json!({"id":id,"zone":zone,"live":live}));
+        items.push(Item {
+            id,
+            zone,
+            live: *live,
+        });
     }
     let end = rank.checked_add(count).filter(|n| *n <= i32::MAX as u32)?;
     let next = match &v["continuationMarker"] {
@@ -107,5 +130,5 @@ fn project(v: &Value) -> Option<Value> {
     if next.is_some() && next.as_deref() == v["cursor"].as_str() {
         return None;
     }
-    Some(json!({"items":items, "next":next}))
+    Some(Projection::Page { items, next })
 }

@@ -1,6 +1,6 @@
 //! Bounded, account-scoped in-memory projection of one initial visible-photo scan.
 //! Account keys come from the trusted caller, never from a page.
-use crate::{label, project, MAX_PAGE};
+use crate::{label, project, Projection, MAX_PAGE};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 
@@ -78,30 +78,28 @@ impl Scan {
             return Err(Failure::Cancelled);
         }
         let page: Value = serde_json::from_str(input).map_err(|_| Failure::Invalid)?;
-        let result = project(&page).ok_or(Failure::Invalid)?;
-        match result["error"].as_str() {
-            Some("expired") => return Err(Failure::Expired),
-            Some("retry") => return Err(Failure::Retry),
-            Some(_) => return Err(Failure::Denied),
-            None => (),
-        }
+        let (items, next) = match project(&page).ok_or(Failure::Invalid)? {
+            Projection::Failure { error: "expired" } => return Err(Failure::Expired),
+            Projection::Failure { error: "retry" } => return Err(Failure::Retry),
+            Projection::Failure { .. } => return Err(Failure::Denied),
+            Projection::Page { items, next } => (items, next),
+        };
         if page["zone"] != self.zone {
             return Err(Failure::Scope);
         }
         if page["cursor"].as_str() != self.next.as_deref() {
             return Err(Failure::Cursor);
         }
-        let next = result["next"].as_str();
-        if next.is_some_and(|s| self.seen.contains(s)) {
+        if next.as_deref().is_some_and(|s| self.seen.contains(s)) {
             return Err(Failure::Cursor);
         }
         let mut staged = BTreeMap::new();
-        for row in result["items"].as_array().ok_or(Failure::Invalid)? {
+        for row in items {
             if cancelled() {
                 return Err(Failure::Cancelled);
             }
-            let id = row["id"].as_str().ok_or(Failure::Invalid)?;
-            let live = row["live"].as_bool().ok_or(Failure::Invalid)?;
+            let id = row.id;
+            let live = row.live;
             if self
                 .items
                 .get(id)
@@ -117,7 +115,7 @@ impl Scan {
         }
         self.items.extend(staged);
         self.bytes += input.len();
-        self.next = next.map(String::from);
+        self.next = next;
         if let Some(cursor) = &self.next {
             self.seen.insert(cursor.clone());
         } else {
