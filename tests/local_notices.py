@@ -1,0 +1,89 @@
+"""Loopback-only sink for the installed profile monitor. Never log SMTP traffic."""
+import base64
+import contextlib
+import email
+import secrets
+import socketserver
+import ssl
+import threading
+
+
+@contextlib.contextmanager
+def sink(cert,key):
+    observed=[]
+    secret=secrets.token_hex(18)
+    login="user@example.invalid"
+    tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.minimum_version=ssl.TLSVersion.TLSv1_3
+    tls.load_cert_chain(cert,key)
+
+    class Server(socketserver.TCPServer):
+        def handle_error(self,request,address):
+            observed.append(["unexpected"])
+
+    class SMTP(socketserver.StreamRequestHandler):
+        def handle(self):
+            self.connection.settimeout(4)
+            self.wfile.write(b"220 localhost\r\n")
+            authenticated=False
+            sender=recipient=None
+            for _ in range(16):
+                line=self.rfile.readline(512).strip()
+                if not line:
+                    return
+                command=line.split()[0].upper()
+                secure=isinstance(self.connection,ssl.SSLSocket)
+                if command==b"EHLO":
+                    self.wfile.write(b"250-localhost\r\n250 "+(b"AUTH PLAIN" if secure else b"STARTTLS")+b"\r\n")
+                elif command==b"STARTTLS":
+                    self.wfile.write(b"220 ready\r\n")
+                    self.connection=tls.wrap_socket(self.connection,server_side=True)
+                    self.rfile=self.connection.makefile("rb")
+                    self.wfile=self.connection.makefile("wb",buffering=0)
+                elif command==b"AUTH":
+                    assert secure and line.startswith(b"AUTH PLAIN ")
+                    proof=base64.b64decode(line.split()[2],validate=True)
+                    authenticated=proof==b"\0"+login.encode()+b"\0"+secret.encode()
+                    observed.append(["auth",authenticated])
+                    self.wfile.write(b"235 ok\r\n" if authenticated else b"535 denied\r\n")
+                elif command==b"QUIT":
+                    self.wfile.write(b"221 bye\r\n")
+                    return
+                elif command in (b"MAIL",b"RCPT"):
+                    addr=line.split(b"<")[1].split(b">")[0].decode()
+                    if command==b"MAIL":
+                        sender=addr
+                    else:
+                        recipient=addr
+                    self.wfile.write(b"250 ok\r\n")
+                elif command==b"DATA":
+                    self.wfile.write(b"354 go\r\n")
+                    lines=[]
+                    for _ in range(16):
+                        part=self.rfile.readline(512)
+                        if part==b".\r\n":
+                            break
+                        lines.append(part)
+                    else:
+                        raise ValueError()
+                    message=email.message_from_bytes(b"".join(lines))
+                    assert sorted(message.keys())==["Date","From","Subject","To"]
+                    assert message["From"]==sender=="source@example.invalid"
+                    assert message["To"]==recipient=="target@example.invalid"
+                    assert message["Subject"]=="Ferrylight session expired"
+                    assert message.get_payload().strip()=="Profile 1 requires sign-in."
+                    observed.append(["message",secure,authenticated])
+                    self.wfile.write(b"250 ok\r\n")
+                else:
+                    raise ValueError()
+
+    with Server(("127.0.0.1",0),SMTP) as server:
+        worker=threading.Thread(target=server.serve_forever,daemon=True)
+        worker.start()
+        try:
+            flags=["--smtp-host","127.0.0.1","--smtp-port",str(server.server_address[1]),
+                   "--notification-email","target@example.invalid","--notification-email-from","source@example.invalid"]
+            yield observed,flags,["--smtp-username",login,"--smtp-password","-"],secret
+        finally:
+            server.shutdown()
+            worker.join(timeout=3)

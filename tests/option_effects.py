@@ -21,6 +21,8 @@ def collect(launcher):
                 dest=Path(directory)
                 for d in ("out","route"):
                     (dest/d).mkdir(mode=0o700)
+                if mode=="two":
+                    (dest/"out"/"asset.original").write_bytes(network.blob)
                 argv=[launcher,"gateway","--allow-loopback","--session",root/"session","-u","alice",*flags]
                 p=subprocess.run(argv,cwd=dest,input=network.probes(),capture_output=True,text=True,timeout=12)
                 assert network.secret not in p.stdout+p.stderr and network.second not in p.stdout+p.stderr
@@ -79,6 +81,8 @@ def collect(launcher):
         for flag in ("--set-exif-datetime","--dry-run","--only-print-filenames","--xmp-sidecar","--xmp-sidecar-only"):
             compare("ok",target,[flag])
         compare("indexing",target,["--ignore-indexing-state"])
+        compare("two",names+["--folder-structure","none"],["--until-found","1"])
+        compare("ok",[],target)
         for flag in ("--auth-only","--list-libraries","--list-albums"):
             compare("live",[],[flag])
     return dict(blob=digest,comparisons=rows)

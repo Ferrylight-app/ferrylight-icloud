@@ -945,10 +945,10 @@ with tempfile.TemporaryDirectory() as tmp:
             request("/",200,action.encode()+b"="+csrf)
         return out
 
-    def invocation(args,watch=False):
+    def invocation(args,watch=False,secret=None):
         env=os.environ.copy()
         env["PATH"]="/nonexistent"
-        with subprocess.Popen([launcher,*args],cwd=root,env=env,stdin=subprocess.DEVNULL,
+        with subprocess.Popen([launcher,*args],cwd=root,env=env,stdin=subprocess.PIPE if secret else subprocess.DEVNULL,
                               stdout=subprocess.PIPE,stderr=subprocess.PIPE) as proc:
             try:
                 if watch=="ui":
@@ -966,7 +966,7 @@ with tempfile.TemporaryDirectory() as tmp:
                     out,err=proc.communicate(timeout=10)
                     out=before+out
                 else:
-                    out,err=proc.communicate(timeout=25)
+                    out,err=proc.communicate(input=(secret+"\n").encode() if secret else None,timeout=25)
             finally:
                 if proc.poll() is None:
                     proc.kill()
@@ -974,10 +974,10 @@ with tempfile.TemporaryDirectory() as tmp:
         assert all(x.encode() not in out+err for x in (user,password,profile,cookie,label))
         return proc.returncode,out,err
 
-    def profiles(name,flags,expected,rows,stderr=b"",behavior="",watch=False,notice=None):
+    def profiles(name,flags,expected,rows,stderr=b"",behavior="",watch=False,notice=None,secret=None):
         global case,mode
         case,mode=rnd(),behavior
-        status,out,err=invocation(["direct","--local-ca",ca,"--port",str(server.server_port),*flags],watch)
+        status,out,err=invocation(["direct","--local-ca",ca,"--port",str(server.server_port),*flags],watch,secret)
         actual=[json.loads(line) for line in out.splitlines()]
         assert (status,actual,err)==(expected,rows,stderr),name
         count=notice.read_bytes().count(b"event\n") if notice and notice.exists() else 0
@@ -1040,6 +1040,28 @@ with tempfile.TemporaryDirectory() as tmp:
         profiles("owner-mismatch",opted,1,[{"index":1,"ok":False}],progress,"switch",notice=marker)
         profiles("notify",opted,1,[{"index":1,"ok":False,"notified":True}],progress,"profile-expired",notice=marker)
         assert marker.read_bytes()==b"event\n"
+    from local_notices import sink
+    notices=[]
+    with sink(ca,key) as (seen,flags,auth_flags,secret):
+        guard(secret.encode())
+        def mail(name,options,status,result,expected,behavior="",secret=None):
+            seen.clear()
+            stderr=b"Invalid direct options\n" if status==2 else progress
+            profiles(name,[*session_options,*options],status,result,stderr,behavior,secret=secret)
+            assert seen==expected,name
+            notices.append([case,seen.copy()])
+        expired=[dict(index=1,ok=False,notified=True)]
+        mail("mail-off",[],1,[dict(index=1,ok=False)],[],"profile-expired")
+        mail("mail-ready",flags,0,[first],[])
+        mail("mail-owner",flags,1,[dict(index=1,ok=False)],[],"switch")
+        mail("mail-plain",flags+["--smtp-no-tls"],1,expired,[["message",False,False]],"profile-expired")
+        mail("mail-tls",flags,1,expired,[["message",True,False]],"profile-expired")
+        mail("mail-accepted",flags+auth_flags,1,expired,[["auth",True],["message",True,True]],"profile-expired",secret)
+        mail("mail-denied",flags+auth_flags,1,[dict(index=1,ok=False,notified=False)],[["auth",False]],"profile-expired",rnd())
+        for reason,args in (("unencrypted",flags+auth_flags+["--smtp-no-tls"]),("host",[flags[0],"0.0.0.0",*flags[2:]]),
+                            ("recipient",flags[:-1]+["to@example.invalid\r\nCc: user@example.invalid"]),
+                            ("partial",flags[2:])):
+            mail("mail-"+reason,args,2,[],[])
     common={"codeAccepted","authenticated","ok","stage"}
     report=run("mobile-albums",["live-check","--albums"],0,"albums")
     witness("mobile-albums",sorted(common|{"albums","collections","reset"}),sorted(report))
@@ -1456,7 +1478,7 @@ with tempfile.TemporaryDirectory() as tmp:
     if "FL_DIRECT" in os.environ:
         report = dict(revision=os.environ["EXPECTED_SHA"],run=os.environ["GITHUB_RUN_ID"],
             attempt=os.environ["GITHUB_RUN_ATTEMPT"], archive=sha(Path(os.environ["FL_ARCHIVE"]).read_bytes()),
-            registrations=registrations,readbacks=readbacks,indexChecks=index_checks,program=sha(exe.read_bytes()),launcher=sha(launcher.read_bytes()),commands=commands,controls=controls,interval=interval,contracts=contracts,options=options,profiles=profile_runs, cases=cases, server=events, files=files, source=sha(payload), uploaded=probe_received+first_upload+received, original=original, movie=movie, clip=clip,clipPrefix=clip_prefix,interrupted=interrupted,
+            registrations=registrations,readbacks=readbacks,indexChecks=index_checks,program=sha(exe.read_bytes()),launcher=sha(launcher.read_bytes()),notices=notices,commands=commands,controls=controls,interval=interval,contracts=contracts,options=options,profiles=profile_runs, cases=cases, server=events, files=files, source=sha(payload), uploaded=probe_received+first_upload+received, original=original, movie=movie, clip=clip,clipPrefix=clip_prefix,interrupted=interrupted,
             safety=safety,paired=live_events,collections=collections,edits=edits,streamed=streamed,big=big_hash,outcomes=outcomes,vectors=vectors,writes=writes,ranges=ranges,motion=sha(video),edited=sha(video[::-1]),prefix=sha(video[:65536]),cursors=observed,chain=[sha(x.encode()) for x in tokens])
         Path(os.environ["FL_DIRECT"]).write_text(json.dumps(report))
 print("PASS installed direct SRP, device and SMS challenges, session rotation, download and conditional favorite")

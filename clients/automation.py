@@ -292,6 +292,9 @@ def notify(a,mail_secret):
              f"Subject: icloud_photos_downloader: Two step authentication has expired\nDate: {date}\n\n"
              f"Hello,\n\n{a.username}'s two-step authentication has expired for the icloud_photos_downloader script.\n"
              "Please log in to your server and run the script manually to update two-step authentication.")
+        if getattr(a,"direct_notice",False):
+            msg=(f"From: {sender}\nTo: {a.notification_email}\nSubject: Ferrylight session expired\n"
+                 f"Date: {date}\n\n{a.username} requires sign-in.")
         try:
             with smtplib.SMTP(a.smtp_host,a.smtp_port,local_hostname="localhost",timeout=3) as client:
                 if not a.smtp_no_tls:
@@ -507,6 +510,13 @@ def direct_profiles(args):
     parser.add_argument("--port",type=int)
     parser.add_argument("-u","--username",action="append",required=True)
     parser.add_argument("--password-provider",choices=["keyring"],default="keyring")
+    parser.add_argument("--smtp-host",choices=["127.0.0.1"])
+    parser.add_argument("--smtp-port",type=int)
+    parser.add_argument("--smtp-username")
+    parser.add_argument("--smtp-password",choices=["-"])
+    parser.add_argument("--smtp-no-tls",action="store_true")
+    parser.add_argument("--notification-email")
+    parser.add_argument("--notification-email-from")
     parser.add_argument("--notification-script")
     parser.add_argument("--watch-with-interval",type=int,default=0)
     parser.add_argument("--no-progress-bar",action="store_true")
@@ -525,6 +535,24 @@ def direct_profiles(args):
             (not 0<a.port<65536 or not a.local_ca) or
             a.notification_script and not Path(a.notification_script).is_absolute()):
         parser.error("")
+    # Only a local sink, explicit recipients, and no credentials without STARTTLS.
+    mail_secret=None
+    a.test_ca=a.local_ca
+    if any(v is not None for v in (a.smtp_host,a.smtp_port,a.smtp_username,a.smtp_password,
+                                    a.notification_email,a.notification_email_from)) or a.smtp_no_tls:
+        if (not a.smtp_host or not a.smtp_port or not 1024<=a.smtp_port<=65535 or not a.notification_email
+                or (a.smtp_username is None)!=(a.smtp_password is None)
+                or a.smtp_no_tls and (a.smtp_password or not a.local_ca)):
+            parser.error("")
+        for addr in (a.smtp_username,a.notification_email,a.notification_email_from):
+            if addr is not None and not re.fullmatch(r"[a-z0-9._+-]{1,48}@example\.invalid",addr):
+                parser.error("")
+        if a.smtp_password:
+            if sys.stdin.isatty():
+                parser.error("")
+            mail_secret=sys.stdin.buffer.readline(4097).rstrip(b"\r\n").decode("ascii")
+            if not 1<=len(mail_secret)<=4094 or not mail_secret.isprintable():
+                parser.error("")
     if a.webui_api and not a.watch_with_interval or a.webui_host and not a.webui_api:
         parser.error("")
     a.webui_host=a.webui_host or "127.0.0.1"
@@ -537,14 +565,14 @@ def direct_profiles(args):
             worker.start()
             if not feed.ready.wait(3):
                 return 1
-        return profile_loop(a,feed)
+        return profile_loop(a,feed,mail_secret)
     finally:
         feed.stop.set()
         if worker:
             worker.join(timeout=2)
 
 
-def profile_loop(a,feed):
+def profile_loop(a,feed,mail_secret):
     states=[dict(status="starting",cycles=0) for _ in a.username]
     def publish(i,state):
         states[i]=dict(status=state,cycles=states[i]["cycles"]+int(state=="idle"))
@@ -589,8 +617,9 @@ def profile_loop(a,feed):
                 line["collections"]=result["collections"]
             if not ok:
                 failed=True
-                if result.get("reauthRequired") is True and a.notification_script:
-                    line["notified"]=hook(a.notification_script)
+                if result.get("reauthRequired") is True and (a.notification_script or a.notification_email):
+                    channel=argparse.Namespace(**dict(vars(a),username=f"Profile {index}",direct_notice=True))
+                    line["notified"]=notify(channel,mail_secret)
             publish(index-1,"idle" if ok else "failed")
             print(json.dumps(line,separators=(",",":")),flush=True)
             if not a.no_progress_bar and a.log_level!="error":

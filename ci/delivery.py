@@ -67,10 +67,13 @@ def option_effects(evidence):
     pair("ok",base,"--xmp-sidecar",write,result(steps=get,files=[file,sidecar]))
     pair("ok",base,"--xmp-sidecar-only",write,result(files=[sidecar]))
     pair("indexing",base,"--ignore-indexing-state",result("","Indexing\n",1,zones),write)
+    pair("two",names+["--folder-structure","none"],"--until-found 1",
+         result("out/second.original\n",files=[file]),result(files=[file]))
+    pair("ok",[],"--directory out",result("","Invalid arguments\n",2,[]),write)
     for flag,reply in (("--auth-only",result(steps=zones)),("--list-libraries",result("PrimarySync\n",steps=zones)),
                        ("--list-albums",result("Albums:\nTrip\n"))):
         pair("live",[],flag,result("","Invalid arguments\n",2,[]),reply)
-    require(len(rows)==len(expected)==29)
+    require(len(rows)==len(expected)==31)
     for row,(mode,left,right) in zip(rows,expected,strict=True):
         require(len(row)==3 and row[0]==mode)
         for actual,want in zip(row[1:],(left,right),strict=True):
@@ -143,7 +146,7 @@ def single_file_upload(row):
 def direct(row, revision, archive):
     """Check each observed operation against the installed product, never a gateway trace."""
     import os
-    require(set(row) == set("revision run attempt archive program launcher commands controls interval contracts options profiles registrations readbacks indexChecks cases server files source original uploaded writes ranges motion edited prefix cursors chain vectors outcomes movie clip clipPrefix interrupted streamed big edits collections paired safety".split()))
+    require(set(row) == set("revision run attempt archive program launcher notices commands controls interval contracts options profiles registrations readbacks indexChecks cases server files source original uploaded writes ranges motion edited prefix cursors chain vectors outcomes movie clip clipPrefix interrupted streamed big edits collections paired safety".split()))
     require(row["revision"] == revision and row["run"] == os.environ["GITHUB_RUN_ID"]
             and row["attempt"] == os.environ["GITHUB_RUN_ATTEMPT"])
     require(row["archive"] == hashlib.sha256(archive.read_bytes()).hexdigest())
@@ -511,6 +514,21 @@ def direct(row, revision, archive):
                 expect("mobile-forget-second",0,"local-logout")
                 continue
             profiles.append([records[-1],label,status,digest(stdout),digest(stderr),int(label=="notify")])
+        mail=[]
+        failed='{"index":1,"ok":false}\n'
+        sent='{"index":1,"ok":false,"notified":true}\n'
+        for key,text,observed in (
+                ("off",failed,[]),("ready",success,[]),("owner",failed,[]),
+                ("plain",sent,[["message",False,False]]),("tls",sent,[["message",True,False]]),
+                ("accepted",sent,[["auth",True],["message",True,True]]),
+                ("denied",sent.replace("true","false"),[["auth",False]]),
+                *((name,"",[]) for name in ("unencrypted","host","recipient","partial"))):
+            status=2 if not text else int(key!="ready")
+            steps=[] if not text else [validate if key in ("owner","ready") else s("validate",401)]
+            expect("mail-"+key,status,"profiles",steps)
+            profiles.append([records[-1],"mail-"+key,status,digest(text),digest(invalid if not text else progress),0])
+            mail.append([records[-1],observed])
+        require(json.dumps(row["notices"])==json.dumps(mail))
         for label in ("albums","people"):
             expect("mobile-"+label,0,label,[validate,c("changes/zone"),c("changes/zone")],authenticated=True)
             if label=="albums":

@@ -252,17 +252,17 @@ The Rust and Python positive controls use isolated databases. No alert is waived
 ## Installed Direct profiles on Linux
 
 Use `ferrylight-download direct --help` for the supported subset. With a
-provisioned Secret Service profile, select --auth-only or --list-albums.
+provisioned Secret Service profile, select --auth-only, --list-libraries or --list-albums.
 The launcher uses system Python and the installed Rust client. Supply up to
 eight distinct -u names. Only PrimarySync, domain com and keyring are
 accepted. The launcher writes one JSON line per profile with a one-based
-index. Missing profiles do not prevent checking subsequent ones. No credentials
+index. Missing profiles do not prevent checking subsequent ones. No Apple credentials
 are accepted. --watch-with-interval takes 0 to 86400 seconds and exits on a
 failed cycle. --no-progress-bar or --log-level error suppresses progress.
 An optional --notification-script must point to a trusted, owner-only
 executable with an absolute path. It runs with no arguments, no vault
 environment and a two-second timeout only after a validation HTTP 401.
-No SMTP or web UI is configured by this mode. For an isolated peer supply
+Both the web UI and local SMTP are opt-in. For an isolated peer supply
 both --local-ca and --port. Omitting both selects provider routing.
 
 
@@ -277,4 +277,19 @@ or credentials are collected by the UI. Quiet error logging uses port 8080.
 The UI is limited to monitoring and run control. It does not implement a
 password or MFA provider. Use --list-libraries instead of --auth-only for
 private and shared zone names, or --list-albums for primary membership.
-Only local opt-in expiry hooks are supported here.
+For local expiry notices see below.
+
+## Local expiry mail
+
+Use a disposable local SMTP listener with --smtp-host 127.0.0.1, --smtp-port
+(1024 to 65535) and --notification-email target@example.invalid. Optionally
+set --notification-email-from source@example.invalid. Only addresses in the
+reserved example.invalid domain are allowed. The message identifies the
+profile by ordinal only. STARTTLS requires TLS 1.3 and certificate validation.
+The local test CA supplied with --local-ca also applies to the mail listener.
+For SMTP authentication set --smtp-username user@example.invalid and
+--smtp-password - with a single synthetic ASCII password line on a pipe.
+The --smtp-no-tls switch requires the isolated local peer and forbids SMTP
+credentials. The CLI reports notified separately from the profile failure.
+A successful notice still exits 1. This does not demonstrate external mail
+delivery, provider-specific login or account recovery.

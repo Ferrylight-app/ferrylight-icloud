@@ -35,6 +35,8 @@ def test(source, sha):
                 dict(direct,server=[e for e in direct["server"] if e[0]!=next(c[0] for c in direct["cases"] if c[1]=="gap-retry")]),
                 dict(direct,launcher=direct["program"]),dict(direct,options=direct["options"][1:]),
                 dict(direct,controls=direct["controls"][1:]),dict(direct,interval=[direct["interval"][0],0]),
+                dict(direct,notices=[[key,[]] for key,_ in direct["notices"]]),
+                dict(direct,notices=[[key,[["message",True,True]]] for key,_ in direct["notices"]]),
                 dict(direct,commands=direct["commands"][1:]),
                 dict(direct,commands=[[c,"session login",*r] for c,_,*r in direct["commands"]]),
                 dict(direct,commands=[[*r[:3],None,r[4]] for r in direct["commands"]]),
@@ -51,8 +53,8 @@ def test(source, sha):
                                            for name,_,linked,digest in direct["registrations"]]),
                 dict(direct,readbacks=direct["readbacks"][:-1]),
                 dict(direct,readbacks=[[*direct["readbacks"][0][:2],direct["clip"]],*direct["readbacks"][1:]]),
-                dict(direct,readbacks=[[name,linked,direct["original"] if i==3 else h]
-                                       for i,(name,linked,h) in enumerate(direct["readbacks"])]),
+                dict(direct,readbacks=[[name,linked,direct["original"] if name==next(c[0] for c in direct["cases"] if c[1]=="index-corrupt") else h]
+                                       for name,linked,h in direct["readbacks"]]),
                 dict(direct,safety=direct["safety"][:-1]),dict(direct,paired=direct["paired"][1:]),
                 dict(direct,paired=[[*direct["paired"][0][:2],direct["motion"]],*direct["paired"][1:]]),
                 dict(direct,edits=[]),dict(direct,streamed=[]),
@@ -62,6 +64,8 @@ def test(source, sha):
                 dict(direct,writes=direct["writes"][:-1]),dict(direct,ranges=[]),dict(direct,vectors=direct["vectors"][:-1]),
                 dict(direct,motion=direct["prefix"]),dict(direct,uploaded=[direct["source"]])):
         try:
+            if bad==direct:
+                raise RuntimeError("ineffective archive mutation")
             delivery.direct(bad,sha,package)
         except (ValueError,TypeError,IndexError):
             continue

@@ -95,12 +95,12 @@ restart, zone and album lists, the local HTTP control form and an opt-in
 local hook for HTTP 401. An expiry hook can succeed while the profile exits
 1. A changed owner must never trigger that hook.
 
-The separate installed gateway comparison executes 29 pairs in fresh output
+The separate installed gateway comparison executes 31 pairs in fresh output
 directories. Each pair changes one option on the same input. It checks both
 stream digests, status, the ordered HTTP paths and ranges, and exported files.
 The synthetic gateway uses loopback HTTP. Direct uses an independent HTTPS
 peer. See `tests/option_effects.py` and `ci/delivery.py` for the precise
-cases. No credit for the other 37 families follows from these pairs.
+cases. No credit for the other 35 families follows from these pairs.
 The additional Direct checks include suppression of progress, multiple
 profiles, local notification, interval and Web UI behavior. They do not prove
 complete upstream semantics for any provider.
@@ -118,7 +118,7 @@ The synthetic ten-frame MPEG-4 pattern was created with
 Decode with `ffmpeg -v error -i tests/pattern.mp4 -f framemd5 -`.
 The peer adds a fresh free-space box for registration loss and the interrupted
 17 MiB transfer. The separate 2 GiB + 65537 byte stream exercises size and
-integrity only. No external notifications are sent.
+integrity only. No external notifications are sent. The installed Direct comparison uses an isolated SMTP listener for 11 cases including rejected authentication and wrong-owner silence.
 
 Retention and cleanup require
 the installed approval, write, readback and filesystem observations in addition
