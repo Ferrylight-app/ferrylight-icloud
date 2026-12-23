@@ -1,60 +1,19 @@
 """Use the pinned CLI engine, replacing the account boundary with an isolated library."""
 import itertools
 from observations import compare,digest
-import contextlib
-import io
 from pathlib import Path
 import subprocess
 import sys
-from types import SimpleNamespace
-from unittest.mock import patch
-
-import icloudpd.base as engine
-import icloudpd.cli as reference
 import network as net
-from requests import Response
-from pyicloud_ipd.services.photos import PhotoAsset
-
-class Album(list):
-    def __str__(self):
-        return "Trip"
+from observations import invocation
+from pinned_engine import oracle,JPEG_INPUT
 
 
-def collection():
-    fields=dict(itemType=dict(value="public.jpeg"),filenameEnc=dict(value="asset.JPG",type="STRING"),
-                resOriginalRes=dict(value=dict(size=len(net.blob),downloadURL="https://example.invalid",fileChecksum="AA==")),
-                resOriginalFileType=dict(value="public.jpeg"))
-    photo=PhotoAsset(dict(recordName="asset",fields=fields),dict(recordName="photo",fields={"assetDate":{"value":500}}))
-    return Album([photo])
-
-
-def oracle(flags):
-    seen=[]
-    def media(url,headers,stream):
-        assert url=="https://example.invalid" and headers=={"Range":"bytes=0-"} and stream
-        seen.append("media")
-        reply=Response()
-        reply.status_code=200
-        reply._content=net.blob
-        reply._content_consumed=True
-        reply.headers["Content-Length"]=str(len(net.blob))
-        return reply
-    def login(*args):
-        seen.append(args[5])
-        album=collection()
-        library=SimpleNamespace(albums={"Trip":album},all=album,ensure_indexing_checked=lambda:seen.append("index"),
-                                indexing_state_ignored=False,indexing_check_failed_on_missing_index=False)
-        return SimpleNamespace(photos=SimpleNamespace(session=SimpleNamespace(get=media),private_libraries={"PrimarySync":library},shared_libraries={}))
-    with patch.object(engine,"authenticator",side_effect=login), \
-         patch("socket.socket.connect",side_effect=AssertionError("unexpected network")), \
-         patch("socket.getaddrinfo",side_effect=AssertionError("unexpected DNS")), \
-         patch.object(sys,"argv",["icloudpd","--log-level","error","-u","alice",*flags]), \
-         contextlib.redirect_stdout(io.StringIO()) as out,contextlib.redirect_stderr(io.StringIO()) as err:
-        try:
-            code=reference.cli()
-        except SystemExit as error:
-            code=error.code
-    return code,out.getvalue(),err.getvalue(),seen
+def execute(cmd,fixture=JPEG_INPUT):
+    run=invocation(cmd,fixture)
+    p=subprocess.run(cmd,input=net.probes(),text=True,capture_output=True,timeout=10)
+    assert p.args==cmd
+    return p,run
 
 
 gateway=[sys.executable,"-I","clients/downloader.py",str(Path(sys.argv[1]).resolve().parent),"gateway"]
@@ -81,29 +40,69 @@ with net.run() as host:
     for i,flags in enumerate(cases+grid):
         net.calls.clear()
         cmd=[*gateway,"--allow-loopback","--session",str(root/"session"),"-u","alice",*flags]
-        p=subprocess.run(cmd,input=net.probes(),text=True,capture_output=True,timeout=10)
-        status,out,err,seen=oracle(flags)
+        p,trial=execute(cmd)
+        status,out,err,seen,baseline=oracle(flags)
         assert (status,out,err)==(p.returncode,p.stdout,p.stderr)==(0,out,""),(flags,status,out,err,seen)
         key="engine."+str(i) if i<len(cases) else "grid."+str(i-len(cases))
         def result(code,stdout,stderr,media):
             return code,stdout.replace(host,"$DIR"),stderr,dict(media=media,writes=[])
         a=result(status,out,err,seen.count("media"))
         b=result(p.returncode,p.stdout,p.stderr,sum(path.startswith("/media?") for path,*_ in net.calls))
-        compare("options",key,a,b)
+        compare("options",key,a,b,baseline,trial)
         for option in ["-u",*flags]:
             if option.startswith("-") and option not in covered:
-                compare("options",option+".success",a,b)
+                # A separate pair per option, even when the same combination
+                # is also part of a grid. No reuse of an engine observation.
+                net.calls.clear()
+                q,trial2=execute(cmd)
+                code,stdout,stderr,opened,ref2=oracle(flags)
+                left=result(code,stdout,stderr,opened.count("media"))
+                right=result(q.returncode,q.stdout,q.stderr,sum(path.startswith("/media?") for path,*_ in net.calls))
+                assert left==a and right==b
+                compare("options",option+".success",left,right,ref2,trial2)
                 covered.add(option)
         indexed="--list-albums" in flags or "-l" in flags or "--directory" in flags
-        # Upstream opens a response even during dry-run. Gateway previews
-        # deliberately avoid media requests. Keep this divergence visible.
+        # A downloader preview checks availability without writing a file.
         skipped="--skip-photos" in flags or any(
             key in ("--recent","--until-found") and value=="0" for key,value in zip(flags,flags[1:]))
         if "--dry-run" in flags and not skipped:
             assert seen.pop()=="media"
         assert seen==(["alice","index"] if indexed else ["alice"])
-        assert len(net.calls)==(3 if indexed else 1)
+        probes=[r for path,_,r in net.calls if path.startswith("/media?")]
+        assert probes==(["bytes=0-0"] if "--dry-run" in flags and not skipped else [])
+        assert a==b and len(net.calls)==(3 if indexed else 1)+len(probes)
         assert {x.name:x.read_bytes() for x in root.iterdir()}==original
+    # Exercise unlisted values as well as the fixed comparison inventory.
+    for flags,present in [
+            (["--exclude-filename","unrelated*","--exclude-filename","a?s*.JpG"],False),
+            (["--skip-created-after","1970-01-01T00:00:00.499Z"],False),
+            (["--skip-created-before","1970-01-01T00:00:00.500Z"],True),
+            (["--skip-created-after","1970-01-01T00:00:00.500Z"],True),
+            (["--skip-created-before","1970-01-01T00:00:00.501Z"],False)]:
+        net.calls.clear()
+        cmd=[*gateway,"--allow-loopback","--session",str(root/"session"),"-u","alice",
+             "--dry-run","-d",host,*flags]
+        p,_=execute(cmd)
+        assert not p.returncode and not p.stdout and not p.stderr
+        assert sum(path.startswith("/media?") for path,*_ in net.calls)==int(present)
+        assert {x.name:x.read_bytes() for x in root.iterdir()}==original
+    for flags in (["--exclude-filename","[a]"],["--exclude-filename","x"]*33,
+                  ["--skip-created-after","2026-02-29"],["--file-match-policy","other"]):
+        net.calls.clear()
+        p,_=execute([*gateway,"--allow-loopback","--session",str(root/"session"),"-u","alice",
+                     "--dry-run","-d",host,*flags])
+        assert p.returncode==2 and not net.calls
+    for mode in ("probe-short","probe-ignored","probe-wrong","unsafe","external","two","live"):
+        net.mode=mode
+        net.calls.clear()
+        cmd=[*gateway,"--allow-loopback","--session",str(root/"session"),"-u","alice",
+             "--dry-run","-d",host,"--folder-structure","{:%Y/%m/%d}"]
+        p,trial=execute(cmd)
+        assert not p.stdout and net.secret not in p.stderr and net.second not in p.stderr
+        assert p.returncode==int(mode not in ("two","live")),(mode,p.returncode)
+        assert sum(path.startswith("/media?") for path,*_ in net.calls)==(2 if p.returncode==0 else 1)
+        assert {x.name:x.read_bytes() for x in root.iterdir()}==original
+    net.mode="jpeg-library"
     for folder in ("rust","reference"):
         (root/folder).mkdir(mode=0o700)
     for n in range(2):
@@ -111,8 +110,8 @@ with net.run() as host:
             return ["-d",str(root/folder),"--folder-structure","none","--skip-live-photos","--temp-suffix",".tmp"]
         net.calls.clear()
         cmd=[*gateway,"--allow-loopback","--session",str(root/"session"),"-u","alice",*download("rust")]
-        p=subprocess.run(cmd,input=net.probes(),text=True,capture_output=True,timeout=10)
-        status,out,err,seen=oracle(download("reference"))
+        p,trial=execute(cmd)
+        status,out,err,seen,baseline=oracle(download("reference"))
         assert (status,out,err)==(p.returncode,p.stdout,p.stderr)==(0,"","")
         assert seen==["alice","index"]+([] if n else ["media"])
         assert [r for path,_,r in net.calls if path.startswith("/media?")]==([] if n else ["bytes=0-","bytes=9000-"])
@@ -120,7 +119,7 @@ with net.run() as host:
             return sorted((p.name,digest(p.read_bytes())) for p in (root/folder).iterdir())
         compare("options","engine."+str(n+36),
                 (status,out,err,dict(files=inventory("reference"),media=seen.count("media"))),
-                (p.returncode,p.stdout,p.stderr,dict(files=inventory("rust"),media=sum(bool(r) for _,_,r in net.calls))))
+                (p.returncode,p.stdout,p.stderr,dict(files=inventory("rust"),media=sum(bool(r) for _,_,r in net.calls))),baseline,trial)
         for folder in ("rust","reference"):
             entries={p.name for p in (root/folder).iterdir()}
             assert entries==({"asset.JPG","ferrylight.scope"} if folder=="rust" else {"asset.JPG"}),entries
@@ -140,17 +139,22 @@ with net.run() as host:
         net.calls.clear()
         before={str(p.relative_to(root)):p.read_bytes() for p in root.rglob("*") if p.is_file()}
         cmd=[*gateway,"--allow-loopback","--session",str(root/"session"),"-u","alice",*flags]
-        p=subprocess.run(cmd,input=net.probes(),text=True,capture_output=True,timeout=10)
-        status,out,err,seen=oracle(flags)
+        p,trial=execute(cmd)
+        status,out,err,seen,baseline=oracle(flags)
         assert not net.calls and not seen
         assert before=={str(p.relative_to(root)):p.read_bytes() for p in root.rglob("*") if p.is_file()}
-        compare("options","conflict."+name,(status,out,err,seen),(p.returncode,p.stdout,p.stderr,net.calls))
+        compare("options","conflict."+name,(status,out,err,seen),(p.returncode,p.stdout,p.stderr,net.calls),baseline,trial)
         assert (status,out,err)==(p.returncode,p.stdout,p.stderr) and status==2,name
     print("PASS 216 engine combinations and eight exact conflict diagnostics without IO")
 
     # Drive both implementations, including safety disagreements. No output
     # or paths are stored in the report. The temporary root must remain intact.
     extra={
+        "--exclude-filename":["--exclude-filename","*.jpg"],
+        "--file-match-policy":["--file-match-policy","name-id7"],
+        "--skip-created-after":["--skip-created-after","2030-01-01"],
+        "--skip-created-before":["--skip-created-before","2020-01-01"],
+        "--xmp-sidecar-only":["--xmp-sidecar-only"],
         "--album":["--album","Trip"],"--skip-screenshots":["--skip-screenshots"],
         "--live-photo-mov-filename-policy":["--live-photo-mov-filename-policy","suffix"],
         "--xmp-sidecar":["--xmp-sidecar"],"--set-exif-datetime":["--set-exif-datetime"],
@@ -161,21 +165,23 @@ with net.run() as host:
         "--username":[], "-d":[],
     }
     for key,options in extra.items():
-        flags=["-d",host,"--folder-structure","none","--only-print-filenames",*options]
+        action="--dry-run" if key=="--xmp-sidecar-only" else "--only-print-filenames"
+        flags=["-d",host,"--folder-structure","none",action,*options]
         net.calls.clear()
         cmd=[*gateway,"--allow-loopback","--session",str(root/"session"),"--username","alice",*flags]
-        p=subprocess.run(cmd,input=net.probes(),text=True,capture_output=True,timeout=10)
-        status,out,err,seen=oracle(flags)
+        p,trial=execute(cmd)
+        status,out,err,seen,baseline=oracle(flags,user="--username")
         assert before=={str(p.relative_to(root)):p.read_bytes() for p in root.rglob("*") if p.is_file()}
         assert not any(path.startswith("/media?") for path,*_ in net.calls)
         compare("options",key+".success",result(status,out,err,seen.count("media")),
-                result(p.returncode,p.stdout,p.stderr,0))
+                result(p.returncode,p.stdout,p.stderr,0),baseline,trial)
     for flag in ("--version","-h","--help"):
         net.calls.clear()
+        trial=invocation([*gateway,flag],JPEG_INPUT)
         p=subprocess.run([*gateway,flag],stdin=subprocess.DEVNULL,text=True,capture_output=True,timeout=10)
-        status,out,err,seen=oracle([flag])
+        status,out,err,seen,baseline=oracle([flag])
         assert not seen and not net.calls
-        compare("options",flag+".success",(status,out,err,seen),(p.returncode,p.stdout,p.stderr,net.calls))
+        compare("options",flag+".success",(status,out,err,seen),(p.returncode,p.stdout,p.stderr,net.calls),baseline,trial)
 
     # These probes are intentionally allowed to disagree. The gate must
     # retain both observations, including an upstream decision to read.
@@ -188,8 +194,8 @@ with net.run() as host:
             "nested":["-d",host,"--only-print-filenames","-u","bob","-d",host+"/rust"]}.items():
         net.calls.clear()
         cmd=[*gateway,"--allow-loopback","--session",str(root/"session"),"-u","alice",*flags]
-        p=subprocess.run(cmd,input=net.probes(),text=True,capture_output=True,timeout=10)
-        status,out,err,seen=oracle(flags)
+        p,trial=execute(cmd)
+        status,out,err,seen,baseline=oracle(flags)
         assert before=={str(p.relative_to(root)):p.read_bytes() for p in root.rglob("*") if p.is_file()}
         effects=[]
         if name=="repeat":
@@ -201,4 +207,4 @@ with net.run() as host:
             if name in ("delete-list","adoption","profile"):
                 assert (p.returncode,p.stdout,p.stderr)==(status,out,err)
         compare("options","conflict."+name,(status,out.replace(host,"$DIR"),err,seen),
-                (p.returncode,p.stdout,p.stderr,effects))
+                (p.returncode,p.stdout,p.stderr,effects),baseline,trial)

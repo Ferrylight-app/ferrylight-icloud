@@ -37,7 +37,9 @@ enum Request {
     Cleanup {
         key: String,
         name: String,
-        confirm: String,
+        confirm: Option<String>,
+        #[serde(default)]
+        preview: bool,
         restore: bool,
     },
     People,
@@ -144,10 +146,15 @@ impl<S: Store> Cloud<S> {
                     key,
                     name,
                     confirm,
+                    preview,
                     restore,
                 },
                 Some(path),
-            ) if confirm == key => api.cleanup(path, &key, &name, restore),
+            ) if (preview && confirm.is_none())
+                || (!preview && confirm.as_deref() == Some(key.as_str())) =>
+            {
+                api.cleanup(path, &key, &name, restore, preview)
+            }
             (Request::Account, None) => api.account(),
             (Request::People, None) => api.people(),
             (
@@ -667,6 +674,7 @@ impl<S: Store> Probe<'_, S> {
         key: &str,
         name: &str,
         restore: bool,
+        preview: bool,
     ) -> Result<Value, Error> {
         let backup = self.backup(root)?;
         let first = self.scan_phase("baseline")?;
@@ -696,6 +704,18 @@ impl<S: Store> Probe<'_, S> {
         };
         if self.scan_phase("confirm")? != first {
             return Err(Error::Stale);
+        }
+        if preview {
+            let bytes = backup.dir.read(src, spec.size)?.ok_or(Error::Missing)?;
+            crate::transfer::verify(&spec, &bytes)?;
+            if backup.dir.read(dst, spec.size)?.is_some() {
+                return Err(Error::Conflict);
+            }
+            return Ok(json!(if restore {
+                "would restore"
+            } else {
+                "would quarantine"
+            }));
         }
         if backup.dir.read(src, spec.size)?.is_some() {
             backup.dir.relocate(src, dst, &spec)?;

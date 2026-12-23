@@ -29,6 +29,9 @@ impl Directory {
     pub(crate) fn replace_state(&self, _: &[u8]) -> Result<(), Error> {
         Err(Error::UnsafePath)
     }
+    pub fn has_upload_media(&self) -> Result<bool, Error> {
+        Err(Error::UnsafePath)
+    }
     pub fn dated(&self, _: &str, _: bool) -> Result<Option<Self>, Error> {
         Err(Error::UnsafePath)
     }
@@ -380,6 +383,30 @@ mod linux {
             at("durable");
             Ok(())
         }
+        /// Validate a bounded list of regular upload candidates without opening their contents.
+        pub fn has_upload_media(&self) -> Result<bool, Error> {
+            let mut found = false;
+            for (index, entry) in fs::read_dir(pinned(&self.dir)).map_err(io)?.enumerate() {
+                if index >= 4096 {
+                    return Err(Error::Limit);
+                }
+                let entry = entry.map_err(io)?;
+                let name = entry.file_name();
+                let name = name.to_str().ok_or(Error::UnsafePath)?;
+                if name.rsplit_once('.').is_some_and(|(_, ext)| {
+                    ext.eq_ignore_ascii_case("jpg") || ext.eq_ignore_ascii_case("mp4")
+                }) {
+                    checked(name)?;
+                    let meta = entry.metadata().map_err(io)?;
+                    if !meta.is_file() || meta.nlink() != 1 {
+                        return Err(Error::UnsafePath);
+                    }
+                    found = true;
+                }
+            }
+            Ok(found)
+        }
+
         pub fn read(&self, name: &str, max: usize) -> Result<Option<Vec<u8>>, Error> {
             checked(name)?;
             if max > 16 * 1024 * 1024 + 32 {

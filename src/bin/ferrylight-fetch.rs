@@ -1,4 +1,7 @@
 //! Unix client for a host-provisioned gateway. See docs/network.md.
+#[path = "shared/filter.rs"]
+mod filter;
+use base64::{engine::general_purpose::STANDARD, Engine};
 use ferrylight_icloud::{
     client::{Cancellation, Client, Session, Store, Vault},
     library::{Error, Resource},
@@ -94,10 +97,12 @@ const HELP: &str =
 Choose --auth-only, --logout, --list-libraries, -l/--list-albums or -d/--directory DIR
 [--library ZONE] [-a/--album NAME]... [--size VERSION]... [--recent N] [--until-found N]
 [--live-photo-directory DIR] [--video-directory DIR] [--screenshot-directory DIR]
+[--exclude-filename GLOB]... [--skip-created-before ISO] [--skip-created-after ISO]
+[--file-match-policy name-id7|name-size-dedup-with-suffix]
 [--folder-structure none] [--align-raw as-is] [--live-photo-mov-filename-policy suffix]
 [--set-exif-datetime] [--skip-screenshots] [--xmp-sidecar] [--xmp-sidecar-only] [--temp-suffix .part]
 [--skip-videos] [--skip-photos] [--skip-live-photos] [--live-photo-size VERSION]
-[--ignore-indexing-state] [--threads-num 1] [--watch-with-interval SECONDS] [--resume] [--force-size] [--dry-run] [--only-print-filenames] [--no-progress-bar]
+[--ignore-indexing-state] [--threads-num 1] [--watch-with-interval SECONDS] [--resume] [--force-size] [--dry-run [--probe-media]] [--only-print-filenames] [--no-progress-bar]
 Repeat -u OWNER with distinct directories for a serial batch. Options before -u are defaults.
 Loopback test markers must be piped on stdin. Requires a provisioned gateway session. Never supply passwords or Apple cookies.";
 #[derive(Default)]
@@ -105,6 +110,7 @@ struct Options {
     values: BTreeMap<String, String>,
     sizes: Vec<String>,
     albums: Vec<String>,
+    excludes: Vec<String>,
     recent: Option<usize>,
     until: Option<usize>,
     timeout: u64,
@@ -143,6 +149,10 @@ impl Options {
                 | "--temp-suffix"
                 | "--align-raw"
                 | "--folder-structure"
+                | "--exclude-filename"
+                | "--skip-created-before"
+                | "--skip-created-after"
+                | "--file-match-policy"
                 | "--live-photo-mov-filename-policy"
                 | "--session"
                 | "--library"
@@ -179,6 +189,7 @@ impl Options {
                 | "--force-size"
                 | "--only-print-filenames"
                 | "--dry-run"
+                | "--probe-media"
                 | "--no-progress-bar"
                     if inline.is_none() =>
                 {
@@ -225,13 +236,15 @@ impl Options {
             let o = users.last_mut().unwrap_or(&mut defaults);
             match key {
                 "--album" => o.albums.push(value),
+                "--exclude-filename" => o.excludes.push(value),
                 "--size" => {
                     if !o.sizes.contains(&value) {
                         o.sizes.push(value)
                     }
                 }
                 "--auth-only" | "--list-albums" | "--list-libraries" | "--skip-photos"
-                | "--skip-videos" | "--skip-live-photos" | "--skip-screenshots" | "--dry-run" => {
+                | "--skip-videos" | "--skip-live-photos" | "--skip-screenshots" | "--dry-run"
+                | "--probe-media" => {
                     // Repeating a read filter in the same profile is idempotent.
                     o.values.entry(key.to_owned()).or_insert(value);
                 }
@@ -254,6 +267,7 @@ impl Options {
             for (key, value) in &defaults.values {
                 o.values.entry(key.clone()).or_insert_with(|| value.clone());
             }
+            o.excludes.splice(0..0, defaults.excludes.clone());
             o.albums.splice(0..0, defaults.albums.clone());
             let mut sizes = defaults.sizes.clone();
             for size in o.sizes.drain(..) {
@@ -335,6 +349,23 @@ impl Options {
 
     fn validate(&mut self) -> Result<(), ()> {
         let o = self;
+        if o.excludes.len() > 32
+            || o.excludes
+                .iter()
+                .any(|s| s.is_empty() || !s.is_ascii() || s.len() > 128 || s.contains(['[', ']']))
+            || !matches!(
+                o.get("--file-match-policy"),
+                None | Some("name-id7" | "name-size-dedup-with-suffix")
+            )
+        {
+            return Err(());
+        }
+        for flag in ["--skip-created-before", "--skip-created-after"] {
+            o.get(flag).map(filter::timestamp).transpose()?;
+        }
+        if o.has("--probe-media") && !o.has("--dry-run") {
+            return Err(());
+        }
         if o.has("--xmp-sidecar-only") && o.has("--set-exif-datetime") {
             return Err(());
         }
@@ -654,13 +685,14 @@ fn pass(o: &Options, probes: &Probes) -> Result<(), Error> {
     let dry = o.has("--dry-run") || print;
     let sidecar_only = o.has("--xmp-sidecar-only");
     let mut outputs = BTreeMap::new();
-    if !dry || print {
+    let probe = o.has("--probe-media") && !print && !sidecar_only;
+    if !dry || print || probe {
         for root in ROOTS.iter().filter_map(|k| o.get(k)) {
             if outputs.contains_key(root) {
                 continue;
             }
             let dir = Directory::open(Path::new(root))?;
-            bind(&dir, &client.destination_scope(&catalog)?, print)?;
+            bind(&dir, &client.destination_scope(&catalog)?, dry)?;
             outputs.insert(root, dir);
         }
     }
@@ -690,6 +722,15 @@ fn pass(o: &Options, probes: &Probes) -> Result<(), Error> {
     }
     let mut found = 0;
     let mut recent = 0;
+    let bound = |flag| {
+        o.get(flag)
+            .map(filter::timestamp)
+            .transpose()
+            .map_err(|_| Error::Conflict)
+    };
+    let before = bound("--skip-created-before")?;
+    let after = bound("--skip-created-after")?;
+    let mut budget = 8_000_000;
     for (_, id) in ids {
         client.check()?;
         if !catalog.in_collection(id, "visible")? {
@@ -699,6 +740,14 @@ fn pass(o: &Options, probes: &Probes) -> Result<(), Error> {
             break;
         }
         recent += 1;
+        if before.is_some() || after.is_some() {
+            let time = catalog.metadata(id)?["utcMillis"]
+                .as_i64()
+                .ok_or(Error::Missing)?;
+            if before.is_some_and(|t| time < t) || after.is_some_and(|t| time > t) {
+                continue;
+            }
+        }
         let video = catalog.kind(id) == Some("video");
         if (video && o.has("--skip-videos")) || (!video && o.has("--skip-photos")) {
             continue;
@@ -752,7 +801,7 @@ fn pass(o: &Options, probes: &Probes) -> Result<(), Error> {
                 Err(e) => return Err(e),
             }
         }
-        for version in sizes {
+        'versions: for version in sizes {
             let name = match (
                 version.starts_with("live-"),
                 o.get("--live-photo-mov-filename-policy"),
@@ -767,6 +816,18 @@ fn pass(o: &Options, probes: &Probes) -> Result<(), Error> {
                     format!("{id}.JPG")
                 }
                 _ => format!("{id}.{version}"),
+            };
+            for pattern in &o.excludes {
+                if filter::matches_name(pattern, &name, &mut budget)? {
+                    continue 'versions;
+                }
+            }
+            let name = if o.get("--file-match-policy") == Some("name-id7") {
+                let (stem, ext) = name.rsplit_once('.').ok_or(Error::UnsafePath)?;
+                let suffix: String = STANDARD.encode(id).chars().take(7).collect();
+                format!("{stem}_{suffix}.{ext}")
+            } else {
+                name
             };
             if !safe(&name) {
                 return Err(Error::UnsafePath);
@@ -792,6 +853,9 @@ fn pass(o: &Options, probes: &Probes) -> Result<(), Error> {
                 path.push(prefix);
                 child = dir.dated(prefix, !dry)?;
                 let Some(sub) = child.as_ref() else {
+                    if probe {
+                        client.probe_media(&catalog, id, version)?;
+                    }
                     if print {
                         let file = path.join(&name);
                         let display = file.to_str().ok_or(Error::UnsafePath)?;
@@ -858,6 +922,9 @@ fn pass(o: &Options, probes: &Probes) -> Result<(), Error> {
                 println!("{display}");
             }
             if dry {
+                if probe {
+                    client.probe_media(&catalog, id, version)?;
+                }
                 continue;
             }
             let checkpoint = format!(
@@ -891,7 +958,7 @@ fn pass(o: &Options, probes: &Probes) -> Result<(), Error> {
             drop(bytes);
             companions(&mut client)?;
         }
-        found = if complete && (!dry || print) {
+        found = if complete && (!dry || print || probe) {
             found + 1
         } else {
             0

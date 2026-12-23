@@ -89,3 +89,54 @@ The native and adapter rejection suites still run independently. The package
 job exercises the launcher against the installed watch, notification, mirror
 and retention scenarios, except direct interruption injection in the mirror.
 The original reference job also tests the underlying adapters directly.
+
+## Differential run inventory after fe050ab
+
+Of the 84 original differences, 46 counted a media open during a preview
+(32 grid cells, 13 engine cases and a dedicated option invocation). The
+downloader now issues a bounded first-byte Range request on the gateway
+transport after checking filters and existing files. An ignored Range, a
+short body, a mismatched length or an unsafe redirect fails the preview.
+The standalone fetch client retains catalog-only dry runs. A range probe
+tests availability. It does not establish whole-object integrity.
+
+The other differences were two file inventories with a local ownership
+marker, 30 malformed switches with upstream operand disclosure, two unsafe
+profile combinations, three identity or help strings, and mobile help.
+The client retains the ownership marker, omits untrusted values from
+diagnostics and rejects overlapping profiles. Release comparisons still
+count all those differences.
+
+The inventory includes 88 mobile, 412 option and 32 automation pairs.
+Each row binds both dispatch identifiers, checkout, input and argument
+digests, visible option names, status, streams and effects. The gate checks
+unique dispatch identifiers across cases, requested aliases on both sides,
+matching input digests and pinned mobile commands and results. The workflow
+anchors this file with its own digest. The per-row hash detects accidental
+changes and does not authenticate a producer on its own.
+
+An attempted positive case that exits unsuccessfully in the reference
+remains unverified even when both refusals match. In particular, a
+noninteractive mobile attempt cannot demonstrate a successful authenticated
+operation. The gateway compares a JPEG library. Retention and mirror cases
+run on separate copies, in dry-run mode with error-only logging. The
+retention client requires prior verified receipts. Without error-only
+logging it returns a review plan. A cleanup preview verifies the source,
+checks the destination and never authorizes a move.
+
+The automation tests compare HTTP responses and observed actions, mail
+receipts, provider and retry activity, and hook outcomes. Synthetic
+approval uses an origin-bound nonce. Real password and MFA fields are
+never submitted to the adapter. A successful auth-only invocation with
+SMTP options establishes quiet startup and absence of unexpected mail.
+Delivery and refusal are exercised separately. Empty unauthenticated
+watch actions, swallowed notification failures and cancellation statuses
+remain subject to the same differential checks.
+
+After the six normal cross-runtime series, six additional cohorts each
+launch four JVMs in alternating order. They pair ping (boundary call) and
+echo (UTF-8 round trip) with default tiered compilation and a C1-only
+diagnostic. Each JVM keeps its 1,000 observations after 100 warmups in
+`ffi-cost.json`. The gate recomputes all metrics and checks the payload
+digests and cohort order. These data help diagnose JVM warmup effects.
+Only the original unmodified series determine the 10% stability decision.

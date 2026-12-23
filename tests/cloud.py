@@ -274,6 +274,7 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         mode=value
         media_wire.requests.clear()
         media_wire.lookups.clear()
+        return calls
     with ThreadingHTTPServer(("127.0.0.1",0),Handler) as cdn:
         cdn.socket=ctx.wrap_socket(cdn.socket,server_side=True)
         threading.Thread(target=cdn.serve_forever,daemon=True).start()

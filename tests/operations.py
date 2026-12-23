@@ -316,6 +316,22 @@ def retention(download, select, root, port, owner, canary, content):
     cli(*flags,"--delete-list-allow-undated","--auto-delete","--dry-run",code=2)
     cli(*flags,"--delete-list-allow-undated",code=2)
     db["pair"]["fields"]["date"]=1700000000000
+    def pairs(deleted):
+        if os.environ.get("COMPARE_REFERENCE")!="1":
+            return
+        from storage_pairs import retention as compare_retention
+        saved=dict(db)
+        db.clear()
+        db["pair"]=saved["pair"]
+        original=json.dumps(db)
+        try:
+            db["pair"]["fields"]["date"]=1700000000000
+            compare_retention(cmd,folder,content,items,deleted)
+            assert db["pair"]["fields"]["deleted"] is deleted
+        finally:
+            db.update(saved)
+            db["pair"]=json.loads(original)["pair"]
+    pairs(False)
     for offset,expected in [(120,["pair"]),(-120,["pair"]),(121,[]),(-121,[])]:
         items.write_text(f"# exact\npair.HEIC\t{len(content)}\t{1700000000+offset}\n")
         assert cli(*flags,"--dry-run")["ids"]==expected
@@ -390,6 +406,10 @@ def retention(download, select, root, port, owner, canary, content):
     assert target.read_bytes()==content and not hold.exists()
     assert (folder/"pair.MOV").read_bytes()==content
     local=["--auto-delete","--asset-id","pair","--downloaded-name","pair.HEIC"]
+    assert cli(*local,"--dry-run")=="would quarantine"
+    assert target.read_bytes()==content and not hold.exists()
+    execute(dict(clean,preview=True),code=1)
+    pairs(True)
     cli(*local,"--confirm-write","other",code=1)
     assert cli(*local,"--confirm-write","pair")=="quarantined" and not target.exists()
     assert cli(*local,"--confirm-write","pair","--restore")=="restored" and target.read_bytes()==content

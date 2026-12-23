@@ -2,6 +2,8 @@
 import hashlib
 import json
 import os
+import re
+import secrets
 import subprocess
 from functools import cache
 
@@ -33,11 +35,24 @@ def revision():
     return subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip()
 
 
-def save(row):
+def fingerprint(value):
+    return digest(json.dumps(value,sort_keys=True,allow_nan=False,separators=(",",":")).encode())
+
+
+def invocation(argv,inputs):
+    # The random execution identifier is issued before dispatch. Operands
+    # never leave the producer. Callers pass only public synthetic arguments.
+    return dict(execution=secrets.token_hex(16),argv=fingerprint(argv),inputs=fingerprint(inputs),
+                flags=[arg.split("=",1)[0] for arg in argv
+                       if re.fullmatch(r"--?[a-z][a-z0-9-]*",arg.split("=",1)[0])])
+
+
+def save(row,reference,candidate):
     if path:=os.environ.get("FL_COMPARISONS"):
+        payload=dict(row,revision=revision(),runs=[reference,candidate])
         with open(path,"a",encoding="ascii") as output:
-            print(json.dumps(dict(row,revision=revision()),sort_keys=True,separators=(",",":")),file=output)
+            print(json.dumps(dict(payload,binding=fingerprint(payload)),sort_keys=True,separators=(",",":")),file=output)
 
 
-def compare(*args):
-    save(sample(*args))
+def compare(group,key,a,b,reference,candidate):
+    save(sample(group,key,a,b),reference,candidate)

@@ -320,6 +320,30 @@ class Evidence(unittest.TestCase):
             with self.assertRaises(ValueError):
                 parity.qualify(invalid)
 
+    def test_ffi_diagnostic_integrity(self):
+        from unittest.mock import patch
+        import compare
+        digests={"ping":"1"*64,"echo":"2"*64}
+        data=dict(template=compare.TEMPLATE,cpu=3,series=[])
+        for i in range(6):
+            batch=[]
+            for name,tier in compare.cohort(i):
+                row=dict(digest=digests[name],name=name,tier=tier,samples=list(range(1,1001)),peak_KiB=8000)
+                row["metrics"]=compare.metrics(row)
+                batch.append(row)
+            data["series"].append(batch)
+        with patch.object(compare,"controls",return_value=digests):
+            compare.audit_ffi(data,3)
+            row=data["series"][1][0]
+            for field,value in (("tier","unknown"),("digest","3"*64),("samples",[2]),("metrics",[0]*5)):
+                with patch.dict(row,{field:value}), self.assertRaises(ValueError):
+                    compare.audit_ffi(data,3)
+            with self.assertRaises(ValueError):
+                compare.audit_ffi(data,4)
+            data["series"].pop()
+            with self.assertRaises(ValueError):
+                compare.audit_ffi(data,3)
+
     def test_synthetic_reachability_all_35(self):
         # Exercise the decision path without recording or uploading evidence.
         import parity
@@ -335,20 +359,32 @@ class Evidence(unittest.TestCase):
                 rows.append(sample(group,key,result,result))
         from unittest.mock import patch
         sha=self.identity["sha"]
-        gold=gate.decode(Path("tests/mobile_reference.json").read_bytes())
+        from observations import invocation,fingerprint
+        gold={}
         for row in rows:
-            row["revision"]=sha
-            if row["case"].startswith("argv."):
-                row["reference"]=row["candidate"]=gold["rows"][int(row["case"][5:])]["result"]
-        with tempfile.TemporaryDirectory() as work:
+            key=row["case"]
+            argv=[key.split(".")[0]]
+            left=invocation(argv,key)
+            right=invocation(["--mobile",*argv],key)
+            row.update(revision=sha,runs=[left,right])
+            if row["group"]=="mobile_cli":
+                gold[key]=(argv,row["reference"],left)
+        with tempfile.TemporaryDirectory() as work, patch.object(parity,"mobile_reference",return_value=gold):
             root=Path(work)
             def load(items):
-                (root/"comparisons.jsonl").write_bytes(b"\n".join(map(gate.encode,items)))
+                data=[dict(row,binding=fingerprint(row)) for row in items]
+                (root/"comparisons.jsonl").write_bytes(b"\n".join(map(gate.encode,data)))
                 return parity.cases(root,gate.decode,sha)
-            with self.assertRaises(ValueError):
-                load([dict(rows[0],revision="b"*40)])
-            with self.assertRaises(ValueError):
-                load([dict(next(v for v in rows if v["case"]=="argv.0"),reference={})])
+            flag=next(row for row in rows if row["case"]=="--username.success")
+            second=next(row for row in rows if row["case"]=="-u.success")
+            for bad in ([dict(rows[0],revision="b"*40)],
+                        [dict(next(v for v in rows if v["case"]=="argv.0"),reference={})],
+                        [dict(flag,runs=[flag["runs"][0]]*2)],
+                        [dict(flag,runs=[dict(run,flags=[]) for run in flag["runs"]])],
+                        [dict(flag,runs=[flag["runs"][0],dict(flag["runs"][1],inputs="0"*64)])],
+                        [flag,dict(second,runs=[dict(r,flags=["-u"]) for r in flag["runs"]])]):
+                with self.assertRaises(ValueError):
+                    load(bad)
             with contextlib.redirect_stdout(io.StringIO()):
                 cases=sorted(complete)+load(rows)
         with contextlib.redirect_stdout(io.StringIO()) as out:

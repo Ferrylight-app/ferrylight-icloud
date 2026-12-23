@@ -122,6 +122,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(307, Location="/public/data")
             if mode == "cut" and sum(p.startswith("/media?") for p, *_ in calls) == 1:
                 return self.send(200, blob[:5], Content_Length=str(len(blob)))
+            if self.headers["Range"]=="bytes=0-0":
+                if mode=="probe-short":
+                    return self.send(206,b"",Content_Range=f"bytes 0-0/{len(blob)}")
+                if mode=="probe-ignored":
+                    return self.send(200,blob)
+                total=len(blob)+int(mode=="probe-wrong")
+                return self.send(206,blob[:1],Content_Range=f"bytes 0-0/{total}")
             start = int(self.headers["Range"][6:-1])
             if mode == "interrupt" and start:
                 return self.send(503)

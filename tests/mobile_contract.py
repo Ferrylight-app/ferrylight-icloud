@@ -97,6 +97,13 @@ def fixture(binary):
             assert p.returncode==2 and not p.stdout and p.stderr.startswith(b"An interactive terminal")
         assert invoke("live-check","--write","missing").stderr.startswith(b"Usage:")
         assert not (root/"missing").exists()
+        (dest/"copy.MP4").write_bytes(b"fixture")
+        (root/"empty").mkdir()
+        for folder,status in (("sample",4),("alias",2),("empty",2),("missing",2)):
+            p=invoke("contract-check","--session","missing","--upload",folder)
+            assert p.returncode==status and (not p.stderr if status==4 else not p.stdout)
+        (dest/"linked.jpg").symlink_to(dest/"copy.MP4")
+        assert invoke("contract-check","--session","missing","--upload","sample").returncode==2
         print("PASS offline JPEG fixture, epoch, isolated album commands and no-clobber publication")
 
 
@@ -104,19 +111,24 @@ if __name__=="__main__":
     assert len(sys.argv) in (2,3)
     fixture(sys.argv[1])
     exact=0
-    from observations import MOBILE,observation,save
+    from observations import MOBILE,observation,save,invocation
+    import mobile_pairs
+    mobile_pairs.check(sys.argv[1])
     reference=json.loads(Path("tests/mobile_reference.json").read_bytes())
     assert reference["source"]==MOBILE and [r["args"] for r in reference["rows"]]==CASES+EXTRA+EDGES
     for i,args in enumerate(EXTRA+EDGES,start=len(CASES)):
+        fixture="edge" if i>=len(CASES)+len(EXTRA) else "empty"
+        launch=invocation(["--mobile",*args],fixture)
         result=run(sys.argv[1],["--mobile",*args],i>=len(CASES)+len(EXTRA))
         candidate=observation((*result,[]))
         expected=reference["rows"][i]["result"]
-        save(dict(group="mobile_cli",case="argv."+str(i),source=MOBILE,reference=expected,candidate=candidate))
+        save(dict(group="mobile_cli",case="argv."+str(i),source=MOBILE,reference=expected,candidate=candidate),reference["rows"][i]["run"],launch)
         assert candidate==expected,i
     for i,args in enumerate(CASES):
+        launch=invocation(["--mobile",*args],"empty")
         result=run(sys.argv[1],["--mobile",*args])
         save(dict(group="mobile_cli",case="argv."+str(i),source=MOBILE,
-                  reference=reference["rows"][i]["result"],candidate=observation((*result,[]))))
+                  reference=reference["rows"][i]["result"],candidate=observation((*result,[]))),reference["rows"][i]["run"],launch)
         expected=(0,True,False) if args==["--help"] else (1 if args==["session","login"] else 2,False,True)
         assert shape(result)==expected
         if args==["--help"]:

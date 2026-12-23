@@ -134,7 +134,7 @@ def approval(a,feed=None):
                 # A catalog refresh never downloads media.
                 return self.respond(200,b'{"total":0,"files":[]}',"application/json")
             if self.path!="/":
-                return self.respond(404)
+                return self.respond(404,b"Not found" if self.path.split("?",1)[0] in ("/api/status","/api/activity") else b"")
             if feed:
                 state=feed.snapshot
                 details="".join("<li>Profile "+str(i+1)+" "+item["status"]+" "+str(item["cycles"])+"</li>"
@@ -145,19 +145,22 @@ def approval(a,feed=None):
                         '<button name="cancel" value="'+token+'">Stop</button></form>').encode(),"text/html")
             self.respond(200,('<!doctype html><title>Offline fixture</title><form method="post">'
                         '<button name="approve" value="'+token+'">Run synthetic check</button>'
-                        '<button name="resume" value="'+token+'">Resume</button>'
                         '<button name="cancel" value="'+token+'">Cancel</button></form>').encode(),"text/html")
 
         def do_POST(self):
-            paths=("/","/resume","/cancel") if feed else ("/",)
+            approval_path="/code" if a.mfa_provider=="webui" else "/password"
+            paths=("/","/resume","/cancel") if feed else ("/",approval_path)
             if (self.path not in paths or self.headers.get_all("Host")!=[host] or
                     self.headers.get_all("Origin")!=["http://"+host] or self.headers.get("Transfer-Encoding") or
                     self.headers.get_all("Content-Type")!=["application/x-www-form-urlencoded"] or
-                    self.headers.get_all("Content-Length") not in ([str(len(token)+8)],[str(len(token)+7)])):
+                    self.headers.get_all("Content-Length") not in (["0"],[str(len(token)+8)],[str(len(token)+7)])):
                 return self.respond(403)
+            if self.headers["Content-Length"]=="0":
+                return self.respond(400 if self.path==approval_path and not feed else 403)
             body=self.rfile.read(int(self.headers["Content-Length"]))
             for action in (("resume","cancel") if feed else ("approve","cancel")):
-                if self.path not in ("/","/"+action):
+                route=approval_path if action=="approve" else "/"+action
+                if self.path not in ("/",route) or not feed and action=="cancel" and self.path!="/":
                     continue
                 if secrets.compare_digest(body,(action+"="+token).encode()):
                     if feed:

@@ -192,6 +192,7 @@ def main():
     p.add_argument("--prune-orphans-adopt-existing",action="store_true")
     p.add_argument("--keep-unicode-in-filenames",action="store_true")
     p.add_argument("--folder-structure",required=True,choices=["none"])
+    p.add_argument("--log-level",choices=["error"])
     mode=p.add_mutually_exclusive_group(required=True)
     mode.add_argument("--dry-run",action="store_true")
     mode.add_argument("--confirm-write")
@@ -208,7 +209,9 @@ def main():
         m=os.fstat(fd)
         check(m.st_uid==os.geteuid() and m.st_mode&0o077==0)
         fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        print(json.dumps(process(fd,a,doc),ensure_ascii=True))
+        output=process(fd,a,doc)
+        if not (a.log_level=="error" and a.dry_run):
+            print(json.dumps(output,ensure_ascii=True))
     finally:
         os.close(fd)
     return 0

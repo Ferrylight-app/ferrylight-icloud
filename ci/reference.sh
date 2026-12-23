@@ -18,7 +18,9 @@ python -B tests/mobile_contract.py target/debug/ferrylight-cloud >/dev/null
 python -B tests/reference.py target/debug/ferrylight-replay
 python -B tests/sidecars.py target/debug/ferrylight-replay
 python -B tests/reference_options.py
+python -B tests/automation_pairs.py
 python -B tests/mirror.py --reference
+python -B tests/storage_pairs.py target/debug/ferrylight-cloud
 python -B tests/cli_reference.py target/debug/ferrylight-fetch
 python -B tests/engine.py target/debug/ferrylight-fetch
 COMPARE_REFERENCE=1 bash ci/keyring.sh target/debug/ferrylight-cloud

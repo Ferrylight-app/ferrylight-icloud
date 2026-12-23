@@ -121,6 +121,21 @@ impl<S: Store> Client<S> {
         self.request(path, offset, limit, auth, post, None)
     }
 
+    pub(super) fn first_byte(&mut self, path: &str, auth: bool) -> Result<Response, Error> {
+        self.request(
+            path,
+            Some(0),
+            1,
+            auth,
+            None,
+            Some(Range {
+                end: 1,
+                host: None,
+                ca: None,
+            }),
+        )
+    }
+
     pub(super) fn range_request(
         &mut self,
         path: &str,

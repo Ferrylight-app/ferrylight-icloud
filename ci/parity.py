@@ -2,7 +2,7 @@
 import hashlib
 import re
 from pathlib import Path
-from observations import MOBILE, UPSTREAM
+from observations import MOBILE, UPSTREAM, fingerprint
 
 
 def require(ok):
@@ -64,15 +64,44 @@ def qualify(rows,verbose=False):
     return ["parity_"+g for g in matrix if seen[g]==matrix[g] and not mismatches[g]]
 
 
+def mobile_reference(decode):
+    def pinned(name,expected):
+        raw=Path("tests/"+name+".json").read_bytes()
+        require(hashlib.sha256(raw).hexdigest()==expected)
+        data=decode(raw)
+        require(data["source"]==MOBILE)
+        return data
+    oracle=pinned("mobile_reference","089f72ba1c4af9cc76e89ced5c2e388a71fd80b950efe97e1f043e8e291bda17")
+    more=pinned("mobile_pairs","f84c7bd5c716fcbe2b0ac2f4038738da277c5c88e116c8de3d755e4baf305543")
+    entries={"argv."+str(i):(r["args"],r["result"],r["run"]) for i,r in enumerate(oracle["rows"])}
+    entries.update({key:(args,more["results"][key],more["runs"][key]) for key,args in more["commands"].items()})
+    require(set(entries)==required()["mobile_cli"])
+    return entries
+
+
 def cases(root,decode,sha):
     rows=[decode(line) for line in (root/"comparisons.jsonl").read_bytes().splitlines()]
     require(bool(rows))
-    raw=Path("tests/mobile_reference.json").read_bytes()
-    require(hashlib.sha256(raw).hexdigest()=="7749f91d3d6ddedc3513ff16e52d933f17617efe9d92de14665de26159f574e3")
-    oracle=decode(raw)
-    require(oracle["source"]==MOBILE and len(oracle["rows"])==60)
+    oracle=mobile_reference(decode)
+    launches=set()
     for row in rows:
-        require(type(row) is dict and row.pop("revision",None)==sha)
-        if row["group"]=="mobile_cli" and row["case"].startswith("argv."):
-            require(row["reference"]==oracle["rows"][int(row["case"][5:])]["result"])
+        require(type(row) is dict and row.pop("binding",None)==fingerprint(row))
+        require(row.pop("revision",None)==sha)
+        runs=row.pop("runs")
+        require(type(runs) is list and len(runs)==2)
+        key=row["case"]
+        for run in runs:
+            require(type(run) is dict and set(run)=={"argv","inputs","execution","flags"})
+            require(all(re.fullmatch("[a-f0-9]{64}",run[k]) for k in ("argv","inputs")))
+            require(re.fullmatch("[a-f0-9]{32}",run["execution"]) and run["execution"] not in launches)
+            launches.add(run["execution"])
+            require(type(run["flags"]) is list and len(run["flags"])<=128 and
+                    all(re.fullmatch("--?[a-z][a-z0-9-]{0,62}",flag) for flag in run["flags"]))
+            if row["group"]=="options" and key.startswith("-"):
+                require(key.split(".")[0] in run["flags"])
+        require(runs[0]["inputs"]==runs[1]["inputs"])
+        if row["group"]=="mobile_cli":
+            args,result,record=oracle[key]
+            require(row["reference"]==result and runs[0]==record)
+            require(record["argv"]==fingerprint(args) and runs[1]["argv"]==fingerprint(["--mobile",*args]))
     return qualify(rows,True)

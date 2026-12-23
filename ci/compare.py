@@ -78,6 +78,41 @@ def audit(data):
     return ["four_runtimes","stable_cross"]
 
 
+def cohort(i):
+    # Independent JVMs, alternating compiler treatment and payload order.
+    cells=[(name,tier) for name in ("ping","echo") for tier in ("default","c1")]
+    return cells if i%2==0 else cells[::-1]
+
+
+def audit_ffi(data,cpu):
+    require(data["cpu"]==cpu and data["template"]==TEMPLATE and len(data["series"])==6)
+    digests=controls()
+    for i,series in enumerate(data["series"]):
+        require([(row["name"],row["tier"]) for row in series]==cohort(i))
+        for row in series:
+            require(row["digest"]==digests[row["name"]] and metrics(row)==row["metrics"])
+    for name,tier in cohort(0):
+        rows=[r["metrics"] for series in data["series"] for r in series if (r["name"],r["tier"])==(name,tier)]
+        tails=[r[2] for r in rows]
+        print("Diagnostic only",name,tier,"median ns",list(map(statistics.median,zip(*rows)))[:3],
+              "p99 CV %",round(100*statistics.pstdev(tails)/statistics.mean(tails),3))
+
+
+def ffi_cost(java,cpu):
+    data=dict(template=TEMPLATE,cpu=cpu,series=[])
+    for i in range(6):
+        batch=[]
+        data["series"].append(batch)
+        for name,tier in cohort(i):
+            require(os.sched_getaffinity(0)=={cpu})
+            args=[] if tier=="default" else ["-XX:TieredStopAtLevel=1"]
+            row=json.loads(subprocess.check_output([java[0],*args,*java[1:],name],timeout=150))
+            row.update(name=name,tier=tier,metrics=metrics(row))
+            batch.append(row)
+            Path("target/cross/ffi-cost.json").write_text(json.dumps(data,separators=(",",":")))
+    audit_ffi(data,cpu)
+
+
 def main():
     directory = Path("target/comparison").resolve()
     java = ["java","-Xmx256m","-Djna.library.path="+str(directory),"-cp",
@@ -102,6 +137,7 @@ def main():
             batch.append(row)
             Path("target/cross/runtime.json").write_text(json.dumps(data,separators=(",",":")))
     audit(data)
+    ffi_cost(java,info["cpu"])
     jitter.run(Path("target/cross/diagnostics.json"))
     rust_tail.collect(commands["rust"][0],Path("target/cross/rust-trace.json"))
     for name in ORDER:

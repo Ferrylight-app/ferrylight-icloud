@@ -23,7 +23,7 @@ BASE = "781d0d9e6de5c9c14fc67b740839247524f35e2a"
 CRATE = "ferrylight-icloud-0.1.0"
 FILES = {
     "jvm-scan": {"jvm.json", "review.sarif", "reconciliation.json"},
-    "cross": {"runtime.json","diagnostics.json","rust-trace.json"},
+    "cross": {"runtime.json","ffi-cost.json","diagnostics.json","rust-trace.json"},
     "security": {"security.json", "review.sarif", "reconciliation.json"},
     "preview": {"comparisons.jsonl","fuzz.log", "rust.log", "package.log", "reference.log", "COMMIT", "SHA256SUMS", CRATE+".crate"},
     "performance": {"paired.json", "revisions.txt", "control-trace.json"},
@@ -143,7 +143,9 @@ def cases(root, job, sha):
         runtime = decode((root/"runtime.json").read_bytes())
         compare.jitter.audit(decode((root/"diagnostics.json").read_bytes()),runtime["preflight"]["cpu"])
         compare.rust_tail.audit(decode((root/"rust-trace.json").read_bytes()))
-        return compare.audit(runtime)
+        result=compare.audit(runtime)
+        compare.audit_ffi(decode((root/"ffi-cost.json").read_bytes()),runtime["preflight"]["cpu"])
+        return result
     if job in ("jvm-scan", "security"):
         data = decode((root/("jvm.json" if job=="jvm-scan" else "security.json")).read_bytes())
         security.check_projection(root, data, sha)

@@ -213,6 +213,16 @@ impl<S: Store> Client<S> {
         offset: Option<usize>,
         limit: usize,
     ) -> Result<http::Response, Error> {
+        self.get_bounded(path, offset, limit, false)
+    }
+
+    fn get_bounded(
+        &mut self,
+        path: &str,
+        offset: Option<usize>,
+        limit: usize,
+        probe: bool,
+    ) -> Result<http::Response, Error> {
         let mut path = path.to_owned();
         let mut auth = true;
         for attempt in 0..3 {
@@ -220,7 +230,11 @@ impl<S: Store> Client<S> {
             if self.requests > 4096 {
                 return Err(Error::Limit);
             }
-            let result = self.exchange(&path, offset, limit, auth, None);
+            let result = if probe {
+                self.first_byte(&path, auth)
+            } else {
+                self.exchange(&path, offset, limit, auth, None)
+            };
             match result {
                 Err(Error::Retry)
                 | Ok(http::Response {
@@ -328,6 +342,30 @@ impl<S: Store> Client<S> {
         }
         self.check()?;
         catalog.refresh(&self.owner, &pages, || self.cancel.stopped())
+    }
+
+    /// Check that the selected object supports a one-byte read at the advertised size.
+    /// This does not establish full content integrity or publish any files.
+    pub fn probe_media(&mut self, catalog: &Catalog, id: &str, version: &str) -> Result<(), Error> {
+        self.check()?;
+        if catalog.account != self.owner {
+            return Err(Error::Scope);
+        }
+        let expected = catalog.resource(id, version)?;
+        let path = format!(
+            "/media?zone={}&id={}&size={}",
+            encoded(&catalog.zone)?,
+            encoded(id)?,
+            encoded(version)?
+        );
+        let reply = self.get_bounded(&path, Some(0), 1, true)?;
+        if reply.code != 206
+            || reply.body.len() != 1
+            || reply.range != Some(format!("bytes 0-0/{}", expected.size))
+        {
+            return Err(Error::Range);
+        }
+        self.check()
     }
 
     pub fn fetch(

@@ -79,6 +79,9 @@ def main(args):
     cloud=str(root/"ferrylight-cloud")
     if mode=="gateway":
         cmd=[str(root/"ferrylight-fetch")]
+        # Keep the native catalog-only preview available outside this adapter.
+        flags=[item for flag in flags for item in
+               ([flag,"--probe-media"] if flag=="--dry-run" else [flag])]
     elif mode=="cloud":
         cmd=[cloud]
     else:

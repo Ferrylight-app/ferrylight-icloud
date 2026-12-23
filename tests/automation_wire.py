@@ -12,6 +12,7 @@ import subprocess
 import sys
 import threading
 import auth_wire as wire
+from observations import invocation
 
 
 def exercise(root,port):
@@ -189,9 +190,16 @@ def exercise(root,port):
             hook=["--notification-script",str(script)]
             invoke(flags+["--smtp-no-tls",*hook])
             assert not messages and not marker.exists()
+            if os.environ.get("COMPARE_REFERENCE")=="1":
+                from automation_pairs import auth_options
+                auth_options(cmd,invoke,flags,hook,wire,marker,messages,root)
             wire.fault="expired"
+            if os.environ.get("COMPARE_REFERENCE")=="1":
+                from automation_pairs import expiration
+                expiration(cmd,invoke,root)
             invoke(flags,1)
             assert not messages
+            plain_trace=invocation([*cmd,*flags,"--smtp-no-tls",*hook],"expiry")
             assert invoke([*flags,"--smtp-no-tls",*hook],1)==b"Session unavailable\n"
             assert marker.read_bytes()==b"ok" and len(messages)==1
             msg=messages[0]
@@ -202,6 +210,7 @@ def exercise(root,port):
             invoke(secure,2)
             assert not auth
             enable_tls=True
+            secure_trace=invocation([*cmd,*secure],"expiry")
             assert invoke(secure,1,smtp=True)==b"Session unavailable\n"
             reject=True
             assert invoke(secure,1,smtp=True)==b"Automation failed\n"
@@ -220,6 +229,7 @@ def exercise(root,port):
                     return sorted(msg.items()),msg.get_payload().replace("\r\n","\n").rstrip("\n")
                 for i,key in enumerate(("smtp","smtp-auth")):
                     with patch("smtplib.SMTP") as sink:
+                        ref_trace=invocation(["send_2sa_notification",str(bool(i))],"expiry")
                         send_2sa_notification(logging.getLogger(), "fixture-login",
                                 "fixture@example.invalid" if i else None,mail_secret if i else None,
                                 "127.0.0.1",server.server_address[1],not i,
@@ -230,7 +240,7 @@ def exercise(root,port):
                         observed=receipt(messages[i])
                         assert expected==observed
                         assert sink.return_value.login.call_count==i
-                        compare("automation",key+".success",(0,"","",expected),(0,"","",observed))
+                        compare("automation",key+".success",(0,"","",expected),(0,"","",observed),ref_trace,[plain_trace,secure_trace][i])
             script.write_text("#!/bin/sh\nsleep 30\n")
             assert invoke(hook,1)==b"Automation failed\n"
             script.chmod(0o755)
@@ -316,6 +326,9 @@ def watch(root,owner,canary,select):
     once(more+["--no-progress-bar"],0)
     assert before==[(d/"ferrylight.state").read_bytes() for d in (mirror,other)]
     print("PASS per-profile retry, dashboard redaction, interruption and dual cache restart")
+    if os.environ.get("COMPARE_REFERENCE")=="1":
+        from automation_pairs import cycles
+        cycles(cmd,more,mirror,other,select)
     select("watch-unavailable")
     with subprocess.Popen(cmd+["--webui-api","--watch-with-interval","1"],stdin=subprocess.DEVNULL,
                           stdout=subprocess.PIPE,stderr=subprocess.PIPE) as child:
@@ -345,6 +358,8 @@ def watch(root,owner,canary,select):
             request("/cancel",b"resume="+token,url,403)
             request("/resume",b"resume="+b"."*len(token),url,403)
             select("ok")
+            probes={}
+            probes["resume"]=invocation(["POST","/resume"],"watch")
             resumed=request("/resume",b"resume="+token,url)
             assert resumed==b"Ok"
             until("idle",2)
@@ -352,13 +367,16 @@ def watch(root,owner,canary,select):
             token=re.search(b'value="([a-zA-Z0-9_-]+)"',request("/"))[1]
             request("/",b"cancel="+token,"http://outside.invalid",403)
             request("/",b"approve="+token,url,403)
+            probes["status"]=invocation(["GET","/api/status"],"watch")
             status=json.loads(request("/api/status"))
             total=status["progress"]["photos_count"]
             assert total==2 and status["progress"]["photos_counter"]==total
             assert status["progress"]["photos_percent"]==100
+            probes["activity"]=invocation(["GET","/api/activity"],"watch")
             activity=json.loads(request("/api/activity"))
             for limit in ("0","-1","bad","999"):
                 assert activity==json.loads(request("/api/activity?limit="+limit))=={"total":0,"files":[]}
+            probes["cancel"]=invocation(["POST","/cancel"],"watch")
             cancelled=request("/cancel",b"cancel="+token,url)
             assert cancelled==b"Ok"
             if os.environ.get("COMPARE_REFERENCE")=="1":
@@ -376,15 +394,17 @@ def watch(root,owner,canary,select):
                 progress.photos_counter=2
                 client=create_app(logging.getLogger("offline"),state).test_client()
                 for key,value in (("status",status),("activity",activity)):
+                    trace=invocation(["GET","/api/"+key],"watch")
                     response=client.get("/api/"+key)
                     assert response.status_code==200 and response.json==value
                     compare("automation",key+".success",(0,"","",[response.status_code,response.json]),
-                            (0,"","",[200,value]))
+                            (0,"","",[200,value]),trace,probes[key])
                 for key,value in (("resume",resumed),("cancel",cancelled)):
+                    trace=invocation(["POST","/"+key],"watch")
                     response=client.post("/"+key)
                     assert getattr(progress,key) and response.status_code==200 and response.data==value
                     compare("automation",key+".success",(0,response.data,"",[response.status_code]),
-                            (0,value,"",[200]))
+                            (0,value,"",[200]),trace,probes[key])
             out,err=child.communicate(timeout=6)
             assert child.returncode==130 and not out and b"retry 0" in err and b"idle 2" in err
             assert canary.encode() not in err

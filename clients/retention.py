@@ -70,6 +70,7 @@ def run():
     p.add_argument("--downloaded-name",action="append")
     p.add_argument("--asset-id")
     p.add_argument("--restore",action="store_true")
+    p.add_argument("--log-level",choices=["error"])
     mode=p.add_mutually_exclusive_group(required=True)
     mode.add_argument("--dry-run",action="store_true")
     mode.add_argument("--confirm-write")
@@ -84,9 +85,9 @@ def run():
     if not 1<=limit<=100:
         return 2
     if a.auto_delete:
-        if not a.confirm_write or not a.asset_id or not a.downloaded_name or len(a.downloaded_name)!=1:
+        if not a.asset_id or not a.downloaded_name or len(a.downloaded_name)!=1:
             return 2
-        request=dict(op="cleanup",key=a.asset_id,name=a.downloaded_name[0],confirm=a.confirm_write,restore=a.restore)
+        request=dict(op="cleanup",key=a.asset_id,name=a.downloaded_name[0],confirm=a.confirm_write,restore=a.restore,preview=a.dry_run)
     else:
         request=dict(op="retention",limit=limit,confirm=a.confirm_write,before=2**63-1)
         if a.delete_list:
@@ -108,7 +109,8 @@ def run():
     result=subprocess.run(cmd,input=json.dumps(request).encode(),capture_output=True,timeout=60)
     if result.returncode:
         return result.returncode
-    sys.stdout.buffer.write(result.stdout)
+    if not (a.log_level=="error" and a.dry_run):
+        sys.stdout.buffer.write(result.stdout)
     return 0
 
 

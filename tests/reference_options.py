@@ -59,7 +59,7 @@ with tempfile.TemporaryDirectory() as work:
 import os
 import subprocess
 import sys
-from observations import compare
+from observations import compare,invocation
 
 with tempfile.TemporaryDirectory() as work:
     root=Path(work)
@@ -84,6 +84,7 @@ with tempfile.TemporaryDirectory() as work:
                     args=["--client",str(root/"absent"),"--test-ca",str(root/"no-ca"),"-u","fixture-login"]
                     args.extend(["--auth-only"] if adapter=="automation" else ["-d",work,"--dry-run"])
                 commands.append([sys.executable,"-I",str(Path("clients/"+adapter+".py").resolve()),*args])
+            baseline=invocation(["icloudpd",*initial,*bad],"malformed")
             output,errors=io.StringIO(),io.StringIO()
             with contextlib.redirect_stderr(errors),contextlib.redirect_stdout(output), \
                     patch.object(sys,"argv",["icloudpd",*initial,*bad]), \
@@ -101,6 +102,7 @@ with tempfile.TemporaryDirectory() as work:
             mode=status.split()[1] if status.startswith("fixture ") else "cloud" if status.startswith("direct") else "gateway"
             cmd=[sys.executable,"-I",str(Path("clients/downloader.py").resolve()),
                  str(Path("target/debug").resolve()),mode,*initial]
+            trial=invocation(cmd+bad,"malformed")
             p=subprocess.run(cmd+bad,env=env,cwd=work,capture_output=True,stdin=subprocess.DEVNULL,timeout=10)
             assert p.returncode==code==2 and not list(root.iterdir())
             if "action='store_true'" not in contract:
@@ -108,7 +110,7 @@ with tempfile.TemporaryDirectory() as work:
             else:
                 assert not p.stdout and p.stderr==b"Invalid arguments\n"
             compare("options",alias+".error",(code,output.getvalue(),errors.getvalue(),[]),
-                    (p.returncode,p.stdout,p.stderr,sorted(v.name for v in root.iterdir())))
+                    (p.returncode,p.stdout,p.stderr,sorted(v.name for v in root.iterdir())),baseline,trial)
     assert runs==173,runs
     print("PASS 173 malformed invocations across native clients and fixture adapters")
     # Rejected operands must never appear in diagnostics. Check every

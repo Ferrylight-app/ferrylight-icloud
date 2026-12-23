@@ -1,0 +1,286 @@
+"""Integration observations against pinned offline dependencies and disposable test services."""
+import contextlib
+import io
+import logging
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+from types import SimpleNamespace
+from unittest.mock import patch
+from observations import compare,invocation
+from pinned_engine import oracle
+from icloudpd.base import notificator_builder
+
+
+def auth_options(cmd,invoke,flags,hook,wire,marker,messages,root):
+    cookie=root/"another-profile"
+    cookie.mkdir(mode=0o700)
+    web=["--mfa-provider","webui","--webui-api","--webui-host","127.0.0.1"]
+    cases={"--adp-web-access":[], "--cookie-directory":["--cookie-directory",str(cookie)],
+           "-p":["-p","-"],"--password":["--password","-"],
+           "--use-os-locale":["--use-os-locale"],"--log-level":[], "--domain":["--domain","cn"],
+           "--password-provider":["--password-provider","console"],
+           "--mfa-no-auto-push":["--mfa-no-auto-push"],"--mfa-provider":["--mfa-provider","console"],
+           "--webui-api":web,"--webui-host":web,"--notification-script":hook}
+    for alias in flags[::2]+["--smtp-no-tls"]:
+        cases[alias]=flags+["--smtp-no-tls"]
+    for alias in ("--smtp-username","--smtp-password"):
+        cases[alias]=flags+["--smtp-username","fixture@example.invalid","--smtp-password","-"]
+    assert len(cases)==20
+    for alias,options in cases.items():
+        channel="sms" if "--mfa-no-auto-push" in options else "device"
+        fixture=["auth-only",channel]
+        extras=["--log-level","error",*options]
+        trace=invocation([*cmd,*extras],fixture)
+        browser="--webui-api" in options
+        err=invoke(extras,web="approve" if browser else "",channel=channel,smtp="--smtp-password" in options)
+        assert not messages and not marker.exists() and wire.history.count("fixture/finish")==1
+        status,out,errors,seen,baseline=oracle(["--auth-only","--adp-web-access",*extras],
+                                               owner="fixture-login",fixture=fixture)
+        assert status==0 and seen==["fixture-login"],alias
+        compare("options",alias+".success",(status,out,errors,dict(signins=len(seen),mail=0,hook=False)),
+                (0,"",err,dict(signins=wire.history.count("fixture/finish"),mail=len(messages),hook=marker.exists())),
+                baseline,trace)
+
+
+def expiration(cmd,invoke,root):
+    script=root/"expired"
+    marker=root/"expired-result"
+    for mode in ("success","error"):
+        key="expiry."+mode
+        script.write_text("#!/bin/sh\n"+("exit 7\n" if mode=="error" else f"printf x >> {marker}\n"))
+        script.chmod(0o700)
+        options=["--notification-script",str(script)]
+        fixture=[key,"expired"]
+        def receipt():
+            return dict(notified=marker.read_bytes()==b"x" if marker.exists() else False)
+        status,out,err,seen,left=oracle(["--auth-only","--adp-web-access",*options],
+                                       owner="fixture-login",fixture=fixture,expired=True)
+        ref=receipt()
+        marker.unlink(missing_ok=True)
+        trial=invocation([*cmd,*options],fixture)
+        errors=invoke(options,1)
+        actual=receipt()
+        assert seen==["fixture-login"] and actual==ref==dict(notified=mode=="success")
+        marker.unlink(missing_ok=True)
+        compare("automation",key,(status,out,err,ref),(1,b"",errors,actual),left,trial)
+
+
+def observe(fn,argv,fixture,effects):
+    trace=invocation(argv,fixture)
+    out,err=io.StringIO(),io.StringIO()
+    with contextlib.redirect_stdout(out),contextlib.redirect_stderr(err):
+        try:
+            fn()
+            status=0
+        except (OSError,ValueError,subprocess.TimeoutExpired):
+            status=1
+    return (status,out.getvalue(),err.getvalue(),effects()),trace
+
+
+def notifications(adapter):
+    logger=logging.Logger("isolated")
+    logger.addHandler(logging.NullHandler())
+    with tempfile.TemporaryDirectory() as work:
+        script=Path(work)/"hook"
+        receipt=Path(work)/"delivered"
+        for key in ("hook.success","hook.error","smtp.error","smtp-auth.error"):
+            mail=key.startswith("smtp")
+            auth=key.startswith("smtp-auth")
+            count=1
+            script.write_text("#!/bin/sh\n"+("exit 7\n" if key.endswith("error") else f"printf x >> {receipt}\n"))
+            script.chmod(0o700)
+            pair=[]
+            for upstream in (True,False):
+                receipt.unlink(missing_ok=True)
+                def perform():
+                    for _ in range(count):
+                        if upstream:
+                            notificator_builder(logger,"fixture",user,"fixture" if auth else None,"127.0.0.1",
+                                                65535,False,recipient,None,None if mail else str(script))
+                        else:
+                            adapter.notify(args,"fixture" if auth else None)
+                user="fixture@example.invalid" if auth else None
+                recipient="dest@example.invalid" if mail else None
+                args=SimpleNamespace(notification_script=None if mail else script,notification_email=recipient,
+                                     smtp_host="127.0.0.1",smtp_port=65535,smtp_no_tls=False,smtp_username=user,
+                                     notification_email_from=None,username="fixture",test_ca=None)
+                with patch("smtplib.SMTP") as smtp:
+                    client=smtp.return_value
+                    client.__enter__.return_value=client
+                    if auth:
+                        client.login.side_effect=OSError("denied")
+                    elif mail:
+                        client.starttls.side_effect=OSError("refused")
+                    pair.append(observe(perform,["notificator_builder" if upstream else "notify",key],
+                            [key,count],lambda:dict(receipts=receipt.stat().st_size if receipt.exists() else 0,
+                            login=client.login.call_count,sent=client.sendmail.call_count)))
+            (a,left),(b,right)=pair
+            compare("automation",key,a,b,left,right)
+
+
+def browser(adapter):
+    import http.client
+    import json
+    import re
+    import threading
+    from icloudpd.server import create_app
+    from icloudpd.status import StatusExchange,Status
+
+    for key in ("status.error","activity.error","resume.error","cancel.error",
+                "approval.success","approval.error","mfa.success","mfa.error",
+                "progress.success","progress.error"):
+        name,mode=key.split(".")
+        positive=mode=="success"
+        authentication=name in ("approval","mfa")
+        enabled=name not in ("status","activity") and key!="progress.error"
+        endpoint={"progress":"/api/status","status":"/api/status","activity":"/api/activity",
+                  "approval":"/password","mfa":"/code"}.get(name,"/"+name)
+        method="GET" if endpoint.startswith("/api") else "POST"
+        fixture=[method,endpoint,enabled,positive]
+        state=StatusExchange()
+        state.set_global_config(SimpleNamespace(webui_api=enabled))
+        if authentication:
+            state.set_current_user("fixture")
+            challenge=Status.NEED_MFA if name=="mfa" else Status.NEED_PASSWORD
+            assert state.replace_status(Status.NO_INPUT_NEEDED,challenge)
+        progress=state.get_progress()
+        progress.running=True
+        progress.photos_count=9
+        progress.photos_counter=4
+        client=create_app(logging.Logger("offline"),state).test_client()
+        args=SimpleNamespace(webui_host="127.0.0.1",webui_api=enabled,mfa_provider="webui" if name=="mfa" else "console")
+        feed=None if authentication else adapter.Feed()
+        if feed:
+            feed.snapshot=dict(status="reading",cycles=0)
+            feed.counts=(9,4)
+        ready=threading.Event()
+        class Address(io.StringIO):
+            def flush(self):
+                ready.set()
+        result=[]
+        server=threading.Thread(target=lambda:result.append(adapter.approval(args,feed)),daemon=True)
+        with contextlib.redirect_stdout(Address()) as stream:
+            server.start()
+            assert ready.wait(4)
+            url=stream.getvalue().strip()
+            assert re.fullmatch(r"http://127[.]0[.]0[.]1:[0-9]+",url)
+            def request(path,body=None):
+                connection=http.client.HTTPConnection(url[7:],timeout=3)
+                connection.request("GET" if body is None else "POST",path,body,
+                                   {"Origin":url,"Content-Type":"application/x-www-form-urlencoded"})
+                reply=connection.getresponse()
+                data=reply.read()
+                connection.close()
+                return reply.status,data
+            nonce=re.search(rb'value="([a-zA-Z0-9_-]+)"',request("/")[1])[1]
+            trial=invocation([method,endpoint],fixture)
+            form=b"approve="+nonce if positive else b""
+            code,body=request(endpoint,None if method=="GET" else form)
+            if feed:
+                assert not feed.stop.is_set() and not feed.resume.is_set()
+                feed.stop.set()
+            elif not positive:
+                request("/",b"cancel="+nonce)
+            server.join(timeout=3)
+            assert not server.is_alive()
+        baseline=invocation([method,endpoint],fixture)
+        reply=client.open(endpoint,method=method,data={endpoint[1:]:"synthetic"} if positive and authentication else {})
+        if positive:
+            assert code==reply.status_code==200
+        else:
+            assert code>=400
+        def observation(code,raw,action):
+            if endpoint.startswith("/api") and code==200:
+                raw=json.dumps(json.loads(raw),sort_keys=True)
+            return int(code>=400),raw,"",dict(http=code,accepted=action)
+        accepted=progress.resume or progress.cancel or (authentication and state.get_payload() is not None)
+        compare("automation",key,observation(reply.status_code,reply.data,accepted),
+                observation(code,body,authentication and result==[True]),baseline,trial)
+
+
+if __name__=="__main__":
+    sys.path.insert(0,str(Path("clients").resolve()))
+    import automation
+    notifications(automation)
+    browser(automation)
+
+
+def cycles(cmd,more,mirror,other,select):
+    """Run each case afresh. Stop continuous watches after two observed intervals."""
+    import time
+    import icloudpd.base as engine
+    from types import SimpleNamespace
+    for key in ("profiles.success","profiles.error","providers.success","providers.error",
+                "watch.success","watch.error","retry.success","retry.error","restart.success","restart.error"):
+        name,mode=key.split(".")
+        positive=mode=="success"
+        dual=name=="profiles"
+        continuous=positive and name in ("watch","retry")
+        fixture=[key,"disposable-vault"]
+        flags=["--password-provider","keyring"]
+        if name=="providers":
+            flags=["--password-provider","keyring" if positive else "invalid"]
+        if name=="watch" or continuous:
+            flags+=["--watch-with-interval","1" if positive else "-1"]
+        extra=more if dual else []
+        if dual and not positive:
+            extra=["alice" if v=="bob" else v for v in more]
+        args=cmd+["--no-progress-bar","--log-level","error"]+extra+flags
+        def state():
+            return [d.joinpath("ferrylight.state").read_bytes() for d in (mirror,other)]
+        before=state()
+        calls=select("pair-ok" if dual else "watch-unavailable" if name=="retry" or key=="restart.error" else "ok")
+        start=len(calls)
+        def events(ending):
+            return sum(action.endswith(ending) for action,_ in calls[start:])
+        trace=invocation(args,fixture)
+        if continuous:
+            with subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,bufsize=0) as child:
+                try:
+                    deadline=time.monotonic()+15
+                    while events("changes/zone")<2:
+                        assert child.poll() is None and time.monotonic()<deadline
+                        if name=="retry" and events("zones/list")>=3:
+                            select("ok")
+                        time.sleep(.025)
+                    time.sleep(.15)
+                    child.terminate()
+                    stdout,rest=child.communicate(timeout=6)
+                    stderr=rest
+                    code=child.returncode
+                    assert code==130 and not stdout
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+        else:
+            p=subprocess.run(args,input=b"{}",capture_output=True,timeout=20)
+            code,stdout,stderr=p.returncode,p.stdout,p.stderr
+            assert bool(code)!=positive,key
+        assert state()==before
+        with tempfile.TemporaryDirectory() as work:
+            reference=["-d",work,"--dry-run","--no-progress-bar",*flags]
+            if dual:
+                reference+=["-u",extra[1],"-d",work,"--dry-run"]
+            def fail(seen):
+                if (name=="retry" and (not positive or len(seen)==1)) or key=="restart.error":
+                    raise engine.PyiCloudFailedLoginException("unavailable")
+            pauses=[]
+            def tick(_):
+                pauses.append(1)
+                if len(pauses)>=(3 if name=="retry" else 2):
+                    raise KeyboardInterrupt()
+            # Patch only the pinned module's clock. Its scheduling, parser,
+            # account traversal and error paths still execute.
+            clock=SimpleNamespace(sleep=tick,time=time.time,monotonic=time.monotonic)
+            with patch.object(engine,"time",clock):
+                status,out,err,seen,baseline=oracle(reference,fixture=fixture,failure=fail)
+            files=list(Path(work).iterdir())
+            assert not files
+        if key=="restart.error":
+            assert not positive and code!=0
+        compare("automation",key,(status,out,err,dict(attempts=seen.count("alice")+seen.count("bob"),files=[])),
+                (code,stdout,stderr,dict(attempts=events("private/zones/list"),files=[])),baseline,trace)
+    select("ok")
