@@ -592,6 +592,9 @@ fn mobile_fixture(args: &[String]) -> Result<Options, ()> {
             suffix.push("--auth-only".into());
             return parse(suffix);
         }
+        ["live-check", "--album-create", folder, title, since, "--confirm-write"] => {
+            serde_json::json!({"op":"album_create","folder":folder,"title":title,"since":since})
+        }
         ["live-check", "--album-create", folder, title, "--confirm-write"] => {
             serde_json::json!({"op":"album_create","folder":folder,"title":title})
         }

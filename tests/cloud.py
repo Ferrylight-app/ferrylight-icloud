@@ -248,6 +248,13 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         return p.stdout
     assert mobile("live-check")==run("--list-libraries")=="PrimarySync\nSharedSync\n"
     assert not mobile("contract-check","--session",owner)
+    import mobile_positive
+    if mobile_positive.active():
+        calls.clear()
+        proc,context=mobile_positive.run("contract",sys.argv[1],["contract-check","--session",owner],
+                                         ["-u",owner,"--test-ca",str(root/"ca")])
+        assert calls and all(action.endswith("zones/list") for action,_ in calls)
+        mobile_positive.record(proc,context,restore=True)
     mobile("contract-check","--session","bob",code=2)
     mobile("live-check","--album-add","album","a",code=2)
     mobile("live-check","--album-add","album","a","--logout","--confirm-write",code=2)
@@ -335,6 +342,11 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
     mode="wire"
     wire.compare(run)
     assert mobile("live-check","--albums")==run("--list-albums")
+    if mobile_positive.active():
+        proc,context=mobile_positive.run("albums",sys.argv[1],["live-check","--albums"],
+                                         ["-u",owner,"--test-ca",str(root/"ca")])
+        assert proc.stdout.decode()==run("--list-albums")
+        mobile_positive.record(proc,context)
     run("--library","not-here","--crawl",code=1)
     mode="zone-timeout"
     run("--inspect-libraries",code=1)

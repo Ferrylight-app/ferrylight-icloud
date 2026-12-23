@@ -58,6 +58,11 @@ def parse():
     parser.add_argument("--notification-email-from")
     parser.add_argument("--notification-script", type=Path)
     a = parser.parse_args()
+    # Report a bounded, parsed duration only. Arbitrary rejected strings
+    # (including values attached to switches) stay out of both streams.
+    if -86400<=a.watch_with_interval<0:
+        print(f"argument --watch-with-interval: {a.watch_with_interval} is negative")
+        parser.exit(2)
     a.providers=a.password_provider or (["keyring"] if a.directory else ["parameter"] if a.password else ["console"])
     if (len(set(a.providers))!=len(a.providers) or ("parameter" in a.providers)!=bool(a.password)
             or not 0<=a.watch_with_interval<=86400 or a.watch_with_interval and a.auth_only
@@ -228,16 +233,18 @@ def notify(a,mail_secret):
              f"Subject: icloud_photos_downloader: Two step authentication has expired\nDate: {date}\n\n"
              f"Hello,\n\n{a.username}'s two-step authentication has expired for the icloud_photos_downloader script.\n"
              "Please log in to your server and run the script manually to update two-step authentication.")
-        with smtplib.SMTP(a.smtp_host,a.smtp_port,local_hostname="localhost",timeout=3) as client:
-            if not a.smtp_no_tls:
-                context = ssl.create_default_context(cafile=a.test_ca)
-                context.minimum_version = ssl.TLSVersion.TLSv1_3
-                client.starttls(context=context)
-            if a.smtp_username:
-                client.login(a.smtp_username,mail_secret)
-            client.sendmail(sender,a.notification_email,msg)
-    if failed:
-        raise ValueError()
+        try:
+            with smtplib.SMTP(a.smtp_host,a.smtp_port,local_hostname="localhost",timeout=3) as client:
+                if not a.smtp_no_tls:
+                    context = ssl.create_default_context(cafile=a.test_ca)
+                    context.minimum_version = ssl.TLSVersion.TLSv1_3
+                    client.starttls(context=context)
+                if a.smtp_username:
+                    client.login(a.smtp_username,mail_secret)
+                client.sendmail(sender,a.notification_email,msg)
+        except (OSError,ValueError):
+            failed=True
+    return not failed
 
 
 class Feed:
@@ -314,9 +321,7 @@ def watch(a, jobs, mail_secret):
                     return 130
                 progress(i,status)
                 if status=="expired":
-                    try:
-                        notify(profile,mail_secret)
-                    except (ValueError,OSError,subprocess.TimeoutExpired):
+                    if not notify(profile,mail_secret):
                         progress(i,"failed")
             if not a.watch_with_interval:
                 return int(any(s["status"]!="idle" for s in states))
@@ -449,7 +454,8 @@ def authenticate(a,env,binary,args,data,mail_secret):
         p=subprocess.run([binary,"session","login",*args],env=env,input=json.dumps(data).encode(),timeout=30,capture_output=True)
         break
     if p.returncode and p.stderr.strip()==b"Expired":
-        notify(a,mail_secret)
+        if not notify(a,mail_secret):
+            raise ValueError()
     if a.log_level!="error" or p.returncode:
         print("Session unavailable" if p.returncode else "Session active",file=sys.stderr)
     return p.returncode

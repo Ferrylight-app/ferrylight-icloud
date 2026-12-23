@@ -91,11 +91,29 @@ def audit_ffi(data,cpu):
         require([(row["name"],row["tier"]) for row in series]==cohort(i))
         for row in series:
             require(row["digest"]==digests[row["name"]] and metrics(row)==row["metrics"])
+    require(len(data["traces"])==6)
+    tail={"ping":[],"echo":[]}
+    for i,batch in enumerate(data["traces"]):
+        require([r["name"] for r in batch]==trace_order(i))
+        for row in batch:
+            samples=row["trace"]
+            require(row["digest"]==digests[row["name"]] and len(samples)==1000)
+            require(all(len(s)==4 and all(type(x) is int and x>=0 for x in s) and s[0]>0 for s in samples))
+            tail[row["name"]].extend(sorted(samples,key=lambda s:s[0])[-10:])
+    for name,samples in tail.items():
+        print("Instrumented slowest 1%",name,"N",len(samples),
+              "thread CPU < half wall",sum(2*c<w for w,c,j,g in samples),
+              "JIT counter advanced",sum(j>0 for w,c,j,g in samples),
+              "GC count advanced",sum(g>0 for w,c,j,g in samples))
     for name,tier in cohort(0):
         rows=[r["metrics"] for series in data["series"] for r in series if (r["name"],r["tier"])==(name,tier)]
         tails=[r[2] for r in rows]
         print("Diagnostic only",name,tier,"median ns",list(map(statistics.median,zip(*rows)))[:3],
               "p99 CV %",round(100*statistics.pstdev(tails)/statistics.mean(tails),3))
+
+
+def trace_order(i):
+    return ["ping","echo"] if i%2==0 else ["echo","ping"]
 
 
 def ffi_cost(java,cpu):
@@ -109,6 +127,16 @@ def ffi_cost(java,cpu):
             row=json.loads(subprocess.check_output([java[0],*args,*java[1:],name],timeout=150))
             row.update(name=name,tier=tier,metrics=metrics(row))
             batch.append(row)
+            Path("target/cross/ffi-cost.json").write_text(json.dumps(data,separators=(",",":")))
+    data["traces"]=[]
+    for i in range(6):
+        batch=[]
+        data["traces"].append(batch)
+        for name in trace_order(i):
+            require(os.sched_getaffinity(0)=={cpu})
+            args=[java[0],"-Dprobe.trace=true",*java[1:],name]
+            row=json.loads(subprocess.check_output(args,timeout=150))
+            batch.append(dict(row,name=name))
             Path("target/cross/ffi-cost.json").write_text(json.dumps(data,separators=(",",":")))
     audit_ffi(data,cpu)
 

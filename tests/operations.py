@@ -1,5 +1,6 @@
 """Stateful loopback service. The database survives individual CLI processes."""
 from pathlib import Path
+import mobile_positive as pairs
 import base64
 import hashlib
 import json
@@ -55,10 +56,16 @@ def answer(op, data, zone):
             return None
         reply["records"]=[db[key]]
     elif op=="changes/zone":
-        start=int(data["syncToken"])
+        token=data["syncToken"]
+        if token=="1700000000":
+            start=0
+        elif token.isdecimal() and int(token)<=len(feed):
+            start=int(token)
+        else:
+            return reply
         reply.update(records=feed[start:] if fault!="lag" else [],syncToken=str(len(feed)),moreComing=False)
     elif op=="account/status":
-        reply.update(capacity=100,used=101 if fault=="quota" else 60,participants=participants)
+        reply.update(capacity=100,used=101 if fault=="quota" else 42 if fault=="paired" else 60,participants=participants)
     elif op=="records/query":
         if fault=="interrupt" and data.get("phase")=="committed":
             blocked.set()
@@ -145,6 +152,12 @@ def exercise(root, owner, canary):
         assert subprocess.run([cmd[0],name,*cmd[1:-1]],stdin=subprocess.DEVNULL,capture_output=True,timeout=5).returncode==2
     positional("edit",dict(op="account"),1)
     assert run("account")==dict(used=60,capacity=100,available=40,participants=["guest"])
+    if pairs.active():
+        fault="paired"
+        participants.clear()
+        proc,context=pairs.run("storage",cmd[0],["live-check","--storage"],cmd[1:-1])
+        assert json.loads(proc.stdout)==dict(used=42,capacity=100,available=58,participants=[])
+        pairs.record(proc,context)
     participants[:]=["new"]
     assert run("account")["participants"]==["new"]
     participants.append("new")
@@ -171,6 +184,43 @@ def exercise(root, owner, canary):
         return json.loads(proc.stdout)
     create=["live-check","--album-create","f","new"]
     mobile(*create,confirm=False,code=2)
+    retry=["live-check","--album-create","f","Prior"]
+    mobile(*retry,"unknown",code=1)
+    mobile(*retry,"0",confirm=False,code=2)
+    start=str(len(feed))
+    edit("previous","create",name="Prior",parent="f")
+    total=len(feed)
+    assert mobile(*retry,start)==dict(album="previous",changed=False) and len(feed)==total
+    edit("ambiguous","create",name="Prior",parent="f")
+    mobile(*retry,start,code=1)
+    assert len(feed)==total+1
+    edit("previous","drop")
+    edit("ambiguous","drop")
+    if pairs.active():
+        old_db,old_feed=db.copy(),feed.copy()
+        try:
+            for case,args in [
+                ("album-create",["--album-create","folder","Summer"]),
+                ("since",["--album-create","folder","Summer","1700000000"]),
+                ("album-add",["--album-add","album","first","second"]),
+            ]:
+                db.clear()
+                feed.clear()
+                db["folder"]=row("folder","CPLFolder",name="Folder")
+                db["album"]=row("album","CPLAlbum",name="Other",members=[])
+                for item in ("first","second"):
+                    db[item]=row(item,hidden=False,deleted=False)
+                proc,context=pairs.run(case,cmd[0],["live-check",*args,"--confirm-write"],cmd[1:-1])
+                assert len(feed)==1
+                if case=="album-add":
+                    assert db["album"]["fields"]["members"]==["first","second"]
+                else:
+                    assert db[json.loads(proc.stdout)["album"]]["fields"]==dict(name="Summer",parent="folder",members=[])
+                pairs.record(proc,context,modify=len(feed))
+        finally:
+            feed[:]=old_feed
+            db.clear()
+            db.update(old_db)
     fault="lost"
     album=mobile(*create)
     key=album["album"]
@@ -222,6 +272,10 @@ def exercise(root, owner, canary):
         db[k]=row(k,"CPLGroup",kind=k,members=["visible","other","a","missing"],cover="visible",
                   crop="crop",sha256=digest(b"art"),title=k.title())
     result=run("people")
+    if pairs.active():
+        proc,context=pairs.run("people",cmd[0],["live-check","--people"],cmd[1:-1])
+        assert json.loads(proc.stdout)==result
+        pairs.record(proc,context)
     assert len(result)==3 and {p["kind"] for p in result}=={"person","pet","memory"}
     assert all(p["members"]==["visible"] and p["art"]=="YXJ0" for p in result)
     db["pet"]["fields"]["cover"]="missing"
@@ -254,6 +308,23 @@ def exercise(root, owner, canary):
     assert mobile("contract-check","--session",owner,"--upload",str(folder),body=body)=="Duplicate"
     mobile("contract-check","--session","bob","--upload",str(folder),body=body,code=2)
     assert (folder/"photo").read_bytes()==original and (folder/"video").read_bytes()==b"movie"
+    if pairs.active():
+        for key,name,args in [
+            ("write","ferrylight-live-a.jpg",["live-check","--write"]),
+            ("contract-upload","one.jpg",["contract-check","--session",owner,"--upload"]),
+        ]:
+            media=root/key
+            media.mkdir(mode=0o700)
+            (media/name).write_bytes(b"synthetic")
+            if key=="write":
+                (media/"capture-epoch").write_text("1700000000")
+            slots.clear()
+            before=commits
+            proc,context=pairs.run(key,cmd[0],[*args,str(media),"--confirm-write"],cmd[1:-1],
+                                   json.dumps(dict(names=[name])).encode())
+            assert json.loads(proc.stdout)=="Uploaded" and commits==before+1
+            assert len(slots)==1 and next(iter(slots.values()))[1]==[b"synthetic"]
+            pairs.record(proc,context,upload=commits-before)
     print("PASS mobile profile reads, atomic membership, lost album reply and upload replay")
     print("PASS HTTPS paired upload, resumed chunks, quota, lost commit and duplicate suppression")
 

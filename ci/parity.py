@@ -1,7 +1,9 @@
 """Recompute coverage from individual observations in the anchored preview."""
 import hashlib
+import json
 import re
 from pathlib import Path
+from outcomes import STAGES,expected,reached
 from observations import MOBILE, UPSTREAM, fingerprint
 
 
@@ -37,7 +39,10 @@ def qualify(rows,verbose=False):
     mismatches={key:set() for key in matrix}
     reasons={key:{} for key in matrix}
     for row in rows:
-        require(type(row) is dict and set(row)=={"group","case","source","reference","candidate"})
+        require(type(row) is dict)
+        shape={"group","case","source","reference","candidate"}
+        staged=row.get("group")=="automation" and row.get("case") in STAGES
+        require(set(row)==(shape|{"events"} if staged else shape))
         group,key=row["group"],row["case"]
         require(group in matrix and key in matrix[group] and key not in seen[group])
         require(row["source"]==(MOBILE if group=="mobile_cli" else UPSTREAM))
@@ -49,11 +54,22 @@ def qualify(rows,verbose=False):
             for name in ("out","err","effects"):
                 require(re.fullmatch("[a-f0-9]{64}",value[name]))
         ref=row["reference"]
-        if (row["candidate"]!=ref or key.endswith(".error") and not ref["code"]
-                or key.endswith(".success") and ref["code"]):
+        code=expected(group,key)
+        invalid=ref["code"]!=code if code is not None else key.endswith(".error") and not ref["code"]
+        incomplete=False
+        if staged:
+            traces=row["events"]
+            require(type(traces) is list and len(traces)==2 and
+                    all(type(t) is list and all(type(v) is str for v in t) for t in traces))
+            incomplete=not all(reached(key,t) for t in traces)
+        if row["candidate"]!=ref or invalid or incomplete:
             mismatches[group].add(key)
             fields=sorted(k for k in ref if row["candidate"][k]!=ref[k])
-            reasons[group][key]=fields or ["unexpected status"]
+            if invalid:
+                fields.append("unexpected status")
+            if incomplete:
+                fields.append("phase mismatch")
+            reasons[group][key]=fields
     if verbose:
         for group,keys in matrix.items():
             print(group,"observed",len(seen[group]),"missing",len(keys-seen[group]),
@@ -75,6 +91,18 @@ def mobile_reference(decode):
     more=pinned("mobile_pairs","f84c7bd5c716fcbe2b0ac2f4038738da277c5c88e116c8de3d755e4baf305543")
     entries={"argv."+str(i):(r["args"],r["result"],r["run"]) for i,r in enumerate(oracle["rows"])}
     entries.update({key:(args,more["results"][key],more["runs"][key]) for key,args in more["commands"].items()})
+    positive=pinned("mobile_positive","83de6c1a97e7bed54f68c95cf8ad9bb11b8e27f224d638b917cae09cde67519c")
+    require(positive["binary"]=="184e3809ce69ebdcb13653c81006c86ed8845ae87f9dfb9d97d96dab45672dee")
+    require(positive["archive"]=="3e5a8486d4251fcf9220df6844f96da7645d3137af70d2f4ee453975974b9417")
+    names="session login relogin storage people albums album-create since album-add contract contract-upload write"
+    require(set(positive["rows"])=={name+".success" for name in names.split()})
+    for key,entry in positive["rows"].items():
+        args=entry["args"]
+        require(args==more["commands"][key] and entry["result"]["code"]==0)
+        require(entry["run"]["inputs"]==fingerprint(["interactive-synthetic-v1",args]))
+        raw=json.dumps(entry["effects"],sort_keys=True,allow_nan=False).encode()
+        require(entry["result"]["effects"]==hashlib.sha256(raw).hexdigest())
+        entries[key]=(args,entry["result"],entry["run"])
     require(set(entries)==required()["mobile_cli"])
     return entries
 
@@ -103,5 +131,11 @@ def cases(root,decode,sha):
         if row["group"]=="mobile_cli":
             args,result,record=oracle[key]
             require(row["reference"]==result and runs[0]==record)
-            require(record["argv"]==fingerprint(args) and runs[1]["argv"]==fingerprint(["--mobile",*args]))
+            canonical=["--mobile",*args]
+            if record["inputs"]==fingerprint(["interactive-synthetic-v1",args]):
+                if key.split(".")[0] in ("album-create","since","album-add","write","contract-upload"):
+                    canonical.append("--confirm-write")
+                canonical.extend(["-u","$PROFILE","--test-ca","$CA"])
+                require(runs[1]["flags"]==[x for x in canonical if x.startswith("-")])
+            require(record["argv"]==fingerprint(args) and runs[1]["argv"]==fingerprint(canonical))
     return qualify(rows,True)

@@ -66,7 +66,11 @@ def expiration(cmd,invoke,root):
         actual=receipt()
         assert seen==["fixture-login"] and actual==ref==dict(notified=mode=="success")
         marker.unlink(missing_ok=True)
-        compare("automation",key,(status,out,err,ref),(*result,actual),left,trial)
+        stages=None
+        if mode=="success":
+            assert ref["notified"] and actual["notified"] and status==result[0]==1
+            stages=[["expired","hook-delivered","reaped"] for _ in range(2)]
+        compare("automation",key,(status,out,err,ref),(*result,actual),left,trial,stages)
 
 
 def observe(fn,argv,fixture,effects):
@@ -91,18 +95,22 @@ def notifications(adapter):
             mail=key.startswith("smtp")
             auth=key.startswith("smtp-auth")
             count=1
-            script.write_text("#!/bin/sh\n"+("exit 7\n" if key.endswith("error") else f"printf x >> {receipt}\n"))
+            stages=[]
+            attempted=Path(work)/"attempted"
+            script.write_text("#!/bin/sh\n"+(f"printf started > {attempted}\nexit 7\n" if key.endswith("error") else f"printf x >> {receipt}\n"))
             script.chmod(0o700)
             pair=[]
             for upstream in (True,False):
                 receipt.unlink(missing_ok=True)
+                attempted.unlink(missing_ok=True)
                 def perform():
                     for _ in range(count):
                         if upstream:
                             notificator_builder(logger,"fixture",user,"fixture" if auth else None,"127.0.0.1",
                                                 65535,False,recipient,None,None if mail else str(script))
                         else:
-                            adapter.notify(args,"fixture" if auth else None)
+                            delivered=adapter.notify(args,"fixture" if auth else None)
+                            assert delivered is key.endswith(".success")
                 user="fixture@example.invalid" if auth else None
                 recipient="dest@example.invalid" if mail else None
                 args=SimpleNamespace(notification_script=None if mail else script,notification_email=recipient,
@@ -118,8 +126,16 @@ def notifications(adapter):
                     pair.append(observe(perform,["notificator_builder" if upstream else "notify",key],
                             [key,count],lambda:dict(receipts=receipt.stat().st_size if receipt.exists() else 0,
                             login=client.login.call_count,sent=client.sendmail.call_count)))
+                    if key.endswith(".error"):
+                        assert not receipt.exists() and not client.sendmail.called
+                        if mail:
+                            assert client.starttls.call_count==1 and client.login.call_count==int(auth)
+                            stages.append(["starttls"]+(["login"] if auth else [])+["refused","returned"])
+                        else:
+                            assert attempted.read_bytes()==b"started"
+                            stages.append(["hook-started","exit-7","returned"])
             (a,left),(b,right)=pair
-            compare("automation",key,a,b,left,right)
+            compare("automation",key,a,b,left,right,stages or None)
 
 
 def browser(adapter):
@@ -198,8 +214,12 @@ def browser(adapter):
                 raw=json.dumps(json.loads(raw),sort_keys=True)
             return int(code>=400),raw,"",dict(http=code,accepted=action)
         accepted=progress.resume or progress.cancel or (authentication and state.get_payload() is not None)
+        traces=None
+        if name in ("cancel","resume"):
+            assert getattr(progress,name) and reply.status_code==200 and code==403 and form==b""
+            traces=[["empty-post",name,"returned"],["empty-post","forbidden","returned"]]
         compare("automation",key,observation(reply.status_code,reply.data,accepted),
-                observation(code,body,authentication and result==[True]),baseline,trial)
+                observation(code,body,authentication and result==[True]),baseline,trial,traces)
 
 
 if __name__=="__main__":
@@ -242,12 +262,21 @@ def cycles(cmd,more,mirror,other,select):
             with subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,bufsize=0) as child:
                 try:
                     deadline=time.monotonic()+15
-                    while events("changes/zone")<2:
+                    commits=[]
+                    target=mirror/"ferrylight.state"
+                    generation=target.stat().st_ino
+                    recovered=False
+                    while len(commits)<2:
                         assert child.poll() is None and time.monotonic()<deadline
                         if name=="retry" and events("zones/list")>=3:
                             select("ok")
+                            recovered=True
+                        current=target.stat().st_ino
+                        if generation!=current:
+                            commits.append(current)
+                            generation=current
                         time.sleep(.025)
-                    time.sleep(.15)
+                    assert events("changes/zone")==2 and recovered==(name=="retry")
                     child.terminate()
                     stdout,rest=child.communicate(timeout=6)
                     stderr=rest
@@ -282,6 +311,16 @@ def cycles(cmd,more,mirror,other,select):
             assert not files
         if key=="restart.error":
             assert not positive and code!=0
+        traces=None
+        if continuous:
+            assert len(pauses)==(3 if name=="retry" else 2) and seen.count("index")==2
+            assert status==code==130 and len(commits)==2 and not files and state()==before
+            ref=(["unavailable"] if name=="retry" else [])+["cycle"]*seen.count("index")
+            candidate=(["unavailable"] if recovered else [])+["cycle"]*len(commits)
+            traces=[t+["interrupt","reaped"] for t in (ref,candidate)]
+        if key=="profiles.error":
+            assert seen.count("alice")==2 and not calls[start:] and status==0 and code==2
+            traces=[["duplicate-owner","processed","reaped"],["duplicate-owner","refused","reaped"]]
         compare("automation",key,(status,out,err,dict(attempts=seen.count("alice")+seen.count("bob"),files=[])),
-                (code,stdout,stderr,dict(attempts=events("private/zones/list"),files=[])),baseline,trace)
+                (code,stdout,stderr,dict(attempts=events("private/zones/list"),files=[])),baseline,trace,traces)
     select("ok")

@@ -146,6 +146,22 @@ def exercise(root,port):
             trace.append((result.returncode,result.stdout,result.stderr,tuple(history)))
         traces.append(trace)
     assert traces[0]==traces[1]==traces[2]==traces[3]
+    import mobile_positive as mobile
+    if mobile.active():
+        for key,args in [("session",["session","login"]),("login",["login",profile]),
+                         ("relogin",["live-check","--relogin"])]:
+            history.clear()
+            fault=""
+            previous=current
+            payload=b"" if key=="relogin" else json.dumps(body).encode()
+            proc,context=mobile.run(key,cli[0],args,cli[1:],payload)
+            if key=="relogin":
+                assert previous!=current and any(v.endswith("account/refresh") for v in history)
+            else:
+                assert history.count("fixture/finish")==1
+            check("--auth-only")
+            mobile.record(proc,context,session=key!="relogin",restore=key=="relogin")
+        check("--logout")
     history.clear()
     for bad in [["login","--test-ca","missing"], ["status","-u",profile], ["other",*cli[1:]], ["login",*cli[1:],"--logout"],
                 ["logout","-u","other",*cli[3:]]]:

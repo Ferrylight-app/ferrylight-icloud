@@ -283,7 +283,12 @@ def watch(root,owner,canary,select):
         p=subprocess.run(cmd+args,input=b"{}",capture_output=True,timeout=20)
         assert p.returncode==code and not p.stdout and canary.encode() not in p.stderr,(p.returncode,p.stderr)
         return p.stderr
-    once(["--watch-with-interval","-1"],2)
+    for duration in (-1,-37,-86400):
+        p=subprocess.run(cmd+["--watch-with-interval",str(duration)],input=b"{}",capture_output=True,timeout=10)
+        assert p.returncode==2 and not p.stderr
+        assert p.stdout==f"argument --watch-with-interval: {duration} is negative\n".encode()
+    for rejected in ("-86401",canary):
+        assert once(["--watch-with-interval",rejected],2)==b"Invalid arguments\n"
     once(["--password-provider","parameter"],2)
     once(["--watch-with-interval","1","--auth-only"],2)
     profiles.chmod(0o755)

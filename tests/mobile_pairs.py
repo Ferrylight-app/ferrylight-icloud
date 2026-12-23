@@ -66,6 +66,10 @@ def check(binary):
     for key,args in cases().items():
         trial=invocation(["--mobile",*args],"offline-media")
         value=invoke([str(Path(binary).resolve()),"--mobile"],args)
+        if key in json.loads(Path("tests/mobile_positive.json").read_bytes())["rows"]:
+            # Retain the old refusal as an additional independent, mandatory check.
+            assert value==golden["results"][key] and value["code"]!=0,key
+            continue
         save(dict(group="mobile_cli",case=key,source=MOBILE,reference=golden["results"][key],candidate=value),golden["runs"][key],trial)
         if key.endswith(".error"):
             assert value["code"]!=0

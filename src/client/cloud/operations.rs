@@ -25,6 +25,7 @@ enum Request {
     AlbumCreate {
         folder: String,
         title: String,
+        since: Option<String>,
     },
     Account,
     Retention {
@@ -117,13 +118,52 @@ impl<S: Store> Cloud<S> {
                 api.apply(target, &cursor)?;
                 Ok(json!("confirmed"))
             }
-            (Request::AlbumCreate { folder, title }, None) => {
+            (
+                Request::AlbumCreate {
+                    folder,
+                    title,
+                    since,
+                },
+                None,
+            ) => {
                 if api.lookup(&folder)?.0["recordType"] != "CPLFolder" {
                     return Err(Error::Missing);
                 }
                 // Stable identity lets a caller retry a lost response without creating a second album.
                 let key = hash(json!([api.owner, folder, title]).to_string().as_bytes());
                 let (prior, cursor) = api.lookup(&key)?;
+                if let Some(token) = since {
+                    text(&json!(token))?;
+                    let page = api.call("changes/zone", json!({"syncToken":token}))?;
+                    if page["moreComing"] != false || text(&page["syncToken"])? != cursor {
+                        return Err(Error::Stale);
+                    }
+                    let mut found = None;
+                    for row in records(&page)? {
+                        verify_zone(row, &api.zone)?;
+                        if row["recordType"] == "CPLAlbum"
+                            && row["fields"]["name"] == title
+                            && row["fields"]["parent"] == folder
+                        {
+                            let id = text(&row["recordName"])?;
+                            if found.is_some_and(|other| other != id) {
+                                return Err(Error::Conflict);
+                            }
+                            found = Some(id);
+                        }
+                    }
+                    if let Some(id) = found {
+                        let (album, now) = api.lookup(id)?;
+                        if now != cursor
+                            || album["recordType"] != "CPLAlbum"
+                            || album["fields"]["name"] != title
+                            || album["fields"]["parent"] != folder
+                        {
+                            return Err(Error::Stale);
+                        }
+                        return Ok(json!({"album":id,"changed":false}));
+                    }
+                }
                 let target = edit(&prior, "create", Some(title), Some(folder), None)?;
                 let changed = prior != target;
                 if changed {

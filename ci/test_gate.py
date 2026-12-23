@@ -307,8 +307,13 @@ class Evidence(unittest.TestCase):
         from copy import deepcopy
         rows=[]
         for key in parity.required()["automation"]:
-            status=1 if key.endswith(".error") else 0
+            from outcomes import STAGES,expected
+            status=expected("automation",key)
+            if status is None:
+                status=1
             rows.append(sample("automation",key,(status,b"out",b"err",["local"]), (status,b"out",b"err",["local"])))
+            if key in STAGES:
+                rows[-1]["events"]=[list(STAGES[key][1]) for _ in range(2)]
         self.assertEqual(parity.qualify(rows),["parity_automation"])
         self.assertEqual(parity.qualify(rows[:-1]),[])
         for name,value in (("code",2),("out","a"*64),("err","f"*64),("effects","1"*64)):
@@ -320,11 +325,42 @@ class Evidence(unittest.TestCase):
             with self.assertRaises(ValueError):
                 parity.qualify(invalid)
 
+    def test_explicit_completion(self):
+        import parity
+        from observations import sample
+        from outcomes import STAGES,expected
+        from copy import deepcopy
+        rows=[]
+        for key in parity.required()["automation"]:
+            code=expected("automation",key)
+            result=(1 if code is None else code,"","",[])
+            row=sample("automation",key,result,result)
+            if key in STAGES:
+                row["events"]=[list(STAGES[key][1]),list(STAGES[key][1])]
+            rows.append(row)
+        self.assertEqual(len(STAGES),9)
+        self.assertEqual(parity.qualify(rows),["parity_automation"])
+        for i,row in enumerate(rows):
+            if row["case"] not in STAGES:
+                continue
+            for side in range(2):
+                bad=deepcopy(rows)
+                bad[i]["events"][side].pop(0)
+                self.assertEqual(parity.qualify(bad),[])
+            bad=deepcopy(rows)
+            for name in ("reference","candidate"):
+                bad[i][name]["code"]+=1
+            self.assertEqual(parity.qualify(bad),[])
+            bad=deepcopy(rows)
+            del bad[i]["events"]
+            with self.assertRaises(ValueError):
+                parity.qualify(bad)
+
     def test_ffi_diagnostic_integrity(self):
         from unittest.mock import patch
         import compare
         digests={"ping":"1"*64,"echo":"2"*64}
-        data=dict(template=compare.TEMPLATE,cpu=3,series=[])
+        data=dict(template=compare.TEMPLATE,cpu=3,series=[],traces=[])
         for i in range(6):
             batch=[]
             for name,tier in compare.cohort(i):
@@ -332,8 +368,14 @@ class Evidence(unittest.TestCase):
                 row["metrics"]=compare.metrics(row)
                 batch.append(row)
             data["series"].append(batch)
+            data["traces"].append([dict(name=n,digest=digests[n],trace=[[10,8,0,0]]*1000)
+                                   for n in compare.trace_order(i)])
         with patch.object(compare,"controls",return_value=digests):
             compare.audit_ffi(data,3)
+            traced=data["traces"][1][0]
+            for field,value in (("name","ping"),("digest","3"*64),("trace",[]),("trace",[[1,-1,0,0]]*1000)):
+                with patch.dict(traced,{field:value}), self.assertRaises(ValueError):
+                    compare.audit_ffi(data,3)
             row=data["series"][1][0]
             for field,value in (("tier","unknown"),("digest","3"*64),("samples",[2]),("metrics",[0]*5)):
                 with patch.dict(row,{field:value}), self.assertRaises(ValueError):
@@ -355,8 +397,12 @@ class Evidence(unittest.TestCase):
         for group,keys in parity.required().items():
             complete.remove("parity_"+group)
             for key in keys:
-                result=(2 if key.endswith(".error") else 0,b"result",b"",[key])
+                from outcomes import STAGES,expected
+                status=expected(group,key)
+                result=(status if status is not None else 2 if key.endswith(".error") else 0,b"result",b"",[key])
                 rows.append(sample(group,key,result,result))
+                if group=="automation" and key in STAGES:
+                    rows[-1]["events"]=[list(STAGES[key][1]) for _ in range(2)]
         from unittest.mock import patch
         sha=self.identity["sha"]
         from observations import invocation,fingerprint

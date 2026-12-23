@@ -1,4 +1,4 @@
-# Behavioral differences at 5429ade
+# Behavioral differences and reference evidence
 
 The following observations precede the next comparison. They are separate from missing evidence.
 The reference for downloader behavior is icloudpd 1.36.2 at 7c6eb78437be996e15adb8716e23d187387dc518.
@@ -14,7 +14,9 @@ Only synthetic data and disposable services are allowed.
   symlink writes. These differences must remain visible.
 * Loopback login uses a profile and synthetic proof. Relogin refreshes the session.
   Contract checking reads zones or uploads explicitly named synthetic parts. The
-  mobile session file, full check shape, album since query and large video are absent.
+  mobile session file, full check shape and large video are absent.
+  A supplied album retry cursor is checked against the current zone before creation.
+  A unique surviving match is reused, ambiguous or incomplete results fail closed.
 * Missing evidence includes matching successful and failed interactive sessions,
   media outputs and exact side effects for every mutation against the isolated
   mobile executable. A Rust alias comparison cannot replace this evidence.
@@ -146,3 +148,43 @@ media type and bytes. A separate control retains the original mismatched
 input from ed83b7a. Advertising a JPEG resource with a HEIC filename caused
 icloudpd to look for a JPG sibling and open media even though the HEIC file
 already existed. The control checks both types for each retention policy.
+
+## Isolated mobile reference
+
+The CLI and core Kotlin source trees from revision
+`6cc05a48c0224d1d80d6fbcc3aee131a13fba2af` were exported with git archive
+(SHA-256 `3e5a8486d4251fcf9220df6844f96da7645d3137af70d2f4ee453975974b9417`).
+Kotlin 2.4.21 on Java 21 rebuilt a byte-identical CLI JAR
+(`184e3809ce69ebdcb13653c81006c86ed8845ae87f9dfb9d97d96dab45672dee`).
+An isolated JVM agent supplied a synthetic HTTP transport and temporary
+session backing. The command ran in a fresh terminal with socket operations
+denied. Twelve successful command observations include exact stream hashes
+and counters for storage, validation, range, upload and mutation events.
+The original noninteractive refusals remain mandatory controls.
+Public CI checks frozen reference digests and runs the candidate against
+a disposable Secret Service and local TLS fixtures. It cannot rebuild
+or execute the private reference. The fixture dialects and authentication
+paths differ. For example, an account refresh does not reproduce an
+interactive login and a zone lookup does not prove a media range read.
+
+The large video switch belongs to a separate integration script. The direct
+CLI invocation still fails and remains blocked. Independently exercising
+the script's local generator cannot supply a passing command result.
+JPEG byte counts can vary between reference launches.
+
+## Outcome and timing checks
+
+Nine automation cases have explicit status and event contracts in
+`tests/outcomes.py`. Interrupted watch runs require two completed cycles,
+an interrupt and process termination. The retry case also needs a measured
+outage. Notification functions return normally on a delivery failure and
+the adapter reports failure to its caller. The CLI continues to return
+a nonzero status. Unauthenticated control requests remain forbidden.
+
+After all uninstrumented JVM cohorts, six more pairs measure the same
+ping and echo payloads in alternating order. Each retained tuple contains
+wall ns, thread CPU ns, compiler time delta in ms and collection count
+delta. CPU includes timer overhead. JIT and GC counters are process-wide
+and indicate overlap only. The report counts overlap and low thread CPU
+in the ten slowest samples per process. None of these diagnostics changes
+the primary comparison, its warmup, sample count or 10% limit.
