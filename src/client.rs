@@ -335,6 +335,15 @@ impl<S: Store> Client<S> {
         Ok((resource, bytes))
     }
 
+    /// Reject display strings containing the session credential or terminal control codes.
+    pub fn check_output(&self, value: &str) -> Result<(), Error> {
+        let session = self.session.as_ref().ok_or(Error::Expired)?;
+        if value.contains(&session.token) || value.chars().any(char::is_control) {
+            return Err(Error::Denied);
+        }
+        Ok(())
+    }
+
     /// Non-secret namespace for a private destination, independent of token rotation.
     pub fn destination_scope(&self, catalog: &Catalog) -> Result<Vec<u8>, Error> {
         use sha2::{Digest, Sha256};

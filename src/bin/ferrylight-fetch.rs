@@ -291,6 +291,9 @@ fn run(o: Options) -> Result<(), Error> {
     if o.has("--logout") {
         return client.logout();
     }
+    if let Some(directory) = o.get("--directory") {
+        client.check_output(directory)?;
+    }
     let zones = client.libraries()?;
     if o.has("--auth-only") {
         return Ok(());
@@ -407,7 +410,9 @@ fn run(o: Options) -> Result<(), Error> {
             }
             complete = false;
             if print {
-                println!("{}", path.display());
+                let display = path.to_str().ok_or(Error::UnsafePath)?;
+                client.check_output(display)?;
+                println!("{display}");
             }
             if dry {
                 continue;

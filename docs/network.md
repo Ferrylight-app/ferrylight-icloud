@@ -95,6 +95,7 @@ Repeat for multiple versions. Missing sizes fall back to original unless --force
 skipped forced sizes print Missing and continue. A successful command can therefore have skipped files.
 An available Live companion is included unless --skip-live-photos is supplied. --live-photo-size defaults to original.
 --dry-run plans without writing. --only-print-filenames checks existing files and prints missing paths without writing.
+The gateway rejects directories containing the current session token or terminal controls before requesting the library.
 --ignore-indexing-state explicitly allows incomplete discovery. --threads-num accepts an integer and always uses one worker. --no-progress-bar
 is accepted since there is no progress display. The CLI uses flat safe ID.version filenames. It verifies existing files
 by length and SHA-256, skips matches and refuses conflicts. --until-found stops after N consecutive complete items

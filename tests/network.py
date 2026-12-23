@@ -210,6 +210,11 @@ def run(exercise=False):
                     cli("--list-libraries",code=1)
                 mode = "ok"
                 cli("-d",str(root / secret),code=1)
+                (root / secret).mkdir()
+                cli("-d",str(root / secret),"--only-print-filenames",code=1)
+                assert not calls
+                cli("-d",str(root / secret),code=1)
+                assert not calls and not list((root / secret).iterdir())
                 mode = "reflection"
                 cli("--list-libraries", code=1)
                 mode = "ok"
