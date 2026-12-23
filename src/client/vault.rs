@@ -13,6 +13,15 @@ impl Vault {
     pub fn gateway() -> Self {
         Self::new("ferrylight-fetch")
     }
+    pub(super) fn gateway_local() -> Self {
+        Self::new("ferrylight-fetch-local")
+    }
+    fn helper(&self) -> &'static str {
+        match self.application {
+            "ferrylight-cloud-test" | "ferrylight-fetch-local" => "secret-tool",
+            _ => "/usr/bin/secret-tool",
+        }
+    }
     pub(super) fn cloud(test: bool) -> Self {
         Self::new(if test {
             "ferrylight-cloud-test"
@@ -68,14 +77,29 @@ impl Vault {
     }
 
     pub(super) fn save_fixture(&self, session: &Session) -> Result<(), Error> {
-        use std::io::Write;
         if self.application != "ferrylight-cloud-test"
             || session.owner != "fixture-login"
             || self.owner.as_ref() != Some(&session.owner)
         {
             return Err(Error::Scope);
         }
-        let raw = serde_json::to_vec(&serde_json::json!({"owner":session.owner,"origin":session.origin,"token":session.token,"expires":session.expires})).map_err(|_| Error::Invalid)?;
+        self.save(session)
+    }
+
+    pub(super) fn save_gateway(&self, session: &Session) -> Result<(), Error> {
+        if !matches!(
+            self.application,
+            "ferrylight-fetch" | "ferrylight-fetch-local"
+        ) || self.owner.as_ref() != Some(&session.owner)
+        {
+            return Err(Error::Scope);
+        }
+        self.save(session)
+    }
+
+    fn save(&self, session: &Session) -> Result<(), Error> {
+        use std::io::Write;
+        let raw = serde_json::to_vec(&serde_json::json!({"owner":session.owner,"origin":session.origin,"token":session.token,"expires":session.expires,"address":session.address})).map_err(|_| Error::Invalid)?;
         if raw.len() > 4096 {
             return Err(Error::Limit);
         }
@@ -84,9 +108,9 @@ impl Vault {
                 "-k",
                 "1",
                 "8",
-                "secret-tool",
+                self.helper(),
                 "store",
-                "--label=Local fixture",
+                "--label=Ferrylight session",
                 "application",
                 self.application,
                 "profile",
@@ -105,11 +129,7 @@ impl Vault {
     }
 
     fn call(&self, action: &str, owner: &str) -> Result<Vec<u8>, Error> {
-        let helper = if self.application == "ferrylight-cloud-test" {
-            "secret-tool"
-        } else {
-            "/usr/bin/secret-tool"
-        };
+        let helper = self.helper();
         let out = Command::new("/usr/bin/timeout")
             .args([
                 "-k",

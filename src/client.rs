@@ -1,4 +1,5 @@
 //! Read a normalized HTTP gateway using a session provisioned by a trusted host.
+pub mod account;
 pub mod cloud;
 mod http;
 mod vault;
@@ -66,6 +67,7 @@ pub struct Client<S> {
     session: Option<Session>,
     cancel: Cancellation,
     pin: Option<String>,
+    gateway_ca: Option<std::path::PathBuf>,
     timeout: Duration,
     started: Instant,
     requests: usize,
@@ -172,6 +174,7 @@ impl<S: Store> Client<S> {
             session: Some(s),
             cancel,
             pin,
+            gateway_ca: None,
             timeout,
             started: Instant::now(),
             requests: 0,

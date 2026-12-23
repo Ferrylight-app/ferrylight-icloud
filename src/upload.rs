@@ -1,5 +1,5 @@
 //! Transport-independent upload transaction for an original and optional companion.
-//! No authentication or real service adapter is bundled.
+//! Client::upload supplies a normalized HTTPS gateway transport.
 use crate::{label, library::Error};
 use serde_json::Value;
 use sha2::{Digest, Sha256};

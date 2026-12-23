@@ -182,7 +182,11 @@ impl<S: Store> Client<S> {
             .arg(limit.to_string())
             .arg("--max-time")
             .arg(self.timeout.as_secs_f64().to_string());
-        if let Some(ca) = post.and_then(|p| p.1).or_else(|| range.and_then(|r| r.ca)) {
+        if let Some(ca) = post
+            .and_then(|p| p.1)
+            .or_else(|| range.and_then(|r| r.ca))
+            .or(self.gateway_ca.as_deref())
+        {
             cmd.arg("--cacert").arg(ca);
         }
         if let Some(i) = offset {
@@ -213,7 +217,11 @@ impl<S: Store> Client<S> {
         let write = if let Some((body,_))=post {
             // JSON escapes control characters. Quote the resulting bytes for curl config syntax.
             let escaped=body.replace('\\',"\\\\").replace('"',"\\\"");
-            if path.starts_with("/fixture/") {
+            if path.starts_with("/session/") || path.starts_with("/uploads/") || matches!(path,"/albums/modify" | "/assets/modify") {
+                if auth {
+                    writeln!(input,"header = \"Authorization: Bearer {}\"",session.token)
+                } else {Ok(())}.and_then(|_|writeln!(input,"header = \"Content-Type: application/json\"\ndata-binary = \"{}\"",escaped))
+            } else if path.starts_with("/fixture/") {
                 writeln!(input,"header = \"Content-Type: text/plain\"\ndata-binary = \"{}\"",escaped)
             } else {
                 writeln!(input,"header = \"Content-Type: text/plain\"\nheader = \"Cookie: X-APPLE-WEBAUTH-TOKEN={}\"\ndata-binary = \"{}\"",session.token,escaped)

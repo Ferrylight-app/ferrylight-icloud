@@ -1,4 +1,6 @@
 //! Unix client for a host-provisioned gateway. See docs/network.md.
+#[path = "shared/account.rs"]
+mod account;
 #[path = "shared/filter.rs"]
 mod filter;
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -591,14 +593,7 @@ fn run(users: Vec<Options>) -> Result<(), Error> {
             return Err(Error::Scope);
         }
     }
-    #[cfg(target_os = "linux")]
-    for signal in [libc::SIGTERM, libc::SIGINT] {
-        // SAFETY: this standalone CLI owns the process. The handler only sets a static atomic.
-        if unsafe { libc::signal(signal, stop as *const () as libc::sighandler_t) } == libc::SIG_ERR
-        {
-            return Err(Error::Io);
-        }
-    }
+    install_handlers()?;
     loop {
         if STOP.load(Ordering::Acquire) {
             return Err(Error::Cancelled);
@@ -962,6 +957,17 @@ fn pass(o: &Options, probes: &Probes) -> Result<(), Error> {
     Ok(())
 }
 
+fn install_handlers() -> Result<(), Error> {
+    #[cfg(target_os = "linux")]
+    for signal in [libc::SIGTERM, libc::SIGINT] {
+        // SAFETY: this standalone CLI owns the process. The handler only sets a static atomic.
+        if unsafe { libc::signal(signal, stop as *const () as libc::sighandler_t) } == libc::SIG_ERR
+        {
+            return Err(Error::Io);
+        }
+    }
+    Ok(())
+}
 fn main() -> ExitCode {
     let Ok(args) = std::env::args_os()
         .skip(1)
@@ -982,6 +988,20 @@ fn main() -> ExitCode {
             }
             _ => (),
         }
+    }
+    if args.first().is_some_and(|s| s == "account") {
+        if args.len() == 2 && args[1] == "--help" {
+            println!("account PROFILE [--local-ca FILE] login HTTPS_ORIGIN IPV4 | status | logout | albums ZONE | snapshot ZONE | upload ZONE DIR FILE [COMPANION] | create ZONE BASE TITLE | add ZONE BASE ALBUM ASSET | favorite ZONE BASE ASSET true|false");
+            return ExitCode::SUCCESS;
+        }
+        return match install_handlers().and_then(|_| account::account(&args[1..])) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(Error::Cancelled) => ExitCode::from(130),
+            Err(e) => {
+                eprintln!("{e:?}");
+                ExitCode::FAILURE
+            }
+        };
     }
     match Options::parse(args) {
         Err(message) => {

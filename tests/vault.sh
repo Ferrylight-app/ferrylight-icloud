@@ -10,6 +10,9 @@ dbus-run-session -- bash -ec '
     gnome-keyring-daemon --start --components=secrets >/dev/null
     echo
     export FERRYLIGHT_TEST_VAULT=disposable
+    if [[ -n ${FL_DELIVERY:-} ]]; then
+        python3 -B tests/delivery.py "$(dirname "$1")/ferrylight-fetch"
+    fi
     if [[ -n ${FL_PACKAGE_HOST:-} ]]; then
         python3 -B tests/installed.py "$(dirname "$1")" "$FL_PACKAGE_HOST" "$FL_PACKAGE_CP"
     fi

@@ -9,6 +9,7 @@ import sys
 import tarfile
 import tomllib
 import review
+import delivery
 import security
 import compare
 
@@ -25,7 +26,7 @@ FILES = {
     "jvm-scan": {"jvm.json", "review.sarif", "reconciliation.json"},
     "cross": {"runtime.json","ffi-cost.json","diagnostics.json","rust-trace.json"},
     "security": {"security.json", "review.sarif", "reconciliation.json"},
-    "preview": {"comparisons.jsonl","fuzz.log", "rust.log", "package.log", "reference.log", "COMMIT", "SHA256SUMS", CRATE+".crate"},
+    "preview": {"delivery.json","comparisons.jsonl","fuzz.log", "rust.log", "package.log", "reference.log", "COMMIT", "SHA256SUMS", CRATE+".crate"},
     "performance": {"paired.json", "revisions.txt", "control-trace.json"},
     "platform": {"platform.log","device.json"},
 }
@@ -162,6 +163,7 @@ def cases(root, job, sha):
         budget.audit(decode((root/"device.json").read_bytes()),sha,"x86_64")
         return ["device_budget"] + transcript(root/"platform.log", {"jvm_ffi":"JVM Kotlin and direct UniFFI, disabled bridge and missing library", "device_ffi":"Android Kotlin and direct UniFFI on x86_64 with default-off and fallback", "offline_apk":"offline universal APK on x86_64 emulator, cold and reopened","android_vault":"Android Keystore restart, account switch, recovery, expiry and remote revocation", "chromium":"Chromium offline restart and CORS", "android":"Android projection and invalid input", "webview":"WebView offline cache and CORS", "replay_device":"Android replay, changes and integrity against Linux"})
     archive(root, sha)
+    delivery.gateway(decode((root/"delivery.json").read_bytes()),sha,root/(CRATE+".crate"))
     rust = (root/"rust.log").read_text()
     names = re.findall(r"^test (\S+) \.\.\. ok$", rust, re.M)
     require("FAILED" not in rust and "test result: ok." in rust)
@@ -228,6 +230,9 @@ def main():
         except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError, review.http.client.HTTPException):
             print("Independent review unavailable")
     pending = adjudicate(actual,gaps)
+    if decode(os.environ["PRODUCERS"]).get("delivery",{}).get("result") != "success":
+        print("Release blocked: required installed product delivery failed or unavailable")
+        invalid.append("delivery")
     return int(bool(invalid or pending))
 
 
@@ -239,8 +244,8 @@ def adjudicate(actual,gaps):
             pending.append(group)
             print(group, sorted(required-set(actual)),gaps.get(group,""))
         else:
-            print("Verified",group)
-    print("Missing contracts:",len(pending),", ".join(pending))
+            print("Regression checks passed",group)
+    print("Missing regression groups:",len(pending),", ".join(pending))
     return pending
 
 

@@ -45,6 +45,7 @@ java -Xmx1g -cp "$j/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no
   -cp "$j/kotlin-stdlib.jar" clients/Ferrylight.kt tests/KotlinConsumer.kt -d "$temp/client.jar"
 export FL_PACKAGE_HOST="$temp/host/release/examples/host"
 export FL_PACKAGE_CP="$temp/client.jar:$j/kotlin-stdlib.jar"
+export FL_DELIVERY="$out/delivery.json" FL_ARCHIVE="$out/$name.crate"
 bash ci/keyring.sh "$bin/ferrylight-cloud"
 python3 -B tests/option_runs.py
 echo 'PASS installed archive CLI and SDK checks complete'

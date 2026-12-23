@@ -101,6 +101,11 @@ impl Catalog {
             .and_then(|a| a.members.as_deref())
             .ok_or(Error::Missing)
     }
+    pub(crate) fn favorite_flag(&self, id: &str) -> Option<bool> {
+        self.items.get(id)?["asset"]["isFavorite"]["value"]
+            .as_u64()
+            .map(|n| n == 1)
+    }
     pub fn kind(&self, id: &str) -> Option<&str> {
         self.items.get(id)?["kind"].as_str()
     }

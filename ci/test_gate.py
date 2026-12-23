@@ -561,10 +561,13 @@ class Evidence(unittest.TestCase):
             def producer(root,job,who,needs):
                 return cases if job=="preview" else []
             with patch.object(gate,"consume",producer), patch.object(gate,"identity",return_value=self.identity), \
-                    patch.dict(os.environ,{"PRODUCERS":"{}"}),patch.object(gate.sys,"argv",["gate.py"]), \
+                    patch.dict(os.environ,{"PRODUCERS":'{"delivery":{"result":"success"}}'}),patch.object(gate.sys,"argv",["gate.py"]), \
                     patch.object(gate.review,"check",return_value=True):
                 self.assertEqual(gate.main(),0)
-            self.assertEqual(out.getvalue().count("Verified "),35)
+                self.assertEqual(out.getvalue().count("Regression checks passed "),35)
+                for bad in ("{}", '{"delivery":{"result":"skipped"}}', '{"delivery":{"result":"failure"}}'):
+                    os.environ["PRODUCERS"]=bad
+                    self.assertEqual(gate.main(),1)
             for key,group in [("parity_"+g,g) for g in parity.required().keys()]+[
                     ("paired","performance"),("stable_cross","performance"),("device_budget","performance")]:
                 self.assertEqual(gate.adjudicate([v for v in cases if v!=key],{}),[group])
@@ -572,6 +575,16 @@ class Evidence(unittest.TestCase):
         for identity in ("sha","run","attempt","repository"):
             with self.assertRaises(ValueError):
                 self.verify(identity={**self.identity,identity:"stale"})
+
+    def test_delivery_separate_from_regressions(self):
+        import delivery
+        gateway={"gateway."+op for op in delivery.REQUIRED["gateway"].split()}
+        self.assertIn("direct.login",delivery.missing(gateway))
+        self.assertIn("commands.mobile_cli",delivery.missing(gateway))
+        with self.assertRaises(ValueError):
+            delivery.missing({"login_https","parity_options"})
+        with self.assertRaises(ValueError):
+            delivery.gateway({"passed":True},self.identity["sha"],None)
 
     def test_fixed_sample_size(self):
         row={"samples":list(range(1,5001)),"peak_KiB":100}

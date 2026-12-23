@@ -18,6 +18,19 @@ def reject(root, sha):
 
 
 def test(source, sha):
+    import delivery
+    row=gate.decode((source/"delivery.json").read_bytes())
+    package=source/(gate.CRATE+".crate")
+    delivery.gateway(row,sha,package)
+    for key in row:
+        changed=dict(row)
+        del changed[key]
+        for bad in (changed,dict(row,**{key:None})):
+            try:
+                delivery.gateway(bad,sha,package)
+            except (TypeError,ValueError):
+                continue
+            raise RuntimeError("incomplete delivery observation accepted")
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         name = gate.CRATE + ".crate"
