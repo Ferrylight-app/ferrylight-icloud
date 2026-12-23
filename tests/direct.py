@@ -412,7 +412,7 @@ class Peer(BaseHTTPRequestHandler):
                 assert data=={"zoneID":scope,"query":{"recordType":"CheckIndexingState"}}
                 index_checks.append([case,mode!="index-busy"])
                 return self.send(200,dict(records=[entry(rnd(),"CheckIndexingState",state="RUNNING" if mode=="index-busy" else "FINISHED")]))
-            if mode.startswith("audit-") and path.endswith("/lookup"):
+            if mode.startswith(("audit-","late-")) and path.endswith("/lookup"):
                 names=[r["recordName"] for r in data["records"]]
                 assert names in ([asset],[master,asset]) and data["zoneID"]==scope
                 return self.send(200,dict(records=[committed[n] for n in names]))
@@ -424,8 +424,6 @@ class Peer(BaseHTTPRequestHandler):
                         key_name="resOriginalVidComplRes" if kind=="live" else "resOriginalRes"
                         f={key_name:dict(size=len(data_bytes),downloadURL=f"https://{cdn}/{kind}?sig={flow}")}
                         return self.send(200,dict(records=[entry(mid,"CPLMaster",**f)]))
-                if mode.startswith("late-") and names==[asset]:
-                    return self.send(200,dict(records=[committed[asset]]))
                 if mode=="probe-batch" and names==list(earlier):
                     return self.send(200,dict(records=list(earlier.values())))
                 if names==[record]:
@@ -1242,8 +1240,9 @@ with tempfile.TemporaryDirectory() as tmp:
     assert flags==dict(isHidden=0,isDeleted=0)
     common={"codeAccepted","authenticated","ok","stage"}
     report=run("mobile-albums",["live-check","--albums"],0,"albums")
-    witness("mobile-albums",sorted(common|{"fieldTypes","albums","collections","reset"}),sorted(report))
-    assert set(report)==common|{"fieldTypes","albums","collections","reset"} and report["albums"][album]==[subject,record]
+    witness("mobile-albums",sorted(common|{"visibility","fieldTypes","albums","collections","reset"}),sorted(report))
+    assert set(report)==common|{"visibility","fieldTypes","albums","collections","reset"} and report["albums"][album]==[subject,record]
+    assert report["visibility"]=={album:dict(indexed=2,outsideIndex=0)}
     profiles("installed-albums",["--list-albums","--library",zone,"-u",profile],0,[dict(first,albums=report["albums"],collections=report["collections"])],progress)
     witness("installed-albums",profile_runs[-1][3],sha((json.dumps(dict(first,albums=report["albums"],collections=report["collections"]),separators=(",",":"))+"\n").encode()))
     report=run("mobile-people",["live-check","--people"],0,"people")

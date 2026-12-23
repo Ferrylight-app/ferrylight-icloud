@@ -7,7 +7,7 @@ from delivery import require
 # synthetic fields by the producer. No serialized results are replayed.
 OUTPUT = {
     "storage": "bb77b609b3e3009aa869d80b40756dde655d6f6a12f1d896d072c80df7c63f79",
-    "albums": "54ba0513e5790719852dfa5d6fc7d208e3599acd0f1827bddb9affe801689ce9",
+    "albums": "62a1573c7b9ece64a85bee57c51a5e27377be4fb439d9aada96eeb3fd851733f",
     "people": "c77100cf80d3fd9ebe303454e63b3c0ca35437cd7b0b1ba5a0281a58c7239177",
     "summary": "217b8b48698b23ee87e09ccc6d273aa0c850afdb7916c9e4f4fa62f11897e89a",
     "shape": "d727421fe1a8d7b7dbf2698ac535b866a31961cc4ebb443e41e0c54c5f35d68e",
@@ -37,7 +37,7 @@ def routes():
     check=[lookup,media(200),lookup]
     return {
         "storage":[validate,quota,call("storageUsageInfo",host="p00-setup.icloud.com")],
-        "albums":[validate,delta],"people":[validate,delta],
+        "albums":[validate,delta,query,query],"people":[validate,delta],
         "summary":[validate,data("zones/list"),["POST",cloud,db.replace("/private/","/shared/")+"zones/list",200]]
                   +[query]*6+[lookup,lookup,media(206),media(200),delta,delta],
         "shape":[validate,query],"transport":[validate,data("records/query",503)],

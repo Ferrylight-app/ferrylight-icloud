@@ -581,7 +581,7 @@ def direct(row, revision, archive):
             mail.append([records[-1],observed])
         require(json.dumps(row["notices"])==json.dumps(mail))
         for label in ("albums","people"):
-            expect("mobile-"+label,0,label,[validate,c("changes/zone"),c("changes/zone")],authenticated=True)
+            expect("mobile-"+label,0,label,[validate,c("changes/zone"),c("changes/zone")]+([c("records/query")]*2 if label=="albums" else []),authenticated=True)
             if label=="albums":
                 expect("installed-albums",0,"profiles",[validate,c("changes/zone"),c("changes/zone")])
                 summary=row["profiles"][-1][3]

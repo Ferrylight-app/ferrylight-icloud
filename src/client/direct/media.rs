@@ -170,7 +170,7 @@ impl Direct<'_> {
             samples: BTreeMap::new(),
             first_cursor: None,
             diagnostic: match op {
-                "albums" => Some("albums"),
+                "albums" | "album-check" => Some("albums"),
                 "people" => Some("people"),
                 _ => None,
             },
@@ -208,9 +208,36 @@ impl Direct<'_> {
                 }
                 Ok(())
             }
-            ("albums" | "people", []) => {
+            ("albums" | "album-check" | "people", []) => {
                 lib.collection_pages(true, false, false)?;
-                let fields = if op == "albums" {
+                if op == "album-check" {
+                    lib.smart("ALL")?;
+                    let raw = lib
+                        .session
+                        .result
+                        .as_object_mut()
+                        .ok_or(Failure)?
+                        .remove("items")
+                        .ok_or(Failure)?;
+                    let visible = array(&raw)?
+                        .iter()
+                        .map(text)
+                        .collect::<Result<HashSet<_>>>()?;
+                    let mut counts = json!({});
+                    for (album, members) in
+                        lib.session.result["albums"].as_object().ok_or(Failure)?
+                    {
+                        let members = array(members)?;
+                        let mut indexed = 0usize;
+                        for item in members {
+                            indexed += usize::from(visible.contains(text(item)?));
+                        }
+                        counts[album] =
+                            json!({"indexed":indexed,"outsideIndex":members.len()-indexed});
+                    }
+                    lib.session.result["visibility"] = counts;
+                }
+                let fields = if op != "people" {
                     &["persons", "people", "memories"][..]
                 } else {
                     &["albums", "collections"][..]
@@ -220,7 +247,8 @@ impl Direct<'_> {
                     report.remove(*key);
                 }
                 lib.session.pending = false;
-                lib.session.stage(op);
+                lib.session
+                    .stage(if op == "album-check" { "albums" } else { op });
                 Ok(())
             }
             ("live-check", []) => {

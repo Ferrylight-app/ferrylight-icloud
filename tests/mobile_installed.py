@@ -97,8 +97,11 @@ def probe(exe, ca, port, user, password, start, observe, confidential):
                     assert result["verifiedEndpoints"]==2 and result["used"]==42 and result["familyBytes"]==[42]
                 elif name=="albums":
                     assert result["albums"]=={"album":["first","missing"]}
+                    assert result["visibility"]=={"album":dict(indexed=1,outsideIndex=1)}
+                    assert result["fieldTypes"]["CPLContainerRelation.itemId.string"]==2
                 elif name=="people":
                     assert result["people"]=={"person":["crop"]}
+                    assert result["fieldTypes"]["CPLFaceCrop.personRef.object"]==1
                 elif name=="summary":
                     assert result["snapshot"]==3 and result["indexSummary"]["duplicateIds"]==2 and result["thumbnail"]["sha256"]==sha(picture())
                 elif name in ("shape","transport"):
