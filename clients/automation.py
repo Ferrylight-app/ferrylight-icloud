@@ -302,6 +302,10 @@ def watch(a, jobs, mail_secret):
         cycles=states[i]["cycles"]+int(status=="idle")
         states[i]=dict(status=status,cycles=cycles)
         feed.snapshot=dict(states[i],profiles=states.copy())
+        # Disabling progress must not hide a failed refresh. Never print
+        # the profile, server response, or request details.
+        if status=="retry":
+            print("unavailable",file=sys.stderr,flush=True)
         if not a.no_progress_bar and a.log_level!="error":
             print(status,cycles,file=sys.stderr,flush=True)
     try:
@@ -456,7 +460,8 @@ def authenticate(a,env,binary,args,data,mail_secret):
     if p.returncode and p.stderr.strip()==b"Expired":
         if not notify(a,mail_secret):
             raise ValueError()
-    if a.log_level!="error" or p.returncode:
+        print("expired",file=sys.stderr)
+    elif a.log_level!="error" or p.returncode:
         print("Session unavailable" if p.returncode else "Session active",file=sys.stderr)
     return p.returncode
 

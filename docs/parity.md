@@ -188,3 +188,10 @@ delta. CPU includes timer overhead. JIT and GC counters are process-wide
 and indicate overlap only. The report counts overlap and low thread CPU
 in the ten slowest samples per process. None of these diagnostics changes
 the primary comparison, its warmup, sample count or 10% limit.
+
+A transient watch failure emits `unavailable` even with the progress
+display disabled. A completed expiry notification emits `expired`.
+Failed notification delivery still signals a distinct failure. Run
+disposable-vault suites sequentially on a given host. The abstract
+socket lease prevents concurrent use of the same application and profile
+across separate D-Bus sessions.

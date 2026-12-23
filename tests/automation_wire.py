@@ -63,9 +63,9 @@ def exercise(root,port):
                 else:
                     assert proc.returncode==code and not out,(code,proc.returncode)
                 assert all(not x or x.encode() not in err for x in (wire.proof,wire.frame,wire.current,mail_secret,"fixture-code"))
-                if not code or err==b"Session unavailable\n":
+                if not code or err in (b"Session unavailable\n",b"expired\n"):
                     from option_runs import observed
-                    assert err in (b"Session active\n",b"Session unavailable\n",b"")
+                    assert err in (b"Session active\n",b"Session unavailable\n",b"expired\n",b"")
                     observed(cmd+extra)
                 if capture:
                     stdout=re.sub(rb":[0-9]+$",b":$PORT",banner)+out if web else out
@@ -204,7 +204,7 @@ def exercise(root,port):
             invoke(flags,1)
             assert not messages
             plain_trace=invocation([*cmd,*flags,"--smtp-no-tls",*hook],"expiry")
-            assert invoke([*flags,"--smtp-no-tls",*hook],1)==b"Session unavailable\n"
+            assert invoke([*flags,"--smtp-no-tls",*hook],1)==b"expired\n"
             assert marker.read_bytes()==b"ok" and len(messages)==1
             msg=messages[0]
             assert b"target@example.invalid" in msg and b"source@example.invalid" in msg
@@ -215,7 +215,7 @@ def exercise(root,port):
             assert not auth
             enable_tls=True
             secure_trace=invocation([*cmd,*secure],"expiry")
-            assert invoke(secure,1,smtp=True)==b"Session unavailable\n"
+            assert invoke(secure,1,smtp=True)==b"expired\n"
             reject=True
             assert invoke(secure,1,smtp=True)==b"Automation failed\n"
             reject=False
@@ -255,7 +255,7 @@ def exercise(root,port):
             script.chmod(0o700)
             script.write_text("#!/bin/sh\nprintf once >> "+str(marker)+"\n")
             implicit=[*flags[:4],"--smtp-password","-","--smtp-username","fixture@example.invalid"]
-            assert invoke(implicit,1,smtp=True)==b"Session unavailable\n"
+            assert invoke(implicit,1,smtp=True)==b"expired\n"
             assert auth==[True]*3 and len(messages)==4 and mail_secret.encode() not in messages[3]
             assert b"From: iCloud Photos Downloader <fixture@example.invalid>" in messages[3]
             assert b"To: fixture@example.invalid" in messages[3]
@@ -303,6 +303,9 @@ def watch(root,owner,canary,select):
     once(["-u","bob"],2)
     once(["-u","bob","-d",str(mirror),"--cookie-directory",str(lease)],2)
     once(["-u","alice","-d",str(other),"--cookie-directory",str(lease)],2)
+    select("watch-unavailable")
+    assert once(["--no-progress-bar","--log-level","error"],1)==b"unavailable\n"
+    assert not list(mirror.iterdir())
     select("pair-retry")
     with subprocess.Popen(cmd+more+["--webui-api","--watch-with-interval","1"],stdin=subprocess.DEVNULL,
                           stdout=subprocess.PIPE,stderr=subprocess.PIPE) as pair:
