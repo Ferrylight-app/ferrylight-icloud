@@ -89,3 +89,7 @@ let page = r#"{"status":200,"zone":"mine","records":[]}"#;
 assert_eq!(scan.apply("local-profile", page, || false), Ok(None));
 assert!(scan.snapshot("local-profile").unwrap().is_empty());
 ~~~
+
+[Replay a library](docs/replay.md) to apply token-bound changes and verify a scripted download.
+This separate offline CLI can export one verified file into an explicitly supplied private directory.
+The MCP server exposes neither replay nor filesystem operations.

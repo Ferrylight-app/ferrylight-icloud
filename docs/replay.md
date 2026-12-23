@@ -1,0 +1,57 @@
+# Replay a library offline
+
+Build with `cargo build --locked`. The replay binary takes one JSON document up to 4 MiB on stdin.
+Try the [two-zone example](../fixtures/library.json) from a checkout.
+
+~~~sh
+bin=target/debug/ferrylight-replay
+"$bin" --list-libraries < fixtures/library.json
+"$bin" --library SharedSync-test < fixtures/library.json
+"$bin" --library SharedSync-test --id a --size original --dry-run < fixtures/library.json
+"$bin" --library SharedSync-test --id a < fixtures/library.json
+out=$(mktemp -d)
+"$bin" --library SharedSync-test --id a --directory "$out" --name sample.bin < fixtures/library.json
+~~~
+
+The example lists both libraries, applies two pages and a deletion, then selects the remaining asset.
+The first response supplies one byte. A range reply supplies the other two. The last command creates a file containing `abc`.
+Output is JSON. A failure returns status 1 and a fixed diagnostic on stderr. No credentials, real service, URLs or MCP access are involved.
+
+## Normalized contract
+
+* `libraries` holds objects with a unique nonblank `zone`, boolean `indexed` and array `pages`.
+  Listing bypasses indexing. The default zone is PrimarySync. A selected unready zone fails with Indexing.
+  The caller chooses one account per document. Use distinct Catalog instances for separate accounts.
+* Each page has integer HTTP `status`, matching `zone`, `base`, `cursor`, `next`, `token` and ordered `changes`.
+  Null or absent means no token or cursor. Start with null base and cursor. A nonterminal page sets next only.
+  Continue with the same base and the exact next cursor. A terminal page sets a fresh token only.
+  Use this token as base for the next transaction. Strings are nonblank, control-free and at most 256 UTF-8 bytes.
+  Repeated cursors within a transaction, stale tokens and incomplete transactions reject the entire refresh.
+  HTTP 410 requires a fresh catalog. 401/421 expire, 429/5xx retry, other unsuccessful statuses deny.
+  The library caps each call at 4096 pages and the catalog lifetime at 64 MiB of normalized committed pages.
+* A change replaces a whole item by `id`. A boolean `deleted` set to true removes it.
+  The last change for each ID wins. Listing returns sorted IDs. Other changes require `kind` (image or video),
+  `asset` and `master` field maps. Each selected resource contains `value.size` and `value.sha256` (64 hex digits).
+  Asset values win over master values. Missing sizes fail explicitly.
+* `--id` selects one item. `--size` defaults to original. Images also support alternative, adjusted, medium, thumb,
+  live-original, live-adjusted, live-medium and live-thumb. Videos support original, medium and thumb.
+  Live adjusted selects the asset medium video when present and otherwise the original companion.
+  `--dry-run` returns the planned size without consuming the transport.
+* `responses` supplies scripted replies with `status`, byte `offset`, `total` and UTF-8 `body`.
+  Rust callers can inject arbitrary bytes and a partial buffer via transfer::download.
+  A 206 must match the next byte. A 200 restarts at zero. No redirects. Maximum 64 replies and 16 MiB per file.
+  A matching size and SHA-256 are required before publication. This proves consistency with the manifest.
+  Authenticate the manifest separately. The CLI keeps partial bytes only for the current process.
+* Output requires both `--directory` and `--name`. Supply a private, existing, stable directory with trusted ancestors.
+  Use a single ASCII filename of 1–120 letters, digits, underscores, hyphens or dots, without leading or trailing dots
+  or Windows device stems. The publisher uses exclusive temporary creation, file sync and a no-replace hard link.
+  Use a filesystem supporting hard links. A crash can leave a hidden part file. Inspect it before retrying.
+  Concurrent hostile directory mutation and crash recovery of directory metadata are outside this preview.
+
+## Reference check
+
+From a separate [icloudpd 1.36.2 checkout](https://github.com/icloud-photos-downloader/icloud_photos_downloader/tree/7c6eb78437be996e15adb8716e23d187387dc518)
+install its pinned dependencies in an isolated Python environment. In this repository run
+`PYTHONPATH=/path/to/icloudpd/src python tests/reference.py target/debug/ferrylight-replay`.
+The comparison covers 54 image, RAW and video version selections, including asset overrides and missing sizes.
+It does not check network traffic, actual media bytes, filename policies or full CLI compatibility.

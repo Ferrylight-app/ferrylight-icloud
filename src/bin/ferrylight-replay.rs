@@ -1,0 +1,117 @@
+//! Offline test transport over one bounded stdin document. Never opens URLs.
+use ferrylight_icloud::{
+    library::{libraries, Catalog, Error},
+    transfer::{download, publish, Reply},
+};
+use serde_json::{json, Value};
+use std::{
+    collections::BTreeMap,
+    io::{self, Read},
+    path::Path,
+    process::ExitCode,
+};
+
+fn number(v: &Value) -> Result<usize, Error> {
+    v.as_u64()
+        .and_then(|v| v.try_into().ok())
+        .ok_or(Error::Invalid)
+}
+
+fn run() -> Result<Value, Error> {
+    let mut flags = BTreeMap::new();
+    let mut args = std::env::args_os().skip(1);
+    while let Some(key) = args.next() {
+        let key = key.into_string().map_err(|_| Error::Invalid)?;
+        let value = match key.as_str() {
+            "--list-libraries" | "--dry-run" => String::new(),
+            "--library" | "--size" | "--id" | "--directory" | "--name" => args
+                .next()
+                .and_then(|s| s.into_string().ok())
+                .filter(|s| !s.is_empty() && !s.starts_with('-'))
+                .ok_or(Error::Invalid)?,
+            _ => return Err(Error::Invalid),
+        };
+        if flags.insert(key, value).is_some() {
+            return Err(Error::Invalid);
+        }
+    }
+    let get = |key: &str| flags.get(key).map(String::as_str);
+    if (get("--list-libraries").is_some() && flags.len() != 1)
+        || (get("--directory").is_some() != get("--name").is_some())
+        || (get("--id").is_none()
+            && ["--directory", "--dry-run", "--size"]
+                .iter()
+                .any(|k| get(k).is_some()))
+    {
+        return Err(Error::Invalid);
+    }
+    const LIMIT: u64 = 4 * 1024 * 1024;
+    let mut bytes = Vec::new();
+    if io::stdin()
+        .take(LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| Error::Io)? as u64
+        > LIMIT
+    {
+        return Err(Error::Limit);
+    }
+    let input: Value = serde_json::from_slice(&bytes).map_err(|_| Error::Invalid)?;
+    let zones = libraries(&input)?;
+    if get("--list-libraries").is_some() {
+        return Ok(json!(zones.keys().collect::<Vec<_>>()));
+    }
+    let zone = get("--library").unwrap_or("PrimarySync");
+    let lib = zones.get(zone).ok_or(Error::Missing)?;
+    if !lib["indexed"].as_bool().ok_or(Error::Invalid)? {
+        return Err(Error::Indexing);
+    }
+    let mut catalog = Catalog::new("local", zone)?;
+    catalog.refresh(
+        "local",
+        lib["pages"].as_array().ok_or(Error::Invalid)?,
+        || false,
+    )?;
+    let Some(id) = get("--id") else {
+        return Ok(json!(catalog.ids().collect::<Vec<_>>()));
+    };
+    let resource = catalog.resource(id, get("--size").unwrap_or("original"))?;
+    if get("--dry-run").is_some() {
+        return Ok(json!({"planned":resource.size}));
+    }
+    let mut replies = input["responses"].as_array().ok_or(Error::Invalid)?.iter();
+    let data = download(
+        &resource,
+        Vec::new(),
+        |_| {
+            let r = replies.next().ok_or(Error::Retry)?;
+            Ok(Reply {
+                status: r["status"].as_u64().ok_or(Error::Invalid)?,
+                offset: number(&r["offset"])?,
+                total: number(&r["total"])?,
+                bytes: r["body"]
+                    .as_str()
+                    .ok_or(Error::Invalid)?
+                    .as_bytes()
+                    .to_vec(),
+            })
+        },
+        || false,
+    )?;
+    if let (Some(root), Some(name)) = (get("--directory"), get("--name")) {
+        publish(Path::new(root), name, &resource, &data)?;
+    }
+    Ok(json!({"verified":data.len()}))
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(result) => {
+            println!("{result}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("{error:?}");
+            ExitCode::FAILURE
+        }
+    }
+}

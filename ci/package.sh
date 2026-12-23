@@ -23,3 +23,5 @@ python3 tests/mcp.py "$bin/ferrylight-mcp"
 python3 -I tests/sdk.py "$bin/ferrylight-mcp"
 echo '{"status":200,"zone":"mine","records":[]}' | "$bin/ferrylight-page" | grep -Fx '{"items":[],"next":null}'
 if echo '{' | "$bin/ferrylight-page"; then exit 1; fi
+"$bin/ferrylight-replay" --library SharedSync-test --id a --directory "$temp" --name sample.bin < fixtures/library.json
+printf abc | cmp - "$temp/sample.bin"

@@ -5,7 +5,7 @@ is a protocol reference for the asset/master relationship and paired media field
 This repository contains an independent Rust implementation and synthetic records.
 No Python client or third-party backup program is bundled.
 
-The only direct dependency is [serde_json](https://github.com/serde-rs/json), dual licensed MIT or Apache-2.0.
+Direct dependencies include [sha2](https://crates.io/crates/sha2) and [serde_json](https://github.com/serde-rs/json), dual licensed MIT or Apache-2.0.
 See [all locked packages](DEPENDENCIES.md) for versions, license expressions and links to their sources.
 The project license applies to original files. Keep upstream terms and notices when redistributing dependencies,
 including the Unicode license for unicode-ident where applicable.

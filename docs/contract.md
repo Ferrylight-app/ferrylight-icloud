@@ -57,3 +57,12 @@ five independent processes per implementation. Freeze median metrics from a revi
 Repeat any greater than 10% increase in latency or memory or decrease in throughput in a second batch.
 A confirmed regression or absent comparable measurements blocks release. Measure native projection,
 binding-only echo and end-to-end parsing separately. Never test against live accounts.
+
+## Partial offline evidence
+
+The following checks exercise normalized input only. These groups remain pending for full client parity.
+
+* zones, crawl, delta, isolation and variants use tests/library.rs and tests/replay.rs.
+* variants also use tests/reference.py against the pinned upstream, described in [replay](replay.md).
+* download, paths, integrity, resources and redirects use tests/transfer.rs and the installed CLI in ci/package.sh.
+* cancellation and redaction use tests/scan.rs and tests/replay.rs.
