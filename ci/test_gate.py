@@ -582,6 +582,34 @@ class Evidence(unittest.TestCase):
         with self.assertRaises(ValueError):
             gate.compare.metrics(row,5)
 
+    def test_balanced_process_order(self):
+        names = gate.compare.ORDER
+        runs = [gate.compare.order(i) for i in range(len(names))]
+        for row in runs:
+            self.assertCountEqual(row, names)
+        for column in zip(*runs, strict=True):
+            self.assertCountEqual(column, names)
+        self.assertCountEqual(
+            [pair for row in runs for pair in zip(row, row[1:])],
+            [(a, b) for a in names for b in names if a != b])
+
+    @unittest.skipUnless(os.path.exists("/proc/self/status"), "Linux timing sandbox")
+    def test_offline_exec(self):
+        # Exercise a separate interpreter after exec. Never connect to a destination.
+        import sys
+        command = """import errno, socket
+for family in (socket.AF_INET, socket.AF_INET6, socket.AF_UNIX):
+    try:
+        socket.socket(family)
+    except PermissionError as exc:
+        assert exc.errno == errno.EPERM
+    else:
+        raise SystemExit(1)
+"""
+        launcher = ("import sys, os, offline_timing; offline_timing.restrict(); "
+                    "os.execv(sys.executable, [sys.executable, '-c', sys.argv[1]])")
+        subprocess.run([sys.executable, "-B", "-c", launcher, command], cwd="ci", check=True)
+
     def test_cross_noise_and_trace(self):
         runs=[[dict(name=name,metrics=[1]*5) for name in gate.compare.ORDER] for _ in range(6)]
         self.assertEqual(gate.compare.instability(runs),[])

@@ -32,8 +32,9 @@ def controls(factor=1):
 
 
 def order(i):
-    keys = ORDER[i:] + ORDER[:i]
-    return keys if i % 2 == 0 else keys[::-1]
+    # Balanced Latin square. Every implementation occupies every slot once
+    # and follows each of the other implementations exactly once.
+    return [ORDER[(i + offset) % 6] for offset in (0, 1, -1, 2, -2, 3)]
 
 
 def metrics(row,factor=1):

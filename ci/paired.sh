@@ -33,7 +33,7 @@ case ${1:-all} in
     tail -1 target/timers/revisions.txt | sha256sum -c -
     cp target/timers/revisions.txt target/
     chmod 700 target/timers/{base,candidate}
-    PYTHONPATH=$PWD/ci python3 -B tests/paired.py target/timers/base target/timers/candidate target/paired.json
+    PYTHONPATH=$PWD/ci python3 -B ci/offline_timing.py tests/paired.py target/timers/base target/timers/candidate target/paired.json
     ;;
   *) exit 2 ;;
 esac

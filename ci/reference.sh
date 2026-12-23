@@ -10,7 +10,7 @@ python3 -m venv "$dir/venv"
 source "$dir/venv/bin/activate"
 python -m pip install --only-binary=:all: --no-deps -r tests/reference.lock
 export PYTHONPATH="$dir/upstream/src"
-if [[ ${1:-} == compare ]]; then python -B ci/compare.py; exit 0; fi
+if [[ ${1:-} == compare ]]; then python -B ci/offline_timing.py ci/compare.py; exit 0; fi
 test "$(git -C "$dir/upstream" rev-parse HEAD)" = "$ref"
 export TZ=UTC
 started=$(date +%s)

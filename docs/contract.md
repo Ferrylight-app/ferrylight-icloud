@@ -375,3 +375,53 @@ remain mandatory. The frontend compares missing values to the pinned parser,
 redacts unknown operands and preserves backend exit status. Repeated read
 filters are idempotent within a profile. Duplicate owners and nested output
 roots remain prohibited even if the reference would continue.
+
+### Isolated measurement protocol
+
+Before measurement use a fresh Linux x86_64 checkout on an offline host with
+Python 3.12, libseccomp2, Git and JDK 17. Stage the verified timers and bindings
+artifacts from the same commit and workflow attempt under target/timers and
+target/comparison respectively. Verify their ZIP digests against the workflow
+artifact metadata before extraction. Verify both SHA256SUMS manifests, both
+revisions, and the matching locked Python environment before disconnecting.
+Use a clean checkout of the reference revision in tests/performance.py with
+dependencies installed from tests/reference.lock. Keep the CPU and its SMT
+siblings free of other workloads. A taskset mask alone does not reserve a core.
+
+From the project root, activate that Python environment and set REF to the
+reference checkout. Set CPU to the reserved logical CPU. Use an empty target/cross
+and no prior paired.json. Run once, retaining files on failure.
+
+```bash
+set -eu
+(cd target/timers && sha256sum -c SHA256SUMS)
+(cd target/comparison && sha256sum -c SHA256SUMS)
+test "$(cat target/comparison/REVISION)" = "$(git rev-parse HEAD)"
+test "$(git -C "$REF" rev-parse HEAD)" = 7c6eb78437be996e15adb8716e23d187387dc518
+test -z "$(git -C "$REF" status --porcelain)"
+test ! -e target/paired.json
+mkdir target/cross
+install -m 700 target/timers/candidate target/comparison/
+paired_status=0
+taskset -c "$CPU" bash ci/paired.sh measure || paired_status=$?
+PYTHONPATH="$REF/src" taskset -c "$CPU" python -B ci/offline_timing.py ci/compare.py
+echo "paired exit $paired_status"
+exit "$paired_status"
+```
+
+The timing launcher blocks socket creation, connection and io_uring in the
+measurement processes and descendants. It assumes trusted inputs and no inherited
+network descriptors. CI fetches dependencies before isolation. A local run is
+diagnostic only. Save the raw JSON, stdout, stderr, statuses, Java and Python
+versions and host configuration. Exit 2 from paired after complete sampling means
+inconclusive. Cross collection can exit successfully with unstable results.
+Require both stable_cross and paired from the release gate.
+
+Each of the six runtime processes per row now takes every launch slot once across
+six rows. Each ordered pair of distinct implementations occurs once in adjacent
+slots. Previously the alternating reversed rotations gave each implementation
+only three distinct slots. Apply the balanced order independently to the
+100+1000 and 500+5000 cohorts. Keep both, including all outliers. The gate uses
+the original fixed digests, nearest-rank percentiles and 10% limit. Diagnostic
+GC, scheduling and compiler treatments remain separate. Do not combine old
+and new schedules into a single series.
