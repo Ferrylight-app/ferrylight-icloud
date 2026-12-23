@@ -93,6 +93,9 @@ pub(super) fn account(args: &[String]) -> Result<(), Error> {
     }
     let mut client = Client::restore(owner, ca, Cancellation::observing(&STOP))?;
     match args {
+        [op] if op == "renew" => client.renew()?,
+        [op] if op == "quota" => println!("{}", client.quota()?),
+        [op, zone] if op == "people" => println!("{}", client.people(zone)?),
         [op] if op == "logout" => client.revoke()?,
         [op] if op == "status" => println!("{}", serde_json::json!(client.libraries()?)),
         [op, zone] if op == "albums" => {

@@ -73,6 +73,8 @@ def inventory():
     options = Path("docs/options.md").read_text().splitlines()[7:]
     require(len(rows) == len(REQUIRE) == 35 and len(options) == 66 and set(GAPS) <= set(REQUIRE))
     require(set(r[0] for r in rows) == set(REQUIRE))
+    surfaces = [line.split("|")[1].strip() for line in Path("docs/delivery.md").read_text().splitlines() if line.startswith("| ")][1:]
+    require(sorted(surfaces)==sorted(REQUIRE))
     for group, _, _, _, _, local, remaining in rows:
         paths = re.findall(r"\]\(\.\./([a-z0-9_./-]+)\)", local)
         require(paths and remaining and REQUIRE[group].split())

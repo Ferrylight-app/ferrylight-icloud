@@ -2,7 +2,8 @@
 
 This experimental client reads a normalized HTTP API. The host supplies the gateway, credentials and account mapping.
 An Apple service URL, iCloud cookie or Apple password cannot be used with this API. There is no direct Apple
-authentication, challenge, CloudKit adapter, remote logout, upload or delete operation. MCP cannot invoke this client.
+authentication, challenge or delete operation. The [gateway account extension](gateway-account.md)
+adds gateway login, renewal, quota, classified people, writes and remote logout. MCP cannot invoke this client.
 
 ## Run locally
 
@@ -15,7 +16,7 @@ python3 tests/network.py target/debug/ferrylight-fetch
 cargo test --locked --test client
 ~~~
 
-For HTTPS the CLI requires a preprovisioned Linux Secret Service item with application=ferrylight-fetch and profile
+For HTTPS the CLI requires a gateway-created or preprovisioned Linux Secret Service item with application=ferrylight-fetch and profile
 equal to the lowercase owner alias. It uses /usr/bin/secret-tool with no file fallback. See [session isolation](cloud.md).
 Only the explicit --allow-loopback test mode accepts --session. It requires a regular file
 of at most 4096 bytes with no group or world permissions and a single hard link. It obtains an exclusive advisory

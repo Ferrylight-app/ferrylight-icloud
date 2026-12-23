@@ -23,12 +23,14 @@ owner = "p" + secrets.token_hex(7)
 password = secrets.token_hex(19)
 code = str(secrets.randbelow(900000) + 100000)
 token = secrets.token_hex(23)
+rotation = secrets.token_hex(23)
+person = secrets.token_hex(10)
 challenge = secrets.token_hex(16)
 zone = "PrimarySync"
 asset, album = secrets.token_hex(8), secrets.token_hex(8)
 content = secrets.token_bytes(137441)
 title = "Travel " + secrets.token_hex(3)
-state = dict(valid=False, name=None, members=[], uploaded=False, rev=1, mode="", issued=False, favorite=False)
+state = dict(bearer=token,valid=False, name=None, members=[], uploaded=False, rev=1, mode="", issued=False, favorite=False)
 buffer = bytearray()
 offsets = []
 started = threading.Event()
@@ -48,16 +50,26 @@ class Provider(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def authorized(self):
-        return state["valid"] and self.headers.get("Authorization") == "Bearer " + token
+        return state["valid"] and self.headers.get("Authorization") == "Bearer " + state["bearer"]
 
     def do_GET(self):
         gets.append(self.path.partition("?")[0])
         if not self.authorized():
             return self.send(401)
+        if self.path == "/account":
+            if state["mode"] == "malformed":
+                return self.send(status=200,capacity=100,used=30,participants=[person,person])
+            if state["mode"] == "leak":
+                return self.send(status=200,capacity=100,used=30,participants=[state["bearer"]])
+            return self.send(status=200,capacity=100,used=30,participants=[person])
         if self.path == "/libraries":
             return self.send(libraries=[dict(zone=zone, indexed=True)])
         if self.path.startswith("/pages?zone=" + zone):
             rows = [dict(id=asset, kind="image", asset=dict(isFavorite=dict(value=int(state["favorite"]))), master={})] if state["uploaded"] else []
+            if rows:
+                rows[0]["groups"] = [dict(kind="person",id=person)]
+                rows.append(dict(id="hidden",kind="image",asset=dict(isHidden=dict(value=1)),master={},
+                                 groups=[dict(kind="person",id=person)]))
             albums = [] if not state["name"] else [dict(id=album, name=state["name"], kind="album", members=state["members"])]
             base = self.path.partition("&base=")[2] or None
             if base:
@@ -95,6 +107,11 @@ class Provider(BaseHTTPRequestHandler):
             return self.send(token=token, expires=int(time.time()) + (-1 if state["mode"] == "expired" else 300))
         if not self.authorized():
             return self.send(401)
+        if self.path == "/session/renew":
+            if state["mode"] == "deny":
+                return self.send(403)
+            state["bearer"] = rotation
+            return self.send(token=rotation, expires=int(time.time())+600)
         if self.path == "/session/logout":
             state["valid"] = False
             return self.send(revoked=True)
@@ -156,7 +173,7 @@ with tempfile.TemporaryDirectory() as work, ThreadingHTTPServer(("127.0.0.1",0),
     login = ["login",f"https://localhost:{server.server_port}","127.0.0.1"]
     def run(*args, data="", status=0):
         p = subprocess.run(cmd+list(args),cwd=root,input=data,text=True,capture_output=True,timeout=14)
-        assert not any(s in p.stdout+p.stderr for s in (password,code,challenge,token))
+        assert not any(s in p.stdout+p.stderr for s in (password,code,challenge,token,rotation))
         assert p.returncode == status, (args[0],p.returncode)
         results.append([args[0],p.returncode])
         return p.stdout
@@ -185,11 +202,21 @@ with tempfile.TemporaryDirectory() as work, ThreadingHTTPServer(("127.0.0.1",0),
         results.append(["terminal",p.returncode])
         while select.select([master],[],[],0)[0]:
             transcript += os.read(master,1024)
-        assert not any(v.encode() in transcript for v in (password,code,challenge,token))
+        assert not any(v.encode() in transcript for v in (password,code,challenge,token,rotation))
     finally:
         os.close(slave)
         os.close(master)
     assert state["valid"] and zone in run("status")
+    state["mode"] = "deny"
+    run("renew",status=1)
+    state["mode"] = ""
+    run("renew")
+    assert state["bearer"] == rotation
+    for mode in ("malformed","leak"):
+        state["mode"] = mode
+        run("quota",status=1)
+    state["mode"] = ""
+    assert json.loads(run("quota")) == dict(capacity=100,used=30,available=70,participants=[person])
     file = root/"photo.jpg"
     file.write_bytes(content)
     (root/"link.jpg").symlink_to(file)
@@ -222,6 +249,8 @@ with tempfile.TemporaryDirectory() as work, ThreadingHTTPServer(("127.0.0.1",0),
     run("favorite",zone,"4",asset,"false",status=1)
     assert state["favorite"] and requests.count("/assets/modify") == 1
     assert json.loads(run("snapshot",zone))["token"] == "5"
+    people = json.loads(run("people",zone))
+    assert people == [dict(kind="person",id=person,members=[asset],cover=asset)]
     run("logout")
     assert not state["valid"] and requests.count("/session/logout") == 1
     run("status",status=1)

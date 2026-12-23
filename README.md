@@ -2,7 +2,7 @@
 
 **Preview only.** The installed product does not implement the full Ferrylight
 or icloudpd contract. Recorded mobile outputs, stubbed engines and protocol
-fixtures are regression evidence only. Direct Apple login, renewal and writes
+fixtures are regression evidence only. See the [35-group delivery audit](docs/delivery.md). Direct Apple login, renewal and writes
 remain unavailable.
 
 A Rust library and CLI for normalized photo records.

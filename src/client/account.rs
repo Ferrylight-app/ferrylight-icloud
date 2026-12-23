@@ -104,6 +104,15 @@ impl Client<Vault> {
             false,
         )?;
         let token = reply["token"].as_str().ok_or(Error::Invalid)?;
+        if token == password || token == challenge {
+            return Err(Error::Denied);
+        }
+        client.accept_token(&reply)?;
+        Ok(client)
+    }
+
+    fn accept_token(&mut self, reply: &Value) -> Result<(), Error> {
+        let token = reply["token"].as_str().ok_or(Error::Invalid)?;
         let expires = reply["expires"].as_u64().ok_or(Error::Invalid)?;
         let at = now()?;
         if !(16..=2048).contains(&token.len())
@@ -112,20 +121,24 @@ impl Client<Vault> {
                 .all(|c| c.is_ascii_alphanumeric() || b"._~-+/=".contains(&c))
             || expires <= at
             || expires - at > 86400
-            || token == password
-            || token == challenge
         {
             return Err(Error::Denied);
         }
-        client.check()?;
-        let s = client.session.as_mut().ok_or(Error::Expired)?;
+        self.check()?;
+        let s = self.session.as_mut().ok_or(Error::Expired)?;
         s.token = token.into();
         s.expires = expires;
-        if let Err(e) = client.store.save_gateway(s) {
-            let _ = client.gateway_post("/session/logout", json!({}), true);
+        if let Err(e) = self.store.save_gateway(s) {
+            let _ = self.gateway_post("/session/logout", json!({}), true);
             return Err(e);
         }
-        Ok(client)
+        Ok(())
+    }
+
+    /// Request explicit rotation. An ambiguous failure is never replayed automatically.
+    pub fn renew(&mut self) -> Result<(), Error> {
+        let reply = self.gateway_post("/session/renew", json!({}), true)?;
+        self.accept_token(&reply)
     }
 
     /// Restore the exclusive Secret Service lease. Validate the server via libraries before use.
@@ -182,6 +195,26 @@ impl<S: Store> Client<S> {
             return Err(Error::Denied);
         }
         Ok(())
+    }
+
+    /// Verified account quota and participant IDs from the active provider.
+    pub fn quota(&mut self) -> Result<Value, Error> {
+        let input = self.json("/account")?;
+        let account = library::Account::read(&self.owner, &input)?;
+        Ok(
+            json!({"capacity":account.capacity(),"used":account.used(),"available":account.available(),
+                  "participants":account.participants().collect::<Vec<_>>()}),
+        )
+    }
+
+    /// Visible, already classified person groups. Does not perform face recognition.
+    pub fn people(&mut self, zone: &str) -> Result<Value, Error> {
+        let catalog = self.read(zone)?;
+        Ok(json!(catalog
+            .groups()?
+            .into_iter()
+            .filter(|group| group.kind == "person")
+            .collect::<Vec<_>>()))
     }
 
     /// Upload original and optional companion using the existing resumable transaction.

@@ -991,7 +991,7 @@ fn main() -> ExitCode {
     }
     if args.first().is_some_and(|s| s == "account") {
         if args.len() == 2 && args[1] == "--help" {
-            println!("account PROFILE [--local-ca FILE] login HTTPS_ORIGIN IPV4 | status | logout | albums ZONE | snapshot ZONE | upload ZONE DIR FILE [COMPANION] | create ZONE BASE TITLE | add ZONE BASE ALBUM ASSET | favorite ZONE BASE ASSET true|false");
+            println!("account PROFILE [--local-ca FILE] login HTTPS_ORIGIN IPV4 | status | renew | quota | people ZONE | logout | albums ZONE | snapshot ZONE | upload ZONE DIR FILE [COMPANION] | create ZONE BASE TITLE | add ZONE BASE ALBUM ASSET | favorite ZONE BASE ASSET true|false");
             return ExitCode::SUCCESS;
         }
         return match install_handlers().and_then(|_| account::account(&args[1..])) {

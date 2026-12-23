@@ -106,7 +106,8 @@ The following checks exercise normalized input only. The table above and the per
 ## Admission protocol
 
 [Requirements and outstanding tests](../ci/contracts.py) bind every row to named harness cases.
-A row marked run report needs fresh evidence on every run. Pending rows require additional validators.
+Every row requires fresh regression evidence. See [the installed paths and outstanding
+product checks](delivery.md) before interpreting any result.
 [The gate](../ci/gate.py) independently hashes the raw files, extracts exact harness and installed
 test results, validates package contents against checkout and recomputes all paired metrics and budgets.
 It compares each envelope against a separate job output and checks the producer result, repository,

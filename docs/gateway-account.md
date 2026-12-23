@@ -21,6 +21,9 @@ D-Bus session, unique alias, trusted helper PATH and synthetic inputs locally.
 ```sh
 ferrylight-fetch account PROFILE login HTTPS_ORIGIN IPV4
 ferrylight-fetch account PROFILE status
+ferrylight-fetch account PROFILE renew
+ferrylight-fetch account PROFILE quota
+ferrylight-fetch account PROFILE people ZONE
 ferrylight-fetch account PROFILE upload ZONE PRIVATE_DIR ORIGINAL [COMPANION]
 ferrylight-fetch account PROFILE snapshot ZONE
 ferrylight-fetch account PROFILE create ZONE BASE TITLE
@@ -51,7 +54,11 @@ transport. Requests carry JSON and owner. Successful responses require HTTP
 * POST /session/start accepts the gateway password and returns a challenge.
   POST /session/verify consumes the challenge and six-digit code. It returns
   a token and Unix expiry within 24 hours. Neither request retries implicitly.
-  POST /session/logout returns revoked=true.
+  POST /session/renew rotates an active token. A failed or ambiguous rotation
+  can require another login. POST /session/logout returns revoked=true.
+* Client::quota reads GET /account with status, capacity, used and participant
+  IDs. Client::people reads visible person groups from the zone catalog.
+  The provider supplies classifications. No face inference runs locally.
 * Client::upload uses [the upload transaction](../src/upload.rs). Supply one
   or two parts, each 1 byte to 16 MiB. The CLI reads simple names from a
   private directory. POST /uploads/reserve returns offsets or complete.

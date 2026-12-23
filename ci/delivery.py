@@ -5,8 +5,9 @@ import re
 
 # An operation on a normalized gateway cannot stand in for direct provider behavior.
 REQUIRED = {
-    "gateway": "login challenge restore logout upload albums mutation delta",
-    "direct": "login challenge restore renewal logout upload albums mutation delta trash restore_deleted",
+    "gateway": "login challenge restore renewal logout account people upload albums mutation delta",
+    "direct": "login challenge restore renewal logout account people upload albums mutation delta trash restore_deleted retention cleanup",
+    "integration": "android_cloud_uniffi",
     "commands": "mobile_cli options automation",
 }
 
@@ -24,18 +25,18 @@ def gateway(row, revision, archive):
     require(row["source"] == row["original"] == row["received"])
     require(row["revoked"] is True and row["favorite"] is True and type(row["members"]) is int and row["members"]==1)
     require(row["revisionNumber"]==5 and row["offsets"]==[0,65536,131072])
-    require(row["get"]==["/libraries"]+["/pages"]*7)
+    require(row["get"]==["/libraries"]+["/account"]*3+["/pages"]*8)
     start, verify = "/session/start","/session/verify"
     reserve, append = "/uploads/reserve","/uploads/append"
     require(row["post"]==[start,start,verify,start,verify,start,start,verify,start,start,verify,
-                          reserve,reserve,reserve,append,append,reserve,append,append,"/uploads/commit",
+                          "/session/renew","/session/renew",reserve,reserve,reserve,append,append,reserve,append,append,"/uploads/commit",
                           "/uploads/lookup",reserve]+["/albums/modify"]*4+["/assets/modify","/session/logout"])
     plan = ("login:1 login:1 status:1 login:1 status:1 login:1 login:1 status:1 login:130 terminal:0 status:0 "
-            "upload:1 upload:1 cancel:130 upload:1 upload:0 upload:0 create:1 create:0 add:0 add:1 albums:0 "
-            "favorite:0 favorite:1 snapshot:0 logout:0 status:1")
+            "renew:1 renew:0 quota:1 quota:1 quota:0 upload:1 upload:1 cancel:130 upload:1 upload:0 upload:0 create:1 create:0 add:0 add:1 albums:0 "
+            "favorite:0 favorite:1 snapshot:0 people:0 logout:0 status:1")
     require(all(type(code) is int for _,code in row["exits"]))
     require(row["exits"]==[[name,int(code)] for name,code in (step.split(":") for step in plan.split())])
-    return {"gateway."+k for k in "login challenge restore logout upload albums mutation delta".split()}
+    return {"gateway."+k for k in "login challenge restore renewal logout account people upload albums mutation delta".split()}
 
 
 def missing(observed):
