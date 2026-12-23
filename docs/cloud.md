@@ -68,3 +68,11 @@ Run ferrylight-cloud --help to inspect options. With a provisioned synthetic pro
   Reject bracket patterns, unsupported encodings and missing names when required. Names are never printed.
   --skip-live-photos drops the companion indication. No media bytes are fetched.
 * Status 0 indicates success, 1 a runtime error, 2 invalid arguments. Unexpected diagnostics are reduced to fixed categories.
+
+## Synthetic edit and reconciliation
+
+Only the loopback test namespace accepts --test-ca PATH --test-favorite ID with -u PROFILE.
+The CLI checks visibility, obtains the current change tag, sends one conditional atomic update,
+checks the zone, record identity and changed tag, then refreshes the snapshot and verifies the
+favorite flag. A missing or ambiguous response fails without retry. Rescan before any further edit.
+The production profile remains read-only. No credentials or test CA are bundled.

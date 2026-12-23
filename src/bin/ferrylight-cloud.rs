@@ -7,6 +7,7 @@ use std::{collections::BTreeMap, process::ExitCode};
 
 const HELP: &str =
     "ferrylight-cloud -u PROFILE [--test-ca PATH] [--list-libraries | --auth-only | --logout]
+[--test-favorite ID with --test-ca only]
 [--library NAME] [--refresh] [--ignore-indexing-state] [--recent N]
 [--exclude-filename PATTERN]... [--skip-screenshots] [--skip-photos | --skip-videos] [--skip-live-photos]
 [--skip-created-before YYYY-MM-DD] [--skip-created-after YYYY-MM-DD]
@@ -70,6 +71,7 @@ fn parse(args: Vec<String>) -> Result<Options, ()> {
         let key = if k == "-u" { "--username" } else { &k };
         let val = match key {
             "--test-ca"
+            | "--test-favorite"
             | "--username"
             | "--library"
             | "--recent"
@@ -111,6 +113,11 @@ fn parse(args: Vec<String>) -> Result<Options, ()> {
         }
     }
     let modes = ["--auth-only", "--logout", "--list-libraries"];
+    if values.contains_key("--test-favorite")
+        && (!values.contains_key("--test-ca") || values.len() != 3 || !excludes.is_empty())
+    {
+        return Err(());
+    }
     if !values.contains_key("--username")
         || (values.contains_key("--skip-photos") && values.contains_key("--skip-videos"))
         || (modes.iter().any(|k| values.contains_key(*k))
@@ -211,6 +218,9 @@ fn run(o: Options) -> Result<(), Error> {
         return Err(Error::Conflict);
     }
     let mut snapshot = cloud.snapshot(zone, has("--ignore-indexing-state"))?;
+    if let Some(id) = o.values.get("--test-favorite") {
+        cloud.test_favorite(&mut snapshot, id)?;
+    }
     if has("--refresh") {
         cloud.refresh(&mut snapshot)?;
     }

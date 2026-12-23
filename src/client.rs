@@ -238,6 +238,7 @@ impl<S: Store> Client<S> {
                             .and_then(|s| s.strip_prefix("/public/"))
                             .ok_or(Error::Denied)?;
                         if key.is_empty()
+                            || key.contains(&self.session.as_ref().ok_or(Error::Expired)?.token)
                             || key.len() > 256
                             || !key
                                 .bytes()
@@ -332,6 +333,19 @@ impl<S: Store> Client<S> {
         let mut bytes = Vec::new();
         let resource = self.resume(catalog, id, version, &mut bytes)?;
         Ok((resource, bytes))
+    }
+
+    /// Non-secret namespace for a private destination, independent of token rotation.
+    pub fn destination_scope(&self, catalog: &Catalog) -> Result<Vec<u8>, Error> {
+        use sha2::{Digest, Sha256};
+        if catalog.account != self.owner {
+            return Err(Error::Scope);
+        }
+        let s = self.session.as_ref().ok_or(Error::Expired)?;
+        Ok(
+            Sha256::digest(serde_json::json!([s.origin, self.owner, catalog.zone]).to_string())
+                .to_vec(),
+        )
     }
 
     /// Key for an untrusted, account-specific partial transfer. Never reuse it for another manifest.

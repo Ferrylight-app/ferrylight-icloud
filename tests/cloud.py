@@ -48,7 +48,25 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Location", "/leak")
             self.end_headers()
             return
-        if op == "zones/list":
+        if mode == "echo":
+            out = {"zones":[{"zoneID":{"zoneName":"synthetic-secret-" + owner}}]}
+        elif op == "records/modify":
+            assert db == "private" and data["zoneID"] == zone and data["atomic"] is True
+            assert data["operations"] == [{"operationType":"update","record":{"recordName":"b","recordType":"CPLAsset",
+                "recordChangeTag":"v1","fields":{"isFavorite":{"type":"INT64","value":1}}}}]
+            if mode == "disconnect":
+                self.close_connection = True
+                return
+            ack = dict(asset("b"), zoneID=zone, recordChangeTag="v2")
+            ack["fields"]["isFavorite"] = {"value":1}
+            if mode == "conflict":
+                ack["serverErrorCode"] = "CONFLICT"
+            if mode == "foreign":
+                ack["zoneID"] = {"zoneName":"SharedSync"}
+            if mode == "mismatch":
+                ack["recordName"] = "a"
+            out = {"records":[] if mode == "partial" else [ack]}
+        elif op == "zones/list":
             assert data == {}
             out = {"zones": [{"zoneID": zone}, {"deleted": True}, {"serverErrorCode": "NOT_FOUND"}]}
         elif op == "changes/zone":
@@ -58,6 +76,8 @@ class Handler(BaseHTTPRequestHandler):
             first = token == "t0"
             assert token in ("t0", "t1")
             changes = [dict(recordType="CPLAsset", recordName="new")] if first else [dict(recordName="a", deleted=True)]
+            if mode == "write" and first:
+                changes[0]["recordName"] = "b"
             answer = dict(zoneID=zone, records=changes, moreComing=first, syncToken="t1" if first else "t2")
             if mode == "stale" and not first:
                 answer = dict(serverErrorCode="CHANGE_TOKEN_EXPIRED")
@@ -70,8 +90,12 @@ class Handler(BaseHTTPRequestHandler):
             assert data["zoneID"] == zone
             key, = data["records"]
             key = key["recordName"]
-            assert key in ("new", "m")
+            assert key in ("new", "m", "b")
             row = asset("new") if key == "new" else master()
+            if key == "b":
+                changed = any(a.endswith("records/modify") for a, _ in calls)
+                row = dict(asset("b"), recordChangeTag="v2" if changed else "v1")
+                row["fields"]["isFavorite"] = {"value":int(changed)}
             out = {"records": [] if mode == "missing" else [row]}
         else:
             assert op == "records/query" and data["zoneID"] == zone
@@ -164,6 +188,19 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         run("--refresh", code=1)
         if mode == "redirect":
             assert len(calls) == 1
+    mode = "echo"
+    run("--list-libraries", code=1)
+    for mode in ("write","conflict","foreign","partial","disconnect","mismatch","unconfirmed"):
+        answer = run("--test-favorite","b",code=0 if mode=="write" else 1)
+        assert sum(a.endswith("records/modify") for a, _ in calls) == 1
+        if mode == "write":
+            assert [(r["id"],r["favorite"]) for r in json.loads(answer)] == [("b", True)]
+    run("--test-favorite","absent",code=1)
+    assert not any(a.endswith("records/modify") for a,_ in calls)
+    run("--test-favorite","b","--refresh",code=2)
+    assert not calls
+    assert subprocess.run([sys.argv[1],"-u",owner,"--test-favorite","b"],capture_output=True,timeout=5).returncode == 2
+    print("PASS loopback conditional favorite, reconciliation and uncertain write refusal")
     mode = "expired"
     run("--list-libraries", code=1)
     mode = "ok"

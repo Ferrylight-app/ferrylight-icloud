@@ -1,22 +1,180 @@
-"""A preview can be checked but cannot be promoted until every contract has evidence."""
+"""Recompute acceptance from the current workflow's anchored producer artifacts."""
+import hashlib
+import json
+import os
 from pathlib import Path
 import re
+import subprocess
 import sys
+import tarfile
 
-rows = [line.split(" | ") for line in Path("docs/contract.md").read_text().splitlines()
-        if " | " in line][1:]
-options = Path("docs/options.md").read_text().splitlines()[7:]
-if len(rows) != 35 or len(options) != 66 or any(len(row) != 7 for row in rows):
-    sys.exit("Review contract inventory counts")
-if len({r[0] for r in rows}) != 35:
-    sys.exit("Duplicate contract")
-for _, _, _, _, evidence, local, remaining in rows:
-    paths = re.findall(r"\]\(\.\./([a-z0-9_./-]+)\)", local)
-    if not paths or not remaining or any(not Path(p).is_file() or ".." in Path(p).parts or Path(p).is_absolute() for p in paths):
-        sys.exit(f"Review evidence: {local}")
-    if evidence != "pending" and not Path(evidence.removeprefix("tested ")).is_file():
-        sys.exit(f"Missing test: {evidence}")
-if "--check" not in sys.argv:
-    pending = [row[0] for row in rows if row[4] == "pending"]
-    print("Missing contracts:", ", ".join(pending), flush=True)
-    sys.exit("Release disabled until differential, security and platform reports are verified")
+from contracts import REQUIRE, GAPS, PACKAGE, REFERENCE
+
+sys.path.insert(0, str(Path("tests").resolve()))
+import paired
+
+BASE = "781d0d9e6de5c9c14fc67b740839247524f35e2a"
+CRATE = "ferrylight-icloud-0.1.0"
+FILES = {
+    "preview": {"rust.log", "package.log", "reference.log", "COMMIT", "SHA256SUMS", CRATE+".crate"},
+    "performance": {"paired.json", "revisions.txt"},
+    "platform": {"platform.log"},
+}
+
+
+def require(condition):
+    if not condition:
+        raise ValueError("invalid or incomplete evidence")
+
+
+def encode(value):
+    return json.dumps(value, sort_keys=True, allow_nan=False, separators=(",", ":")).encode()
+
+
+def unique(items):
+    result = dict(items)
+    require(len(items) == len(result))
+    return result
+
+
+def decode(raw):
+    return json.loads(raw, object_pairs_hook=unique, parse_constant=lambda _: require(False))
+
+
+def digest(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def verify(raw, anchor, identity, job):
+    require(digest(raw) == anchor)
+    report = decode(raw)
+    require(report["identity"] == identity and report["job"] == job)
+    require(encode(report) == raw)
+    return report
+
+
+def coverage(actual, required):
+    require(len(set(actual)) == len(actual))
+    return bool(required) and required.issubset(actual)
+
+
+def inventory():
+    rows = [line.split(" | ") for line in Path("docs/contract.md").read_text().splitlines() if " | " in line][1:]
+    options = Path("docs/options.md").read_text().splitlines()[7:]
+    require(len(rows) == len(REQUIRE) == 35 and len(options) == 66 and set(GAPS) <= set(REQUIRE))
+    require(set(r[0] for r in rows) == set(REQUIRE))
+    for group, _, _, _, _, local, remaining in rows:
+        paths = re.findall(r"\]\(\.\./([a-z0-9_./-]+)\)", local)
+        require(paths and remaining and REQUIRE[group].split())
+        require(all(Path(p).is_file() and ".." not in Path(p).parts and not Path(p).is_absolute() for p in paths))
+
+
+def archive(root, sha):
+    name = CRATE + ".crate"
+    require((root/"COMMIT").read_bytes() == (sha+"\n").encode())
+    sums = "".join(f"{digest((root/p).read_bytes())}  {p}\n" for p in ("COMMIT", name))
+    require((root/"SHA256SUMS").read_text() == sums)
+    with tarfile.open(root/name, "r:gz") as tar:
+        seen = set()
+        size = 0
+        for item in tar:
+            size += item.size
+            require(item.isfile() and item.name.startswith(CRATE+"/") and ".." not in Path(item.name).parts)
+            require(item.name not in seen and size < 16*1024*1024)
+            seen.add(item.name)
+            path = item.name[len(CRATE)+1:]
+            content = tar.extractfile(item).read()
+            if path == ".cargo_vcs_info.json":
+                require(decode(content)["git"] == {"sha1": sha})
+            elif path != "Cargo.toml":
+                source = "Cargo.toml" if path == "Cargo.toml.orig" else path
+                require(not Path(source).is_absolute() and Path(source).read_bytes() == content)
+        expected = {"Cargo.lock", "Cargo.toml", "Cargo.toml.orig", ".cargo_vcs_info.json", "tests/sdk.py"}
+        expected.update(str(p) for p in Path("src").rglob("*.rs"))
+        require({CRATE+"/"+p for p in expected} <= seen)
+
+
+def transcript(path, table):
+    passed = [line[5:] for line in path.read_text().splitlines() if line.startswith("PASS ")]
+    require(sorted(passed) == sorted(table.values()))
+    return list(table)
+
+
+def cases(root, job, sha):
+    if job == "performance":
+        driver = digest(Path("examples/measure.rs").read_bytes())
+        require((root/"revisions.txt").read_text().splitlines() == [BASE, sha, driver+"  examples/measure.rs"])
+        paired.audit(decode((root/"paired.json").read_bytes()))
+        return ["paired"]
+    if job == "platform":
+        return transcript(root/"platform.log", {"chromium":"Chromium offline restart and CORS", "android":"Android projection and invalid input"})
+    archive(root, sha)
+    rust = (root/"rust.log").read_text()
+    names = re.findall(r"^test (\S+) \.\.\. ok$", rust, re.M)
+    require("FAILED" not in rust and "test result: ok." in rust)
+    external = set(PACKAGE) | set(REFERENCE) | {"archive", "android", "chromium", "paired"}
+    required = set(" ".join(REQUIRE.values()).split()) - external
+    require(coverage(names, required) and not external.intersection(names))
+    return names + ["archive"] + transcript(root/"package.log", PACKAGE) + transcript(root/"reference.log", REFERENCE)
+
+
+def identity():
+    sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    require(sha == os.environ["EXPECTED_SHA"])
+    return dict(sha=sha, repository=os.environ["GITHUB_REPOSITORY"], run=os.environ["GITHUB_RUN_ID"],
+                attempt=os.environ["GITHUB_RUN_ATTEMPT"])
+
+
+def evidence(root, job, who):
+    require({p.name for p in root.iterdir()} - {"report.json"} == FILES[job])
+    hashes = {}
+    for name in FILES[job]:
+        path = root/name
+        require(not path.is_symlink() and path.is_file() and path.stat().st_size < 16*1024*1024)
+        hashes[name] = digest(path.read_bytes())
+    return dict(identity=who, job=job, files=hashes, cases=sorted(cases(root, job, who["sha"])))
+
+
+def consume(root, job, who, needs):
+    require(needs[job]["result"] == "success")
+    raw = (root/"report.json").read_bytes()
+    report = verify(raw, needs[job]["outputs"]["digest"], who, job)
+    require(report == evidence(root, job, who))
+    return report["cases"]
+
+
+def main():
+    inventory()
+    if sys.argv[1:] == ["--check"]:
+        return 0
+    if sys.argv[1:2] == ["record"]:
+        job, path = sys.argv[2:]
+        root = Path(path)
+        raw = encode(evidence(root, job, identity()))
+        (root/"report.json").write_bytes(raw)
+        with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+            print("digest="+digest(raw), file=out)
+        return 0
+    actual, invalid = [], []
+    for job in FILES:
+        try:
+            who = identity()
+            root = Path("evidence") / f"{job}-{who['sha']}-{who['attempt']}"
+            actual.extend(consume(root, job, who, decode(os.environ["PRODUCERS"])))
+        except (ValueError, KeyError, TypeError, IndexError, OSError, tarfile.TarError, OverflowError) as err:
+            print("Rejected", job, type(err).__name__)
+            invalid.append(job)
+    pending = []
+    for group, rule in REQUIRE.items():
+        required = set(rule.split())
+        if not coverage(actual, required) or group in GAPS:
+            pending.append(group)
+            print(group, sorted(required - set(actual)), GAPS.get(group, ""))
+        else:
+            print("Verified", group)
+    print("Missing contracts:", len(pending), ", ".join(pending))
+    return int(bool(invalid or pending))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

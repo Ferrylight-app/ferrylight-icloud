@@ -41,6 +41,6 @@ fn main() {
         .collect::<Vec<_>>();
     println!(
         "{}",
-        json!({"switches":switches,"samples":raw,"digest":format!("{:x}",digest.finalize()),"metrics":[samples[500*factor-1],samples[950*factor-1],samples[990*factor-1],factor as f64*1e12/samples.iter().sum::<u64>() as f64,peak]})
+        json!({"peak_KiB":peak,"switches":switches,"samples":raw,"digest":format!("{:x}",digest.finalize()),"metrics":[samples[500*factor-1],samples[950*factor-1],samples[990*factor-1],factor as f64*1e12/samples.iter().sum::<u64>() as f64,peak]})
     );
 }

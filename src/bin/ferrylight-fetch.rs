@@ -2,7 +2,7 @@
 use ferrylight_icloud::{
     client::{Cancellation, Client, Session, Store, Vault},
     library::{Error, Resource},
-    transfer::{publish, safe},
+    transfer::{safe, Directory},
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -220,53 +220,55 @@ impl Options {
     }
 }
 
-fn existing(path: &Path, expected: &Resource) -> Result<bool, Error> {
-    match path.symlink_metadata() {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Ok(m) if m.is_file() && m.len() == expected.size as u64 => {
-            let mut data = Vec::new();
-            File::open(path)
-                .and_then(|f| f.take(expected.size as u64 + 1).read_to_end(&mut data))
-                .map_err(|_| Error::Io)?;
+fn existing(dir: &Directory, name: &str, expected: &Resource) -> Result<bool, Error> {
+    match dir.read(name, expected.size)? {
+        None => Ok(false),
+        Some(data)
             if data.len() == expected.size
-                && format!("{:x}", Sha256::digest(data)) == expected.sha256
-            {
-                Ok(true)
-            } else {
-                Err(Error::Conflict)
-            }
+                && format!("{:x}", Sha256::digest(&data)) == expected.sha256 =>
+        {
+            Ok(true)
         }
         _ => Err(Error::Conflict),
     }
 }
 
-// A checkpoint is private, untrusted input. Never treat its checksum as proof of the final content.
-fn partial(path: &Path, size: usize) -> Result<Vec<u8>, Error> {
-    match path.symlink_metadata() {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-        Ok(meta) if meta.is_file() && meta.len() > 32 && meta.len() < size as u64 + 32 => {
-            let mut raw = Vec::new();
-            File::open(path)
-                .and_then(|f| f.take(size as u64 + 32).read_to_end(&mut raw))
-                .map_err(|_| Error::Io)?;
-            if raw.len() as u64 != meta.len() || Sha256::digest(&raw[32..])[..] != raw[..32] {
-                return Err(Error::Integrity);
-            }
-            raw.drain(..32);
-            Ok(raw)
-        }
-        _ => Err(Error::UnsafePath),
+fn partial(dir: &Directory, name: &str, size: usize) -> Result<Vec<u8>, Error> {
+    let Some(mut raw) = dir.read(name, size + 32)? else {
+        return Ok(vec![]);
+    };
+    if raw.len() <= 32 || raw.len() >= size + 32 || Sha256::digest(&raw[32..])[..] != raw[..32] {
+        return Err(Error::Integrity);
+    }
+    raw.drain(..32);
+    Ok(raw)
+}
+
+fn bind(dir: &Directory, scope: &[u8], read_only: bool) -> Result<(), Error> {
+    let key = "ferrylight.scope";
+    match dir.read(key, 32)? {
+        Some(data) if data == scope => Ok(()),
+        Some(_) => Err(Error::Scope),
+        None if read_only => Ok(()),
+        None => dir.publish(
+            key,
+            &Resource {
+                size: scope.len(),
+                sha256: format!("{:x}", Sha256::digest(scope)),
+            },
+            scope,
+        ),
     }
 }
 
-fn save(root: &Path, name: &str, bytes: &[u8]) -> Result<(), Error> {
+fn save(root: &Directory, name: &str, bytes: &[u8]) -> Result<(), Error> {
     let mut raw = Sha256::digest(bytes).to_vec();
     raw.extend_from_slice(bytes);
     let expected = Resource {
         size: raw.len(),
         sha256: format!("{:x}", Sha256::digest(&raw)),
     };
-    publish(root, name, &expected, &raw)
+    root.publish(name, &expected, &raw)
 }
 
 fn run(o: Options) -> Result<(), Error> {
@@ -317,9 +319,13 @@ fn run(o: Options) -> Result<(), Error> {
     let root = Path::new(o.get("--directory").ok_or(Error::Invalid)?);
     let print = o.has("--only-print-filenames");
     let dry = o.has("--dry-run") || print;
-    if (!dry || print) && !root.symlink_metadata().is_ok_and(|m| m.is_dir()) {
-        return Err(Error::UnsafePath);
-    }
+    let output = if !dry || print {
+        let dir = Directory::open(root)?;
+        bind(&dir, &client.destination_scope(&catalog)?, print)?;
+        Some(dir)
+    } else {
+        None
+    };
     let mut ids = Vec::new();
     if o.albums.is_empty() {
         for id in catalog.ids() {
@@ -395,7 +401,8 @@ fn run(o: Options) -> Result<(), Error> {
                 return Err(Error::UnsafePath);
             }
             let path = root.join(&name);
-            if (!dry || print) && existing(&path, &catalog.resource(id, version)?)? {
+            let Some(dir) = &output else { continue };
+            if existing(dir, &name, &catalog.resource(id, version)?)? {
                 continue;
             }
             complete = false;
@@ -410,7 +417,7 @@ fn run(o: Options) -> Result<(), Error> {
                 client.partial_key(&catalog, id, version)?
             );
             let mut bytes = if o.has("--resume") {
-                partial(&root.join(&checkpoint), catalog.resource(id, version)?.size)?
+                partial(dir, &checkpoint, catalog.resource(id, version)?.size)?
             } else {
                 vec![]
             };
@@ -418,15 +425,15 @@ fn run(o: Options) -> Result<(), Error> {
             let resource = match client.resume(&catalog, id, version, &mut bytes) {
                 Err(Error::Retry) if !bytes.is_empty() && !loaded && o.has("--resume") => {
                     client.check()?;
-                    save(root, &checkpoint, &bytes)?;
+                    save(dir, &checkpoint, &bytes)?;
                     return Err(Error::Retry);
                 }
                 r => r?,
             };
             client.check()?;
-            publish(root, &name, &resource, &bytes)?;
+            dir.publish(&name, &resource, &bytes)?;
             if loaded {
-                fs::remove_file(root.join(checkpoint)).map_err(|_| Error::Io)?
+                dir.remove_checkpoint(&checkpoint)?
             }
         }
         found = if complete && (!dry || print) {

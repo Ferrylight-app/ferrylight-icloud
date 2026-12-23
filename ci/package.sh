@@ -27,3 +27,4 @@ if echo '{' | "$bin/ferrylight-page"; then exit 1; fi
 printf abc | cmp - "$temp/sample.bin"
 python3 tests/network.py "$bin/ferrylight-fetch"
 bash ci/keyring.sh "$bin/ferrylight-cloud"
+echo 'PASS installed archive CLI and SDK checks complete'

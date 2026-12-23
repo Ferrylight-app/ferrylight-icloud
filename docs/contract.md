@@ -8,8 +8,8 @@ The [option inventory](options.md) expands CLI inputs. Keep private reference bu
 
 ID | Inputs | Required result and effects | Failure behavior | Evidence | Local scope | Remaining evidence
 ---|---|---|---|---|---|---
-page | normalized visible photo page | ordered zone-scoped items, duplicates, Live pairs, tombstone rank, continuation | invalid, retry, expired, denied | tested tests/pages.rs | [Visible normalized pages](../tests/pages.rs) | Broader protocol fixtures
-stdio | initialized client, named fixture | one text block, no external IO | reject unknown tools and arguments | tested tests/mcp.py | [Read-only client lifecycle](../tests/sdk.py) | Host integration review
+page | normalized visible photo page | ordered zone-scoped items, duplicates, Live pairs, tombstone rank, continuation | invalid, retry, expired, denied | run report | [Visible normalized pages](../tests/pages.rs) | Revalidate on each SHA and attempt
+stdio | initialized client, named fixture | one text block, no external IO | reject unknown tools and arguments | run report | [Read-only client lifecycle](../tests/sdk.py) | Revalidate on each SHA and attempt
 login | region, account, credential provider | authenticated session or challenge, ADP approval | throttling, bad credentials, service unavailable | pending | [Sanitized sign-in transitions](../tests/session.rs) | Direct provider authentication and ADP
 challenge | trusted device, SMS, resend, web prompt | validate code, trust or cancel | expired, locked, invalid, push unavailable | pending | [Trusted channel and SMS transcript](../tests/session.rs) | Provider challenge and resend
 sessions | persist, validate, refresh, re-login, sign out | scoped secure store, clear on logout | corrupt, expired, offline, storage failure | pending | [Linux Secret Service, expiry and logout](../tests/cloud.py) | Other platforms, refresh and remote revocation
@@ -32,17 +32,17 @@ offline | cached library, queued work, reconnect | resume per account without do
 mobile_cli | session login, storage, albums, people, upload, write probes | scoped output, explicit mutation opt-in | bad args fail before IO | pending | [Replay and storage flags](../tests/replay.rs) | Mobile command compatibility
 options | global and per-user options, repeated groups | parity of defaults, conflicts, stdout, stderr, status | reject invalid combinations before IO | pending | [19 parser statuses](../tests/cli_reference.py) and [11 behavioral cases](../tests/behavior.py) | Complete option combinations and output parity
 automation | watch, threads, progress, SMTP, scripts, web UI | bounded workers, explicit notifications | cancellation, interval, provider errors | pending | [Inventory only](../docs/options.md) | Watch, workers, SMTP, scripts and UI
-isolation | two accounts with overlapping IDs and zones | isolate caches, credentials, temp files and retries | refuse cross-owner access | pending | [Reject wrong session and foreign catalog](../tests/client.rs) | Multi-store and cross-process validation
+isolation | two accounts with overlapping IDs and zones | isolate caches, credentials, temp files and retries | refuse cross-owner access | run report | [Reject wrong session and foreign catalog](../tests/client.rs) | Revalidate on each SHA and attempt
 redaction | sentinel secrets in headers, payloads, paths, errors | no leaks in logs, reports or artifacts | fail closed on unknown error | pending | [Sentinel on errors and reflected JSON](../tests/network.py) | Full artifact and diagnostic review
-paths | absolute, traversal, symlinks, device names | writes under chosen root only | reject escaping or racing links | pending | [Private stable root, no replacement](../tests/transfer.rs) | Hostile ancestor changes and other filesystems
-redirects | allowed hosts, redirects, DNS, credentials | HTTPS allowlist, strip credentials | reject private destinations, downgrade and loops | pending | [Direct TLS, wrong CA, expiry, hostname and redirects](../tests/cloud.py) | Independent TLS and DNS validation
+paths | absolute, traversal, symlinks, device names | writes under chosen root only | reject escaping or racing links | run report | [Private stable root, no replacement](../tests/transfer.rs) | Revalidate on each SHA and attempt
+redirects | allowed hosts, redirects, DNS, credentials | HTTPS allowlist, strip credentials | reject private destinations, downgrade and loops | run report | [Direct TLS, wrong CA, expiry, hostname and redirects](../tests/cloud.py) | Revalidate on each SHA and attempt
 resources | hostile pages, bodies, retries, deadlines | cap bytes, depth, concurrency and backoff | cancel promptly, no partial success | pending | [Timeout, byte and retry bounds](../tests/network.py) | Sustained concurrency and stress
-integrity | injected crash at every write boundary | previous data or verified complete commit | rollback and idempotent restart | pending | [Hash and exclusive publication](../tests/transfer.rs) | Crash injection and directory durability
+integrity | injected crash at every write boundary | previous data or verified complete commit | rollback and idempotent restart | run report | [Hash and exclusive publication](../tests/transfer.rs) | Revalidate on each SHA and attempt
 fuzz | malformed JSON, cursors, CLI, metadata | bounded property and fuzz runs | no crash or secret echo | pending | [Deterministic mutations](../tests/properties.rs) | Long-running fuzz campaigns
 security | dependency and secret scans, reviewed findings | zero open high or critical issues and leaks | block on missing report | pending | [Local dependency and secret scans](../ci/secrets.sh) | Independent high and critical review
 platform | isolated JVM, Android ABIs, emulator, WebView, Chromium | parity, disabled by default, offline restart, clear, CORS | fallback and denied external access | pending | [Isolated lab evidence kept separately](../docs/contract.md) | Device, WebView and hosted acceptance
 performance | release Rust, UniFFI, Kotlin, upstream on identical large libraries | p50/p95/p99, throughput, peak RSS, FFI overhead | block confirmed regressions over 10% | pending | [Paired release builds with A/A controls](../tests/paired.py) | Dedicated host, JVM and device budgets
-package | locked source package, clean install, SDK client | verify checksums and smoke test from archive | no publication on mismatch | pending | [Clean local installation and smoke tests](../ci/package.sh) | Hosted provenance and approval
+package | locked source package, clean install, SDK client | verify checksums and smoke test from archive | no publication on mismatch | run report | [Clean local installation and smoke tests](../ci/package.sh) | Revalidate on each SHA and attempt
 
 ## Reference changes
 
@@ -91,3 +91,20 @@ The following checks exercise normalized input only. These groups remain pending
 * cleanup uses tests/cleanup.rs for a read-only candidate filter on two consecutive complete scans.
   It requires matching scope, Recently Deleted evidence and unchanged unique ownership.
   It never authorizes or performs a filesystem change.
+
+## Admission protocol
+
+[Requirements and outstanding tests](../ci/contracts.py) bind every row to named harness cases.
+A row marked run report needs fresh evidence on every run. Pending rows require additional validators.
+[The gate](../ci/gate.py) independently hashes the raw files, extracts exact harness and installed
+test results, validates package contents against checkout and recomputes all paired metrics and budgets.
+It compares each envelope against a separate job output and checks the producer result, repository,
+checked-out commit, run ID and attempt. Rerun all jobs together. Missing or inconsistent evidence blocks
+admission. The trust boundary includes reviewed workflow code and GitHub runners. These checks do not
+provide independent signing or authorize publication.
+
+The Linux path and integrity checks cover seven process exit points through directory sync, parent
+replacement and replay. Power-loss tests on other filesystems are outside the supported writer.
+The network tests use separate CLI processes, private mock profiles and a disposable Secret Service.
+The platform runner checks Chromium cache reuse and CORS, two Android targets and a standalone emulator
+consumer. No mobile app source or account material is required.

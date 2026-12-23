@@ -130,3 +130,14 @@ of variation of the two groups. A/A drift, deviation or spread over 10%, high A/
 threshold crossings produce status 2 (inconclusive). A stable slowdown over 10% in both A/B batches yields
 status 1. Either blocks release. This measures native JSON projection only. TLS, disk, FFI and device timings
 require separate evidence.
+
+## Linux publication boundary
+
+Use a private per-account directory. The fetch CLI binds it to a digest of origin, owner and zone
+in ferrylight.scope before saving data. Changing any of these requires a different directory.
+Directory handles pin each component without following links. Publication uses a synced 0600 inode,
+exclusive link and directory sync. On filesystems without anonymous temporary files, a crash may
+leave a private .fl-*.tmp file. Such files never count as a checkpoint or a completed download.
+Inspect them only with the client stopped. Writers require Linux procfs and link support.
+Other platforms reject publication. A malicious process with the same UID and write privileges
+inside the private directory is outside this boundary.

@@ -8,6 +8,7 @@ unset DBUS_SESSION_BUS_ADDRESS GNOME_KEYRING_CONTROL DISPLAY
 dbus-run-session -- bash -ec '
     openssl rand -hex 32 | gnome-keyring-daemon --unlock --components=secrets >/dev/null
     gnome-keyring-daemon --start --components=secrets >/dev/null
+    echo
     export FERRYLIGHT_TEST_VAULT=disposable
     python3 tests/cloud.py "$1"
 ' -- "$1"

@@ -241,3 +241,19 @@ fn ignored_range_can_restart_only_once() {
         );
     }
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn rejects_symlink_ancestors_and_parent_escape() {
+    let root = std::env::temp_dir().join(format!("fl-symlink-{}", std::process::id()));
+    fs::create_dir_all(root.join("real/nested")).unwrap();
+    std::os::unix::fs::symlink(root.join("real"), root.join("link")).unwrap();
+    for path in ["link/nested", "real/../real/nested"] {
+        assert_eq!(
+            publish(&root.join(path), "a", &resource(), b"abc"),
+            Err(Error::UnsafePath)
+        );
+    }
+    assert!(!root.join("real/nested/a").exists());
+    fs::remove_dir_all(root).unwrap();
+}

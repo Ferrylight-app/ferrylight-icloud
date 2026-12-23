@@ -1,0 +1,94 @@
+"""Conjunctive acceptance requirements. Future tests have no producer until reviewed."""
+# The Rust harness names and installed/reference transcripts must match exactly.
+TLS = "direct queries, lookup, deltas, TLS trust and hostname rejection, redirects, Secret Service isolation"
+NETWORK = "network CLI, restart, ranges, integrity, isolation, redaction, expiry, logout and limits"
+GUARDS = "network isolation, redirect policy, diagnostic and disk sentinels"
+WRITE = "loopback conditional favorite, reconciliation and uncertain write refusal"
+PACKAGE = {
+    "sdk": "MCP SDK lifecycle and inline pages",
+    "mcp": "initialize, tools/list, tools/call, input restrictions, ping",
+    "tls": TLS, "network": NETWORK, "guards": GUARDS, "sync": WRITE,
+    "installed": "installed archive CLI and SDK checks complete",
+}
+REFERENCE = {
+    "versions": "54 version selections against PhotoAsset.versions",
+    "metadata": "24 normalized metadata projections against build_metadata",
+    "transfers": "12 binary transfers against download_response_to_path with explicit append policy",
+    "parser": "19 CLI statuses against icloudpd parser with engine stubbed",
+    "predicates": "11 selected ID comparisons against where_builder",
+    "reference_tls": TLS, "reference_sync": WRITE,
+}
+
+# Every remaining gap requires an independent validator. A matching string in a
+# report cannot satisfy it. Remove a gap only together with its executable test.
+GAPS = {
+    "login": "Replay ADP and sign-in frame challenges through a provider adapter",
+    "challenge": "Compare resend cooldown, rejected code and device trust transcripts",
+    "sessions": "Exercise refresh, OS vault denial and remote revocation across hosts",
+    "account": "Compare participant changes and quota responses on the wire",
+    "zones": "Check invitation acceptance and private/shared counts after membership changes",
+    "albums": "Page two smart albums concurrently through the provider adapter",
+    "album_writes": "Reconcile a stale membership tag after concurrent edits",
+    "people": "Check missing covers and denied face crops against provider fixtures",
+    "crawl": "Compare hidden and deleted phase counts under interrupted indexing",
+    "delta": "Kill and restart between durable feed and cursor commits",
+    "variants": "Retry expired signed variants after a partial batch lookup",
+    "metadata": "Compare EXIF and XMP sidecar contents and timestamps",
+    "download": "Resume a large streamed video across CDN expiry and crash",
+    "upload": "Exercise provider reservation, chunk retry and lost commit receipt over TLS",
+    "dedup": "Compare suffix collisions and extensionless pairs on disk",
+    "mutations": "Reconcile uncertain delete and restore acknowledgements on the feed",
+    "retention": "Compare dry-run and applied delete lists including near matches",
+    "cleanup": "Interrupt quarantine and recover after an ownership change",
+    "offline": "Persist queue and replay reconnect after process loss",
+    "mobile_cli": "Compare command output and statuses against the isolated mobile runner",
+    "options": "Compare effects and exit codes for all 66 options and conflicts",
+    "automation": "Exercise watch interruption, worker shutdown, notifications and hooks",
+    "redaction": "Audit complete hosted logs and all extracted artifacts for runtime canaries",
+    "resources": "Stress concurrent cancellation against aggregate byte and process limits",
+    "fuzz": "Run sustained coverage-guided parser fuzzing and replay findings",
+    "security": "Verify independent review and high/critical issue disposition",
+    "platform": "Run WebView offline/CORS and compare device UniFFI with Kotlin",
+    "performance": "Repeat equal-work Kotlin, binding, native and upstream budgets on dedicated hardware",
+}
+
+REQUIRE = {
+    "page": "golden malformed_and_ambiguous_manifests failures_never_contain_payload_and_do_not_advance",
+    "stdio": "sdk mcp",
+    "login": "no_implicit_retries_or_unrequested_fallback",
+    "challenge": "sms_code_result_is_scoped_to_the_active_challenge",
+    "sessions": "tls logout_is_terminal_even_on_store_failure",
+    "account": "usage_accounts_for_quota_and_owner",
+    "zones": "tls scoped_pagination_delta_and_version_priority",
+    "albums": "album_hierarchy_and_tombstones_are_atomic",
+    "album_writes": "album_edit_conflicts_leave_members_and_token_unchanged",
+    "people": "groups_keep_only_visible_assets_and_separate_kinds",
+    "crawl": "tls follows_markers_preserving_duplicates_and_counting_tombstones",
+    "delta": "tls refresh_uses_checkpoint_and_rolls_back_a_failed_transaction",
+    "variants": "versions scoped_pagination_delta_and_version_priority",
+    "metadata": "metadata visibility_metadata_and_smart_filters",
+    "download": "transfers network reconnect_preserves_only_valid_ranges",
+    "upload": "paired_upload_resume_and_uncertain_commit quota_denial_and_expiry_abort_before_commit",
+    "dedup": "scoped_duplicate_must_match_all_evidence",
+    "mutations": "sync reference_sync explicit_changes_are_scoped_and_atomic",
+    "retention": "retention_only_plans_complete_old_items",
+    "cleanup": "no_cleanup_without_two_complete_scans_and_unchanged_unique_copy",
+    "offline": "paired_upload_resume_and_uncertain_commit",
+    "mobile_cli": "cli_list_read_verify_and_reject",
+    "options": "parser predicates reference_tls",
+    "automation": "cancellation_reaps_a_stalled_request_without_revoking_the_session",
+    "isolation": ("guards network tls checkpoint_keys_partition_identical_resources_by_owner_and_origin "
+                  "rejects_misbound_origins_and_sessions_before_io client::cloud::tests::reusing_a_profile_name_does_not_authorize_an_old_snapshot"),
+    "redaction": "guards tls failures_never_contain_payload_and_do_not_advance",
+    "paths": ("guards rejects_symlink_ancestors_and_parent_escape publish_only_verified_bytes_without_clobbering "
+              "transfer::directory::linux::tests::pinned_root_survives_replacement"),
+    "redirects": "guards tls network client::tests::address_is_pinned_before_connections",
+    "resources": "refusal_limits_and_cancellation_during_transfer inputs_cannot_expand_catalog_beyond_the_page_limit",
+    "integrity": ("transfer::directory::linux::tests::crash_boundaries resume_restart_and_integrity "
+                  "corrupt_partial_cannot_commit publish_only_verified_bytes_without_clobbering network"),
+    "fuzz": "mutations_are_deterministic_and_fail_atomically truncated_and_mutated_inputs_are_total",
+    "security": "guards tls",
+    "platform": "chromium android",
+    "performance": "paired",
+    "package": "archive installed network guards tls sdk mcp sync",
+}

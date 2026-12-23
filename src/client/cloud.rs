@@ -413,6 +413,69 @@ impl<S: Store> Cloud<S> {
         })
     }
 
+    /// Exercise a conditional edit only against the pinned loopback test service.
+    /// After an uncertain response the caller must rescan before making another edit.
+    pub fn test_favorite(&mut self, snapshot: &mut Snapshot, name: &str) -> Result<(), Error> {
+        let z = &snapshot.zone;
+        if self.ca.is_none()
+            || z.database != "private"
+            || !std::sync::Arc::ptr_eq(&z.scope, &self.scope)
+        {
+            return Err(Error::Denied);
+        }
+        let asset = snapshot.items.get(name).ok_or(Error::Missing)?;
+        if asset.hidden || asset.deleted || asset.favorite {
+            return Err(Error::Conflict);
+        }
+        let current = self.lookup(z, &BTreeSet::from([name.to_owned()]), "CPLAsset")?;
+        let row = &current[name];
+        let tag = text(&row["recordChangeTag"])?;
+        for key in ["isFavorite", "isHidden", "isDeleted", "isExpunged"] {
+            if flag(field(row, key))? {
+                return Err(Error::Conflict);
+            }
+        }
+        if flag(&row["deleted"])? {
+            return Err(Error::Conflict);
+        }
+        let change = json!({"recordType":"CPLAsset","recordName":name,"recordChangeTag":tag,
+                            "fields":{"isFavorite":{"value":1,"type":"INT64"}}});
+        let reply = self.post(
+            z.database,
+            "records/modify",
+            json!({"zoneID":z.id,"atomic":true,
+            "operations":[{"operationType":"update","record":change}]}),
+        )?;
+        verify_zone(&reply, z)?;
+        let [ack] = records(&reply)? else {
+            return Err(Error::Conflict);
+        };
+        verify_zone(ack, z)?;
+        if ack["zoneID"] != z.id
+            || ack["recordName"] != name
+            || ack["recordType"] != "CPLAsset"
+            || text(&ack["recordChangeTag"])? == tag
+            || !flag(field(ack, "isFavorite"))?
+        {
+            return Err(Error::Conflict);
+        }
+        let mut next = Snapshot {
+            zone: z.clone(),
+            items: snapshot.items.clone(),
+            token: snapshot.token.clone(),
+        };
+        self.refresh(&mut next)?;
+        if !next
+            .items
+            .get(name)
+            .is_some_and(|a| a.favorite && !a.hidden && !a.deleted)
+        {
+            return Err(Error::Conflict);
+        }
+        *snapshot = next;
+        Ok(())
+    }
+
     /// Keep a private working copy until the final token is validated.
     pub fn refresh(&mut self, snapshot: &mut Snapshot) -> Result<(), Error> {
         let z = &snapshot.zone;

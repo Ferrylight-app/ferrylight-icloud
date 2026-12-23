@@ -1,11 +1,7 @@
 //! Bounded range transport. The caller supplies a trusted resource and byte source.
 use crate::library::{status, Error, Resource};
 use sha2::{Digest, Sha256};
-use std::{
-    fs::{self, OpenOptions},
-    io::{ErrorKind, Write},
-    path::Path,
-};
+use std::{io::ErrorKind, path::Path};
 
 pub struct Reply {
     pub status: u64,
@@ -108,27 +104,10 @@ fn io(error: std::io::Error) -> Error {
     }
 }
 
-/// Commit one verified file in an existing private directory controlled by the caller.
-/// Requires hard links. The directory and its ancestors must remain trusted and stable.
+mod directory;
+pub use directory::Directory;
+
+/// Publish to a pinned directory without replacing existing entries.
 pub fn publish(root: &Path, name: &str, expected: &Resource, data: &[u8]) -> Result<(), Error> {
-    if !safe(name) || !root.symlink_metadata().map_err(io)?.is_dir() {
-        return Err(Error::UnsafePath);
-    }
-    verify(expected, data)?;
-    let temp = root.join(format!(".{name}.part"));
-    let mut options = OpenOptions::new();
-    options.create_new(true).write(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options.open(&temp).map_err(io)?;
-    let result = file
-        .write_all(data)
-        .and_then(|_| file.sync_all())
-        .and_then(|_| fs::hard_link(&temp, root.join(name)));
-    drop(file);
-    let cleanup = fs::remove_file(temp);
-    result.and(cleanup).map_err(io)
+    Directory::open(root)?.publish(name, expected, data)
 }

@@ -6,47 +6,63 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+env:
+  EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+defaults:
+  run:
+    shell: bash
 jobs:
   preview:
+    outputs:
+      digest: ${{ steps.seal.outputs.digest }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
           fetch-depth: 0
       - run: bash ci/secrets.sh
-      - run: python3 ci/gate.py --check
+      - run: |
+          python3 -B ci/gate.py --check
+          python3 -B ci/test_gate.py
       - name: Locked checks
         run: |
           rustup toolchain install 1.91.1 --profile minimal --component rustfmt,clippy
           rustup override set 1.91.1
           cargo fmt --check
           cargo clippy --locked --all-targets -- -D warnings
-          cargo test --locked
+          cargo test --locked | tee target/rust.log
           RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
           python3 licenses.py | diff - DEPENDENCIES.md
       - run: bash ci/dependencies.sh
       - name: Reference comparisons
-        run: bash ci/reference.sh
+        run: bash ci/reference.sh | tee target/reference.log
       - name: Offline installation and smoke tests
         run: |
           python3 -m venv "$RUNNER_TEMP/client"
           source "$RUNNER_TEMP/client/bin/activate"
           python -m pip install --only-binary=:all: --no-deps -r tests/client.lock
-          bash ci/package.sh
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+          bash ci/package.sh | tee target/package.log
+      - id: seal
+        run: |
+          out="target/preview-$EXPECTED_SHA"
+          cp target/{rust,reference,package}.log "$out/"
+          python3 -B ci/gate.py record preview "$out"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: source-preview-${{ github.event.pull_request.head.sha || github.sha }}
-          path: target/preview-*/
+          name: preview-${{ env.EXPECTED_SHA }}-${{ github.run_attempt }}
+          path: target/preview-${{ env.EXPECTED_SHA }}/
           if-no-files-found: error
           retention-days: 7
   performance:
+    outputs:
+      digest: ${{ steps.seal.outputs.digest }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
@@ -56,22 +72,61 @@ jobs:
           rustup toolchain install 1.91.1 --profile minimal
           rustup override set 1.91.1
           bash ci/paired.sh
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - id: seal
+        run: |
+          mkdir target/results
+          cp target/{paired.json,revisions.txt} target/results
+          python3 -B ci/gate.py record performance target/results
+          cp target/results/report.json target/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: performance-${{ github.event.pull_request.head.sha || github.sha }}
+          name: performance-${{ env.EXPECTED_SHA }}-${{ github.run_attempt }}
           path: |
             target/paired.json
             target/revisions.txt
+            target/report.json
           if-no-files-found: error
           retention-days: 7
-  release-contract:
-    needs: preview
+  platform:
+    outputs:
+      digest: ${{ steps.seal.outputs.digest }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - run: python3 ci/gate.py
+      - id: seal
+        run: |
+          rustup toolchain install 1.91.1 --profile minimal
+          rustup override set 1.91.1
+          mkdir -p target/platform
+          bash ci/platform.sh | tee target/platform.log
+          grep '^PASS ' target/platform.log > target/platform/platform.log
+          python3 -B ci/gate.py record platform target/platform
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: platform-${{ env.EXPECTED_SHA }}-${{ github.run_attempt }}
+          path: target/platform/
+          if-no-files-found: error
+          retention-days: 7
+  release-contract:
+    if: always()
+    needs: [preview, performance, platform]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          path: evidence
+          pattern: '*-${{ env.EXPECTED_SHA }}-${{ github.run_attempt }}'
+      - run: python3 -B ci/gate.py
+        if: always()
+        env:
+          PRODUCERS: ${{ toJSON(needs) }}

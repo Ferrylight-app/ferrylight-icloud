@@ -4,6 +4,7 @@ import json
 import math
 import os
 import platform
+import re
 import statistics
 import subprocess
 import sys
@@ -18,16 +19,20 @@ ROUNDS = ("control", "candidate", "repeat")
 
 def measure(executable):
     result = json.loads(subprocess.check_output([executable, "--paired"], timeout=120))
+    return validate(result)
+
+
+def validate(result):
     if result["digest"] != EXPECTED:
         raise ValueError("projection mismatch")
     raw = result["samples"]
-    if len(raw) != 5000 or not all(isinstance(x, int) and x > 0 for x in raw):
+    if len(raw) != 5000 or not all(type(x) is int and x > 0 for x in raw):
         raise ValueError("missing timings")
     ordered = sorted(raw)
     computed = [ordered[2499], ordered[4749], ordered[4949], 5e12/sum(raw)]
     if not all(math.isclose(x, y) for x, y in zip(result["metrics"], computed, strict=False)):
         raise ValueError("metric mismatch")
-    if len(result["metrics"]) != 5 or not result["metrics"][4] > 0:
+    if len(result["metrics"]) != 5 or type(result["metrics"][4]) is not int or result["metrics"][4] <= 0 or result["metrics"][4] != result["peak_KiB"]:
         raise ValueError("missing peak memory")
     return result
 
@@ -67,6 +72,27 @@ def assess(summary):
     if reasons:
         return 2, reasons
     return (1, regressions) if regressions else (0, [])
+
+
+def audit(report):
+    if (report["template"] != TEMPLATE or report["expected"] != EXPECTED
+            or report["samples"] != 5000 or report["warmup"] != 500
+            or report["arch"] != "x86_64" or not report["rust"].startswith("rustc 1.91.1 ")
+            or type(report["cpu"]) is not int or report["cpu"] < 0
+            or len(report["binaries"]) != 2 or any(not re.fullmatch("[a-f0-9]{64}", v) for v in report["binaries"])
+            or set(report["rounds"]) != set(ROUNDS)):
+        raise ValueError("unexpected benchmark protocol")
+    summary = {}
+    for key in ROUNDS:
+        rows = report["rounds"][key]
+        for i, row in enumerate(rows):
+            if row["order"] != (["right", "left"] if i % 2 else ["left", "right"]):
+                raise ValueError("missing alternation")
+            for side in ("left", "right"):
+                validate(row[side])
+        summary[key] = summarize(rows)
+    if summary != report["summary"] or assess(summary) != (0, []) or report["outcome"] != "pass" or report["reasons"] != []:
+        raise ValueError("unverified performance budget")
 
 
 def run(base, candidate, output):

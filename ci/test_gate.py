@@ -1,0 +1,72 @@
+import tempfile
+from pathlib import Path
+import copy
+import hashlib
+import unittest
+import gate
+
+
+class Evidence(unittest.TestCase):
+    def setUp(self):
+        self.identity = {"sha":"a"*40, "run":"42", "attempt":"1", "repository":"org/name"}
+        self.payload = {"identity":self.identity, "job":"preview", "cases":["one", "two"]}
+        self.raw = gate.encode(self.payload)
+        self.anchor = hashlib.sha256(self.raw).hexdigest()
+
+    def verify(self, raw=None, anchor=None, identity=None):
+        return gate.verify(raw or self.raw, anchor or self.anchor, identity or self.identity, "preview")
+
+    def test_exact_run(self):
+        self.assertEqual(self.payload, self.verify())
+        for key in self.identity:
+            with self.assertRaises(ValueError):
+                self.verify(identity={**self.identity,key:"different"})
+
+    def test_tampering(self):
+        for key in ("job","cases","identity"):
+            payload = copy.deepcopy(self.payload)
+            del payload[key]
+            with self.assertRaises(ValueError):
+                self.verify(raw=gate.encode(payload))
+        with self.assertRaises(ValueError):
+            self.verify(anchor="0"*64)
+        with self.assertRaises(ValueError):
+            gate.verify(self.raw,self.anchor,self.identity,"performance")
+
+    def test_real_producer_and_swaps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            log = root/"platform.log"
+            log.write_text("PASS Chromium offline restart and CORS\nPASS Android projection and invalid input\n")
+            raw = gate.encode(gate.evidence(root,"platform", self.identity))
+            (root/"report.json").write_bytes(raw)
+            needs = {"platform":{"result":"success", "outputs":{"digest":gate.digest(raw)}}}
+            def read():
+                return gate.consume(root, "platform", self.identity, needs)
+            self.assertEqual(read(), ["android","chromium"])
+            needs["platform"]["result"] = "failure"
+            with self.assertRaises(ValueError):
+                read()
+            needs["platform"]["result"] = "success"
+            for value in ("PASS Chromium offline restart and CORS\n", "PASS unrelated\n", log.read_text()+"extra"):
+                log.write_text(value)
+                with self.assertRaises(ValueError):
+                    read()
+            log.unlink()
+            with self.assertRaises(ValueError):
+                read()
+
+    def test_duplicate_json_keys(self):
+        with self.assertRaises(ValueError):
+            gate.decode(b'{"sha":1,"sha":2}')
+
+    def test_incomplete_or_duplicate(self):
+        with self.assertRaises(ValueError):
+            gate.coverage(["one","one"],{"one","two"})
+        self.assertFalse(gate.coverage(["one"],{"one","two"}))
+        self.assertFalse(gate.coverage([],set()))
+        self.assertTrue(gate.coverage(["one","two"],{"one","two"}))
+
+
+if __name__=="__main__":
+    unittest.main()

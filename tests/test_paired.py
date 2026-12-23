@@ -1,5 +1,5 @@
 import unittest
-from paired import METRICS, PAIRS, ROUNDS, assess, summarize
+from paired import validate, EXPECTED, METRICS, PAIRS, ROUNDS, assess, summarize
 
 
 def case(loss=0):
@@ -8,6 +8,25 @@ def case(loss=0):
 
 
 class Controls(unittest.TestCase):
+    def test_each_budget(self):
+        for metric in METRICS:
+            for loss, status in [(10, 0), (11, 1)]:
+                summary = {k: case() for k in ROUNDS}
+                for key in ROUNDS[1:]:
+                    summary[key][metric]["delta"] = loss / (-100 if metric == "pages_per_second" else 100)
+                self.assertEqual(assess(summary)[0], status)
+                summary["control"][metric]["spread"] = .101
+                self.assertEqual(assess(summary)[0], 2)
+
+    def test_raw(self):
+        data = dict(samples=[100]*5000, metrics=[100,100,100,10000000,4000], peak_KiB=4000, digest=EXPECTED)
+        validate(data)
+        for i in range(5):
+            metrics = data["metrics"].copy()
+            metrics[i] += 1
+            with self.assertRaises(ValueError):
+                validate(dict(data, metrics=metrics))
+
     def test_decisions(self):
         clean = {k: case() for k in ROUNDS}
         self.assertEqual(assess(clean), (0, []))

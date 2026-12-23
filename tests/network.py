@@ -7,10 +7,12 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-secret = "SYNTHETIC-PRIVATE-SESSION"
+secret = uuid.uuid4().hex
+second = uuid.uuid4().hex
 blob = bytes(range(256)) * 65
 calls = []
 mode = "ok"
@@ -22,7 +24,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def send(self, code, body=b"", **headers):
         if isinstance(body, dict):
-            body = json.dumps(dict(owner="alice", **body)).encode()
+            profile = "bob" if self.headers.get("Authorization") == "Bearer " + second else "alice"
+            body = json.dumps(dict(owner=profile, **body)).encode()
         self.send_response(code)
         for key, value in headers.items():
             self.send_header(key.replace("_", "-"), value)
@@ -44,6 +47,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(503, secret.encode())
         if mode == "big":
             return self.send(200, b"x" * 1100000)
+        if mode == "unknown":
+            return self.send(499, secret.encode(), X_Secret=secret)
+        if mode == "escaped":
+            return self.send(200, json.dumps({"owner":"alice","libraries":[{"zone":secret,"indexed":True}]}).replace(
+                secret,"".join("\\u%04x" % ord(c) for c in secret)).encode())
         if mode == "reflection":
             return self.send(200, {"libraries": [{"zone": secret, "indexed": True}]})
         if mode == "wrong":
@@ -64,6 +72,13 @@ class Handler(BaseHTTPRequestHandler):
                 page.update(next="second")
             return self.send(200, page)
         if self.path.startswith("/media?"):
+            destinations = {
+                "external":"https://example.invalid/data", "private":"http://10.1.1.1/steal",
+                "scheme":"//localhost/steal", "encoded":"/public/%2e%2e", "loop":"/public/data",
+                "query":"/public/file?token=" + secret, "echo":"/public/" + secret,
+            }
+            if mode in destinations:
+                return self.send(302, Location=destinations[mode])
             if mode == "unsafe":
                 return self.send(302, Location=f"http://127.0.0.1:{server.server_port}/steal")
             if mode == "redirect":
@@ -79,6 +94,8 @@ class Handler(BaseHTTPRequestHandler):
                 value = "bytes 5-9/10"
             body = b"x" * (end-start) if mode == "bad" else blob[start:end]
             return self.send(206, body, Content_Range=value)
+        if self.path == "/public/data" and mode == "loop":
+            return self.send(307, Location="/public/data")
         if self.path == "/public/data":
             return self.send(200, blob)
         self.send(403)
@@ -105,9 +122,11 @@ def run(exercise=False):
                     calls.clear()
                     cmd = [sys.argv[1], "--session", str(session), "-u", user, "--allow-loopback", *args]
                     result = subprocess.run(cmd, capture_output=True, text=True, timeout=6)
-                    assert secret not in result.stderr + result.stdout
+                    assert all(s not in result.stderr + result.stdout for s in (secret,second))
+                    assert all(secret not in p and second not in p for p, *_ in calls)
+                    expected = second if user == "bob" else secret
                     assert result.returncode == code, (mode, code, result.returncode, result.stderr)
-                    assert all(t == (None if p.startswith("/public/") else "Bearer " + secret) for p,t,_ in calls)
+                    assert all(t == (None if p.startswith("/public/") else "Bearer " + expected) for p,t,_ in calls)
                     return result.stdout
 
                 provision()
@@ -138,6 +157,16 @@ def run(exercise=False):
                 cli(*args)
                 assert len(calls) == 3
                 assert not cli(*args, "--only-print-filenames")
+                session.write_text(json.dumps(dict(owner="bob", origin=f"http://127.0.0.1:{server.server_port}",
+                                                   token=second, expires=int(time.time())+600)))
+                cli(*args, user="bob", code=1)
+                assert all(not path.startswith("/media") for path, *_ in calls)
+                other = root / "other"
+                other.mkdir()
+                cli("-d", str(other), user="bob")
+                assert (other / target.name).read_bytes() == blob and target.read_bytes() == blob
+                assert (other / "ferrylight.scope").read_bytes() != (root / "ferrylight.scope").read_bytes()
+                provision()
                 target.write_bytes(b"occupied")
                 cli(*args, code=1)
                 assert target.read_bytes() == b"occupied"
@@ -173,6 +202,13 @@ def run(exercise=False):
                 assert not calls and session.exists()
                 cli(*args, "--size", "unknown", code=2)
                 assert not calls
+                for mode in ("external", "private", "scheme", "encoded", "loop", "query", "echo"):
+                    cli(*args, code=1)
+                    assert len(calls) == (5 if mode == "loop" else 4) and not target.exists()
+                for mode in ("unknown","escaped"):
+                    cli("--list-libraries",code=1)
+                mode = "ok"
+                cli("-d",str(root / secret),code=1)
                 mode = "reflection"
                 cli("--list-libraries", code=1)
                 mode = "ok"
@@ -189,6 +225,9 @@ def run(exercise=False):
                 provision()
                 cli("--logout")
                 assert not calls and not session.exists()
+                assert all(secret.encode() not in p.read_bytes() and second.encode() not in p.read_bytes()
+                           for p in root.rglob("*") if p.is_file())
+                print("PASS network isolation, redirect policy, diagnostic and disk sentinels")
                 yield tmp
         finally:
             server.shutdown()

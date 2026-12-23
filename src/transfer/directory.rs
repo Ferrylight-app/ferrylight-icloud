@@ -1,0 +1,280 @@
+//! Linux publication anchored at an open directory, with no symlink traversal.
+use super::{io, safe, verify, Error, Resource};
+use std::path::Path;
+
+pub struct Directory {
+    #[cfg(target_os = "linux")]
+    dir: std::fs::File,
+}
+
+#[cfg(not(target_os = "linux"))]
+impl Directory {
+    pub fn open(_: &Path) -> Result<Self, Error> {
+        Err(Error::UnsafePath)
+    }
+    pub fn publish(&self, _: &str, _: &Resource, _: &[u8]) -> Result<(), Error> {
+        Err(Error::UnsafePath)
+    }
+    pub fn read(&self, _: &str, _: usize) -> Result<Option<Vec<u8>>, Error> {
+        Err(Error::UnsafePath)
+    }
+    pub fn remove_checkpoint(&self, _: &str) -> Result<(), Error> {
+        Err(Error::UnsafePath)
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use super::*;
+    use std::{
+        ffi::CString,
+        fs::{self, File, OpenOptions},
+        io::{ErrorKind, Read, Write},
+        os::{
+            fd::AsRawFd,
+            unix::fs::{MetadataExt, OpenOptionsExt},
+        },
+        path::{Component, PathBuf},
+        sync::atomic::{AtomicU64, Ordering},
+    };
+    fn pinned(f: &File) -> PathBuf {
+        PathBuf::from(format!("/proc/self/fd/{}", f.as_raw_fd()))
+    }
+    fn checked(name: &str) -> Result<(), Error> {
+        if safe(name) {
+            Ok(())
+        } else {
+            Err(Error::UnsafePath)
+        }
+    }
+
+    struct Staging {
+        file: File,
+        path: Option<PathBuf>,
+    }
+    impl Staging {
+        fn new(dir: &File) -> Result<Self, Error> {
+            static SEQ: AtomicU64 = AtomicU64::new(0);
+            let mut opts = OpenOptions::new();
+            opts.read(true).write(true).mode(0o600);
+            let root = pinned(dir);
+            match opts.custom_flags(libc::O_TMPFILE).open(&root) {
+                Ok(file) => Ok(Self { file, path: None }),
+                Err(e)
+                    if matches!(
+                        e.raw_os_error(),
+                        Some(libc::EOPNOTSUPP | libc::EINVAL | libc::EISDIR)
+                    ) =>
+                {
+                    for _ in 0..64 {
+                        let path = root.join(format!(
+                            ".fl-{}-{}.tmp",
+                            std::process::id(),
+                            SEQ.fetch_add(1, Ordering::Relaxed)
+                        ));
+                        match opts
+                            .custom_flags(libc::O_NOFOLLOW)
+                            .create_new(true)
+                            .open(&path)
+                        {
+                            Ok(file) => {
+                                return Ok(Self {
+                                    file,
+                                    path: Some(path),
+                                })
+                            }
+                            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+                            Err(e) => return Err(io(e)),
+                        }
+                    }
+                    Err(Error::Conflict)
+                }
+                Err(e) => Err(io(e)),
+            }
+        }
+    }
+    impl Drop for Staging {
+        fn drop(&mut self) {
+            if let Some(path) = &self.path {
+                if let (Ok(a), Ok(b)) = (self.file.metadata(), path.symlink_metadata()) {
+                    if a.ino() == b.ino() && a.dev() == b.dev() {
+                        let _ = fs::remove_file(path);
+                    }
+                }
+            }
+        }
+    }
+    impl Directory {
+        pub fn open(root: &Path) -> Result<Self, Error> {
+            if root.as_os_str().is_empty() {
+                return Err(Error::UnsafePath);
+            }
+            let mut dir = File::open(if root.is_absolute() { "/" } else { "." }).map_err(io)?;
+            for part in root.components() {
+                match part {
+                    Component::RootDir | Component::CurDir => (),
+                    Component::Normal(name) => {
+                        dir = OpenOptions::new()
+                            .read(true)
+                            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+                            .open(pinned(&dir).join(name))
+                            .map_err(|_| Error::UnsafePath)?;
+                    }
+                    _ => return Err(Error::UnsafePath),
+                }
+            }
+            Ok(Self { dir })
+        }
+
+        pub fn read(&self, name: &str, max: usize) -> Result<Option<Vec<u8>>, Error> {
+            checked(name)?;
+            if max > 16 * 1024 * 1024 + 32 {
+                return Err(Error::Limit);
+            }
+            let file = match OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+                .open(pinned(&self.dir).join(name))
+            {
+                Ok(file) => file,
+                Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+                Err(_) => return Err(Error::UnsafePath),
+            };
+            let m = file.metadata().map_err(io)?;
+            if !m.is_file() || m.len() > max as u64 {
+                return Err(Error::Conflict);
+            }
+            let mut bytes = Vec::new();
+            file.take(max as u64 + 1)
+                .read_to_end(&mut bytes)
+                .map_err(io)?;
+            if bytes.len() as u64 != m.len() {
+                return Err(Error::Conflict);
+            }
+            Ok(Some(bytes))
+        }
+
+        pub fn remove_checkpoint(&self, name: &str) -> Result<(), Error> {
+            checked(name)?;
+            if !name.starts_with("ferrylight-") || !name.ends_with(".part") {
+                return Err(Error::UnsafePath);
+            }
+            fs::remove_file(pinned(&self.dir).join(name)).map_err(io)?;
+            self.dir.sync_all().map_err(io)
+        }
+
+        pub fn publish(&self, name: &str, expected: &Resource, data: &[u8]) -> Result<(), Error> {
+            self.commit(name, expected, data, |_| {})
+        }
+        fn commit(
+            &self,
+            name: &str,
+            expected: &Resource,
+            data: &[u8],
+            mut boundary: impl FnMut(&str),
+        ) -> Result<(), Error> {
+            checked(name)?;
+            verify(expected, data)?;
+            let mut staging = Staging::new(&self.dir)?;
+            boundary("open");
+            let (left, right) = data.split_at(data.len() / 2);
+            staging.file.write_all(left).map_err(io)?;
+            boundary("partial");
+            staging.file.write_all(right).map_err(io)?;
+            boundary("complete");
+            staging.file.sync_all().map_err(io)?;
+            boundary("sync");
+            let source = CString::new(pinned(&staging.file).as_os_str().as_encoded_bytes())
+                .map_err(|_| Error::Invalid)?;
+            let dest = CString::new(name).map_err(|_| Error::UnsafePath)?;
+            // SAFETY: both C strings and descriptors remain live for linkat. Only the source
+            // procfs descriptor is followed. The destination is one checked name relative to dir.
+            let rc = unsafe {
+                libc::linkat(
+                    libc::AT_FDCWD,
+                    source.as_ptr(),
+                    self.dir.as_raw_fd(),
+                    dest.as_ptr(),
+                    libc::AT_SYMLINK_FOLLOW,
+                )
+            };
+            if rc != 0 {
+                return Err(io(std::io::Error::last_os_error()));
+            }
+            boundary("linked");
+            drop(staging);
+            boundary("unlinked");
+            self.dir.sync_all().map_err(io)?;
+            boundary("durable");
+            Ok(())
+        }
+    }
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        fn spec() -> Resource {
+            Resource {
+                size: 3,
+                sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".into(),
+            }
+        }
+        #[test]
+        fn pinned_root_survives_replacement() {
+            let root = std::env::temp_dir().join(format!("pin-{}", std::process::id()));
+            fs::create_dir_all(root.join("inside")).unwrap();
+            fs::create_dir(root.join("outside")).unwrap();
+            let d = Directory::open(&root.join("inside")).unwrap();
+            d.commit("item", &spec(), b"abc", |stage| {
+                if stage == "sync" {
+                    fs::rename(root.join("inside"), root.join("old")).unwrap();
+                    std::os::unix::fs::symlink(root.join("outside"), root.join("inside")).unwrap();
+                }
+            })
+            .unwrap();
+            assert_eq!(fs::read(root.join("old/item")).unwrap(), b"abc");
+            assert!(!root.join("outside/item").exists());
+            fs::remove_dir_all(root).unwrap();
+        }
+
+        #[test]
+        fn crash_boundaries() {
+            if let Ok(stage) = std::env::var("FL_TEST_STAGE") {
+                let dir = Directory::open(Path::new(".")).unwrap();
+                dir.commit("item", &spec(), b"abc", |s| {
+                    if s == stage {
+                        std::process::exit(86)
+                    }
+                })
+                .unwrap();
+                panic!("boundary not reached")
+            }
+            for stage in [
+                "open", "partial", "complete", "sync", "linked", "unlinked", "durable",
+            ] {
+                let root =
+                    std::env::temp_dir().join(format!("crash-{}-{stage}", std::process::id()));
+                fs::create_dir(&root).unwrap();
+                let result = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args([
+                        "--exact",
+                        "transfer::directory::linux::tests::crash_boundaries",
+                    ])
+                    .current_dir(&root)
+                    .env("FL_TEST_STAGE", stage)
+                    .output()
+                    .unwrap();
+                assert_eq!(result.status.code(), Some(86));
+                let dir = Directory::open(&root).unwrap();
+                if root.join("item").exists() {
+                    assert_eq!(fs::read(root.join("item")).unwrap(), b"abc");
+                    assert_eq!(dir.publish("item", &spec(), b"abc"), Err(Error::Conflict));
+                } else {
+                    dir.publish("item", &spec(), b"abc").unwrap();
+                }
+                assert_eq!(fs::read(root.join("item")).unwrap(), b"abc");
+                assert_eq!(dir.read("item", 3).unwrap().unwrap(), b"abc");
+                fs::remove_dir_all(root).unwrap();
+            }
+        }
+    }
+}
