@@ -8,7 +8,7 @@ Test ID | Flags | Constraints and defaults | Local CLI
 options_directory | -d --directory | string | subset
 options_auth_only | --auth-only | action='store_true' | subset
 options_adp_web_access | --adp-web-access | action='store_true' | fixture automation subset
-options_cookie_directory | --cookie-directory | default='~/.pyicloud' | unsupported
+options_cookie_directory | --cookie-directory | default='~/.pyicloud' | fixture automation subset
 options_size | --size | choices=['original', 'medium', 'thumb', 'adjusted', 'alternative'] default=None action='append' type=lower | subset
 options_live_photo_size | --live-photo-size | choices=['original', 'adjusted', 'medium', 'thumb'] default='original' action='store' type=lower | subset
 options_recent | --recent | type=non_negative_int default=None | subset
@@ -56,7 +56,7 @@ options_exclude_filename | --exclude-filename | action='append' | direct subset
 options_temp_suffix | --temp-suffix | type=validate_temp_suffix default='.part' | gateway subset
 options_ignore_indexing_state | --ignore-indexing-state | action='store_true' | subset
 options_username | -u --username | type=lower | subset
-options_password | -p --password | default=None type=str | unsupported
+options_password | -p --password | default=None type=str | fixture automation subset
 options_help | --help -h | action='store_true' | subset
 options_version | --version | action='store_true' | subset
 options_use_os_locale | --use-os-locale | action='store_true' | fixture automation subset

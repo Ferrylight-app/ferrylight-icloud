@@ -20,9 +20,9 @@ import paired
 BASE = "781d0d9e6de5c9c14fc67b740839247524f35e2a"
 CRATE = "ferrylight-icloud-0.1.0"
 FILES = {
-    "jvm-scan": {"jvm.json", "review.sarif"},
-    "cross": {"runtime.json"},
-    "security": {"security.json", "review.sarif"},
+    "jvm-scan": {"jvm.json", "review.sarif", "reconciliation.json"},
+    "cross": {"runtime.json","diagnostics.json"},
+    "security": {"security.json", "review.sarif", "reconciliation.json"},
     "preview": {"fuzz.log", "rust.log", "package.log", "reference.log", "COMMIT", "SHA256SUMS", CRATE+".crate"},
     "performance": {"paired.json", "revisions.txt"},
     "platform": {"platform.log"},
@@ -138,10 +138,13 @@ def fuzz_cases(log):
 
 def cases(root, job, sha):
     if job == "cross":
-        return compare.audit(decode((root/"runtime.json").read_bytes()))
+        runtime = decode((root/"runtime.json").read_bytes())
+        compare.jitter.audit(decode((root/"diagnostics.json").read_bytes()),runtime["preflight"]["cpu"])
+        return compare.audit(runtime)
     if job in ("jvm-scan", "security"):
         data = decode((root/("jvm.json" if job=="jvm-scan" else "security.json")).read_bytes())
         security.check_projection(root, data, sha)
+        require(decode((root/"reconciliation.json").read_bytes()) == security.reconciliation(data["code"],sha))
         return (security.audit_jvm if job=="jvm-scan" else security.audit)(data)
     if job == "performance":
         driver = digest(Path("examples/measure.rs").read_bytes())

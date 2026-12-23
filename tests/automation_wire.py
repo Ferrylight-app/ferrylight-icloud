@@ -65,6 +65,13 @@ def exercise(root,port):
                 ["--webui-api"],["--domain","other"],["--log-level","trace"],["--mfa-no-auto-push"]]:
         invoke(bad,2)
         assert not wire.history
+    invoke(["--password-provider","parameter"],2)
+    invoke(["-p","literal"],2)
+    invoke(["--password-provider","console","--password-provider","console"],2)
+    invoke(["-p","-","--password-provider","keyring","--password-provider","parameter"])
+    assert wire.history[-1]=="fixture/finish"
+    invoke(["--password-provider","keyring"])
+    assert wire.history and all(not x.startswith("fixture/") for x in wire.history)
     invoke(web,130,"cancel")
     assert not wire.history
     invoke(web+["--domain","cn"],0,"approve")
@@ -152,3 +159,66 @@ def exercise(root,port):
         finally:
             server.shutdown()
     print("PASS local approval UI, HTTP origin, expiry hook, timeout, SMTP refusal and recovery")
+
+
+def watch(root,owner,canary,select):
+    import time
+    mirror=root/"mirror"
+    mirror.mkdir(mode=0o700)
+    profiles=root/"leases"
+    profiles.mkdir(mode=0o700)
+    cmd=[sys.executable,"-I","clients/automation.py","--client",sys.argv[1],"--test-ca",str(root/"ca"),
+         "-u",owner,"--directory",str(mirror),"--cookie-directory",str(profiles)]
+    def once(args,code):
+        p=subprocess.run(cmd+args,input=b"{}",capture_output=True,timeout=20)
+        assert p.returncode==code and not p.stdout and canary.encode() not in p.stderr,(p.returncode,p.stderr)
+        return p.stderr
+    once(["--watch-with-interval","-1"],2)
+    once(["--password-provider","parameter"],2)
+    once(["--watch-with-interval","1","--auth-only"],2)
+    profiles.chmod(0o755)
+    once([],1)
+    profiles.chmod(0o700)
+    assert not list(mirror.iterdir())
+    select("watch-unavailable")
+    with subprocess.Popen(cmd+["--webui-api","--watch-with-interval","1"],stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE,stderr=subprocess.PIPE) as child:
+        try:
+            url=child.stdout.readline().decode().strip()
+            assert re.fullmatch("http://127[.]0[.]0[.]1:[0-9]+",url)
+            def request(path,body=None,origin=None,code=200):
+                conn=http.client.HTTPConnection(url[7:],timeout=3)
+                headers={} if body is None else {"Content-Type":"application/x-www-form-urlencoded","Origin":origin}
+                conn.request("GET" if body is None else "POST",path,body,headers)
+                reply=conn.getresponse()
+                content=reply.read()
+                conn.close()
+                assert reply.status==code and canary.encode() not in content
+                return content
+            def until(status,n):
+                end=time.monotonic()+15
+                while time.monotonic()<end:
+                    state=json.loads(request("/status"))
+                    if state["status"]==status and state["cycles"]>=n:
+                        return
+                    time.sleep(.04)
+                raise AssertionError(state)
+            until("retry",0)
+            select("ok")
+            until("idle",2)
+            once([],1)
+            token=re.search(b'value="([a-zA-Z0-9_-]+)"',request("/"))[1]
+            request("/",b"cancel="+token,"http://outside.invalid",403)
+            request("/",b"approve="+token,url,403)
+            request("/",b"cancel="+token,url)
+            out,err=child.communicate(timeout=6)
+            assert child.returncode==130 and not out and b"retry 0" in err and b"idle 2" in err
+            assert canary.encode() not in err
+        finally:
+            if child.poll() is None:
+                child.kill()
+    state=mirror/"ferrylight.state"
+    old=state.read_bytes()
+    assert not once(["--no-progress-bar"],0) and state.read_bytes()==old
+    assert not list(profiles.iterdir())
+    print("PASS watch retry, cache restart, profile exclusion and dashboard cancellation")

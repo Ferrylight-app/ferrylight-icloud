@@ -1,5 +1,8 @@
 """Noninteractive localhost fixture adapter. Requires the installed Rust client and a disposable vault."""
 import argparse
+import fcntl
+import threading
+import contextlib
 from email.message import EmailMessage
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
@@ -26,13 +29,19 @@ def parse():
     parser = Arguments(allow_abbrev=False)
     parser.add_argument("--client", required=True, type=Path)
     parser.add_argument("--test-ca", required=True)
-    parser.add_argument("-u", "--username", required=True, choices=["fixture-login"])
-    parser.add_argument("--auth-only", required=True, action="store_true")
+    parser.add_argument("-u", "--username", required=True, choices=["fixture-login","alice","bob"])
+    mode=parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--auth-only",action="store_true")
+    mode.add_argument("-d","--directory")
+    parser.add_argument("--watch-with-interval",type=int,default=0)
+    parser.add_argument("--no-progress-bar",action="store_true")
+    parser.add_argument("--cookie-directory",type=Path)
+    parser.add_argument("-p","--password",choices=["-"],help="Read synthetic proof from stdin only")
     parser.add_argument("--domain", choices=["com","cn"], default="com")
     parser.add_argument("--log-level", choices=["debug","info","error"], default="debug")
     parser.add_argument("--use-os-locale", action="store_true")
     parser.add_argument("--adp-web-access", action="store_true")
-    parser.add_argument("--password-provider", choices=["console","webui"], default="console")
+    parser.add_argument("--password-provider", choices=["console","webui","parameter","keyring"], action="append")
     parser.add_argument("--mfa-provider", choices=["console","webui"], default="console")
     parser.add_argument("--mfa-no-auto-push", action="store_true")
     parser.add_argument("--webui-host", choices=["127.0.0.1"], default="127.0.0.1")
@@ -46,7 +55,12 @@ def parse():
     parser.add_argument("--notification-email-from")
     parser.add_argument("--notification-script", type=Path)
     a = parser.parse_args()
-    a.web = "webui" in (a.password_provider,a.mfa_provider)
+    a.providers=a.password_provider or (["keyring"] if a.directory else ["parameter"] if a.password else ["console"])
+    if (len(set(a.providers))!=len(a.providers) or ("parameter" in a.providers)!=bool(a.password)
+            or not 0<=a.watch_with_interval<=86400 or a.watch_with_interval and a.auth_only
+            or a.auth_only and a.username!="fixture-login" or a.directory and a.providers!=["keyring"]):
+        parser.error("")
+    a.web = "webui" in a.providers or a.mfa_provider=="webui" or bool(a.directory)
     if a.mfa_no_auto_push and a.mfa_provider=="webui" or a.webui_api and not a.web:
         parser.error("")
     if bool(a.smtp_username)!=bool(a.smtp_password) or a.smtp_no_tls and a.smtp_password:
@@ -67,7 +81,7 @@ def parse():
     return a
 
 
-def approval(a):
+def approval(a,feed=None):
     # This UI never requests or returns credentials. A short-lived token is local to this run.
     token=secrets.token_urlsafe(32)
     class Handler(BaseHTTPRequestHandler):
@@ -92,9 +106,15 @@ def approval(a):
             if self.headers.get_all("Host")!=[host]:
                 return self.respond(403)
             if a.webui_api and self.path=="/status":
-                return self.respond(200,b'{"status":"waiting"}',"application/json")
+                return self.respond(200,json.dumps(feed.snapshot if feed else {"status":"waiting"},
+                                                   separators=(",",":")).encode(),"application/json")
             if self.path!="/":
                 return self.respond(404)
+            if feed:
+                state=feed.snapshot
+                return self.respond(200,('<!doctype html><title>Offline sync</title><p>'+
+                        state["status"]+' '+str(state["cycles"])+'</p><form method="post">'+
+                        '<button name="cancel" value="'+token+'">Stop</button></form>').encode(),"text/html")
             self.respond(200,('<!doctype html><title>Offline fixture</title><form method="post">'
                         '<button name="approve" value="'+token+'">Run synthetic check</button>'
                         '<button name="cancel" value="'+token+'">Cancel</button></form>').encode(),"text/html")
@@ -106,8 +126,10 @@ def approval(a):
                     self.headers.get_all("Content-Length") not in ([str(len(token)+8)],[str(len(token)+7)])):
                 return self.respond(403)
             body=self.rfile.read(int(self.headers["Content-Length"]))
-            for action in ("approve","cancel"):
+            for action in (("cancel",) if feed else ("approve","cancel")):
                 if secrets.compare_digest(body,(action+"="+token).encode()):
+                    if feed:
+                        feed.stop.set()
                     self.server.decision=action
                     return self.respond(200,b"Complete")
             self.respond(403)
@@ -117,6 +139,12 @@ def approval(a):
         server.decision=None
         host=f"127.0.0.1:{server.server_port}"
         print("http://"+host,flush=True)
+        if feed:
+            server.timeout=.2
+            feed.ready.set()
+            while not feed.stop.is_set():
+                server.handle_request()
+            return False
         end=time.monotonic()+30
         for _ in range(32):
             server.timeout=max(0,end-time.monotonic())
@@ -164,6 +192,89 @@ def notify(a,mail_secret):
             client.send_message(msg)
 
 
+class Feed:
+    def __init__(self):
+        self.stop=threading.Event()
+        self.ready=threading.Event()
+        self.snapshot={"status":"starting","cycles":0}
+
+
+def watch(a, cmd, mail_secret):
+    feed=Feed()
+    worker=None
+    cycles=0
+    def progress(status):
+        feed.snapshot=dict(status=status,cycles=cycles)
+        if not a.no_progress_bar and a.log_level!="error":
+            print(status,cycles,file=sys.stderr,flush=True)
+    try:
+        if a.webui_api:
+            worker=threading.Thread(target=approval,args=(a,feed),daemon=True)
+            worker.start()
+            if not feed.ready.wait(3):
+                return 1
+        while not feed.stop.is_set():
+            progress("reading")
+            with subprocess.Popen([*cmd,"--cache",a.directory,"--refresh"],stdin=subprocess.DEVNULL,
+                                  stderr=subprocess.PIPE,stdout=subprocess.DEVNULL,start_new_session=True) as child:
+                end=time.monotonic()+60
+                try:
+                    while True:
+                        if feed.stop.is_set():
+                            return 130
+                        if time.monotonic()>=end:
+                            return 1
+                        try:
+                            _,errors=child.communicate(timeout=.1)
+                            break
+                        except subprocess.TimeoutExpired:
+                            continue
+                finally:
+                    if child.poll() is None:
+                        os.killpg(child.pid,signal.SIGKILL)
+                        child.wait()
+            if child.returncode:
+                if errors.strip()==b"Expired":
+                    progress("expired")
+                    notify(a,mail_secret)
+                    return 1
+                if not a.watch_with_interval or errors.strip()!=b"Retry":
+                    progress("failed")
+                    return 1
+                progress("retry")
+            else:
+                cycles+=1
+                progress("idle")
+                if not a.watch_with_interval:
+                    return 0
+            feed.stop.wait(a.watch_with_interval)
+        return 130
+    finally:
+        feed.stop.set()
+        if worker:
+            worker.join(timeout=2)
+
+
+@contextlib.contextmanager
+def profile_lock(a):
+    if not a.cookie_directory:
+        yield
+        return
+    # Keep state in the OS vault. Use only a private directory as the caller's profile lease.
+    path=a.cookie_directory
+    if not path.is_absolute() or path.resolve(strict=True)!=path:
+        raise ValueError()
+    fd=os.open(path,os.O_DIRECTORY|os.O_NOFOLLOW)
+    try:
+        st=os.fstat(fd)
+        if st.st_uid!=os.geteuid() or st.st_mode & 0o077:
+            raise ValueError()
+        fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        yield
+    finally:
+        os.close(fd)
+
+
 def run():
     a=parse()
     if os.environ.get("FERRYLIGHT_TEST_VAULT")!="disposable":
@@ -171,7 +282,7 @@ def run():
     raw=sys.stdin.buffer.read(4097)
     if len(raw)>4096:
         return 2
-    data=json.loads(raw)
+    data=json.loads(raw or b"{}")
     if not isinstance(data,dict):
         return 2
     mail_secret=None
@@ -179,16 +290,30 @@ def run():
         mail_secret=data.pop("smtp_fixture",None)
         if not isinstance(mail_secret,str) or not re.fullmatch("[0-9a-f]{32}",mail_secret):
             return 2
-    if set(data)!={"port","proof","channel"} or data["channel"] not in ("device","sms"):
+    if a.mfa_no_auto_push and data.get("channel")=="device":
         return 2
-    if a.mfa_no_auto_push and data["channel"]=="device":
-        return 2
-    if a.web and not approval(a):
-        return 130
-    data.update(region=a.domain,approve=a.adp_web_access,
-                trust=True,resend=False,code="fixture-code")
-    cmd=[str(a.client.resolve(strict=True)),"session","login","-u",a.username,"--test-ca",a.test_ca]
-    p=subprocess.run(cmd,input=json.dumps(data).encode(),timeout=30,capture_output=True)
+    binary=str(a.client.resolve(strict=True))
+    args=["-u",a.username,"--test-ca",a.test_ca]
+    with profile_lock(a):
+        if a.directory:
+            if data:
+                return 2
+            return watch(a,[binary,*args],mail_secret)
+        for provider in a.providers:
+            if provider=="keyring":
+                p=subprocess.run([binary,"session","status",*args],stdin=subprocess.DEVNULL,
+                                 capture_output=True,timeout=30)
+                if p.returncode and p.stderr.strip() in (b"Denied",b"Expired"):
+                    continue
+                break
+            if set(data)!={"port","proof","channel"} or data["channel"] not in ("device","sms"):
+                return 2
+            if (provider=="webui" or a.mfa_provider=="webui") and not approval(a):
+                return 130
+            data.update(region=a.domain,approve=a.adp_web_access,
+                        trust=True,resend=False,code="fixture-code")
+            p=subprocess.run([binary,"session","login",*args],input=json.dumps(data).encode(),timeout=30,capture_output=True)
+            break
     if p.returncode and p.stderr.strip()==b"Expired":
         notify(a,mail_secret)
     if a.log_level!="error" or p.returncode:
@@ -198,6 +323,9 @@ def run():
 
 if __name__=="__main__":
     try:
+        def interrupt(signum,frame):
+            raise KeyboardInterrupt()
+        signal.signal(signal.SIGTERM,interrupt)
         sys.exit(run())
     except KeyboardInterrupt:
         sys.exit(130)

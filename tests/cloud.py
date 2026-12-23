@@ -60,6 +60,10 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Location", "/leak")
             self.end_headers()
             return
+        if mode=="watch-unavailable":
+            self.send_response(503)
+            self.end_headers()
+            return
         if mode=="zone-timeout":
             self.close_connection=True
             return
@@ -250,6 +254,8 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         operations.retention(run,select_media,root,cdn.server_port,owner,canary,media_wire.SMALL)
         cdn.shutdown()
     mode="ok"
+    automation_wire.watch(root,owner,canary,select_media)
+    calls.clear()
     cache=root/"cache"
     cache.mkdir(mode=0o700)
     opts=("--cache",str(cache))

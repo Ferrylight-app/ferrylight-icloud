@@ -75,6 +75,17 @@ def projection(code, commit):
     return dict(version="2.1.0", runs=runs)
 
 
+def reconciliation(code, commit):
+    counts = {}
+    for lang, row in code.items():
+        normalized = sorted(json.dumps([rule,int(score) if score == int(score) else score,positions],
+                                       separators=(",",":")) for rule,score,positions in row["alerts"])
+        counts[lang] = dict(source=row["sha256"], rules=row["rules"], total=row["findings"],
+                            locations=sum(len(a[2]) for a in row["alerts"]),
+                            entries=[hashlib.sha256(entry.encode()).hexdigest() for entry in normalized])
+    return dict(revision=commit, counts=counts)
+
+
 def check_projection(root, data, commit):
     require(commit == head())
     for row in data["code"].values():

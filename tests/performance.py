@@ -1,4 +1,5 @@
 """Five alternating release-process pairs. Run in a clean checkout on Linux."""
+import gc
 import hashlib
 import json
 import math
@@ -31,7 +32,7 @@ def fixture():
     Path("target/big.json").write_text(data)
 
 
-def oracle():
+def oracle(diagnostic=None):
     from pyicloud_ipd.services import photos
     root = Path(photos.__file__).resolve().parents[3]
     if subprocess.check_output(["git", "-C", root, "rev-parse", "HEAD"], text=True).strip() != REFERENCE:
@@ -39,8 +40,20 @@ def oracle():
     page = Path("target/big.json").read_text()
     samples = []
     digest = hashlib.sha256()
+    traces = []
+    pauses = []
+    if diagnostic:
+        def collect(phase, info):
+            pauses.append((phase, time.perf_counter_ns(), info["generation"]))
+        gc.callbacks.append(collect)
+        if diagnostic == "manual":
+            gc.disable()
     for i in range(1100):
         data = page.replace("z0000", f"z{i:04}")
+        if diagnostic:
+            pauses.clear()
+            before = resource.getrusage(resource.RUSAGE_SELF)
+            cpu = time.process_time_ns()
         start = time.perf_counter_ns()
         v = json.loads(data)
         masters = {r["recordName"]: r for r in v["records"] if r["recordType"] == "CPLMaster"}
@@ -51,9 +64,23 @@ def oracle():
                 items.append(dict(id=r["recordName"], live=photos.LivePhotoVersionSize.ORIGINAL in asset.versions, zone=v["zone"]))
         output = json.dumps(dict(items=items, next="r:128"), separators=(",", ":"))
         elapsed = time.perf_counter_ns() - start
+        if diagnostic:
+            used = time.process_time_ns()-cpu
+            after = resource.getrusage(resource.RUSAGE_SELF)
+            events = list(pauses)
+            gc_ns = sum(max(0, min(stop, start+elapsed)-max(begin, start))
+                        for (_, begin, _), (_, stop, _) in zip(events[::2], events[1::2]))
+            if i>=100:
+                traces.append([used, gc_ns, after.ru_nivcsw-before.ru_nivcsw, after.ru_minflt-before.ru_minflt])
         digest.update(output.encode())
         if i >= 100:
             samples.append(elapsed)
+    if diagnostic:
+        gc.callbacks.remove(collect)
+        gc.enable()
+        print(json.dumps(dict(mode=diagnostic, traces=traces, samples=samples, digest=digest.hexdigest(),
+                              peak_KiB=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)))
+        return
     raw = samples.copy()
     samples.sort()
     print(json.dumps(dict(digest=digest.hexdigest(), samples=raw, peak_KiB=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss, metrics=[samples[499], samples[949], samples[989],
@@ -88,6 +115,8 @@ def medians(rows):
 if __name__ == "__main__":
     if len(sys.argv) == 1:
         batch()
+    elif len(sys.argv)==3 and sys.argv[1]=="--diagnose" and sys.argv[2] in ("normal","manual"):
+        oracle(sys.argv[2])
     elif sys.argv[1:] == ["--oracle"]:
         oracle()
     else:

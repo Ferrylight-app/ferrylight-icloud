@@ -9,6 +9,7 @@ import sys
 
 sys.path.insert(0, str(Path("tests").resolve()))
 import paired
+import jitter
 from performance import EXPECTED, REFERENCE, TEMPLATE, fixture
 
 ORDER = ["rust", "kotlin", "binding", "icloudpd", "echo", "ping"]
@@ -84,6 +85,7 @@ def main():
             batch.append(row)
             Path("target/cross/runtime.json").write_text(json.dumps(data,separators=(",",":")))
     audit(data)
+    jitter.run(Path("target/cross/diagnostics.json"))
     for name in ORDER:
         rows=[r["metrics"] for batch in data["runs"] for r in batch if r["name"]==name]
         print(name, "median", list(map(statistics.median,zip(*rows))))

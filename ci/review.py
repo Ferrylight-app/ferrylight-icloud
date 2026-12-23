@@ -45,7 +45,6 @@ def approved(reviews, data, reviewer, author):
 
 def check(who, roots):
     data = statement(who, roots)
-    print("Independent reviewer input", json.dumps(data, sort_keys=True))
     print("Required review body", message(data))
     key = os.getenv("SECURITY_REVIEWER_ID", "")
     if not re.fullmatch("[1-9][0-9]{0,15}", key) or os.getenv("GITHUB_EVENT_NAME") != "pull_request":

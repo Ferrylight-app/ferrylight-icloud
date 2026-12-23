@@ -19,6 +19,7 @@ const HELP: &str =
 [--library NAME] [--refresh] [--ignore-indexing-state] [--recent N]
 [--exclude-filename PATTERN]... [--skip-screenshots] [--skip-photos | --skip-videos] [--skip-live-photos]
 [--skip-created-before ISO_DATE_OR_TIMESTAMP] [--skip-created-after ISO_DATE_OR_TIMESTAMP]
+Use --mobile before legacy commands for noninteractive diagnostics.
 Fixture alias: session login|status|refresh|logout -u fixture-login --test-ca PATH
 Fixture read aliases: live-check --albums|--storage|--people -u PROFILE --test-ca PATH
 Fixture aliases: storage | people | upload --confirm-write | edit --confirm-write (require --test-ca)
@@ -659,6 +660,49 @@ fn command(mut args: Vec<String>) -> Result<Options, ()> {
     Ok(options)
 }
 
+/// Noninteractive compatibility boundary. Never ask for secrets or import a mobile keychain.
+fn mobile(args: &[String]) -> ExitCode {
+    let words: Vec<_> = args.iter().map(String::as_str).collect();
+    let failure = |status: u8, message: &str| {
+        eprintln!("{message}");
+        ExitCode::from(status)
+    };
+    let usage = concat!(
+        "Usage: icloud-cli live-check [--write <fixtures-dir> | --relogin | --albums | --people | --storage |\n",
+        "  --album-create <folderId> <name> [<since>] | --album-add <albumId> <assetId>...] | fixtures <dir>\n",
+        "       icloud-cli login <session-file> | contract-check --session <session-file> [--upload <dir>]\n",
+        "       icloud-cli session login"
+    );
+    let operand =
+        |v: &str| !v.is_empty() && !v.starts_with('-') && !v.chars().any(char::is_control);
+    let interactive = || {
+        failure(
+            2,
+            "An interactive terminal is required for hidden password and 2FA input.",
+        )
+    };
+    match words.as_slice() {
+        ["--help"] => {
+            println!("{usage}\nNoninteractive compatibility mode. Interactive login and changes to live libraries are unavailable.\n{HELP}");
+            ExitCode::SUCCESS
+        }
+        ["session","login"] => failure(1,"Session login failed; previous stored snapshot retained. Stop sources before recovery."),
+        ["session",..] => failure(2,"Usage: icloud-cli session login (interactive macOS terminal; no credential arguments)"),
+        ["contract-check","--session",path] if operand(path) => {
+            // A plaintext mobile snapshot cannot establish a trusted Secret Service profile.
+            println!(r#"{{"status":"reauth_required","exitCode":4,"step":"session","reason":"no usable saved session; run icloud-cli login","shape":[]}}"#);
+            ExitCode::from(4)
+        }
+        ["contract-check",..] => failure(2,"Usage: icloud-cli contract-check --session <file> [--upload <dir with .jpg/.mp4>]"),
+        ["login", path] if operand(path) => interactive(),
+        ["live-check"] | ["live-check","--albums"|"--people"|"--storage"|"--relogin"] => interactive(),
+        ["live-check","--album-add",album,asset,rest @ ..]
+            if operand(album) && operand(asset) && rest.iter().all(|s|operand(s)) => interactive(),
+        ["live-check","--album-create",folder,name] if operand(folder) && operand(name) => interactive(),
+        _ => failure(2,&format!("{usage} (no credential arguments)"))
+    }
+}
+
 fn main() -> ExitCode {
     let Ok(args) = std::env::args_os()
         .skip(1)
@@ -667,6 +711,9 @@ fn main() -> ExitCode {
     else {
         return ExitCode::from(2);
     };
+    if args.first().is_some_and(|s| s == "--mobile") {
+        return mobile(&args[1..]);
+    }
     if args.len() == 1 {
         match args[0].as_str() {
             "-h" | "--help" => {

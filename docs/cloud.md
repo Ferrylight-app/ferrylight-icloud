@@ -226,3 +226,20 @@ Only assets with a unique, visible record and verified copies of every part are 
 by the host. A day starts at UTC midnight. `--auto-delete` requires one exact asset ID,
 a second confirmation and its downloaded name. It quarantines the verified original.
 Use `--restore` to reverse that operation. This is a separate manual confirmation boundary.
+
+### Disposable automation
+
+Run `clients/automation.py` with a disposable Secret Service in tests/vault.sh.
+Use `--auth-only` for one fixture login or `--directory PRIVATE_CACHE` for
+a snapshot refresh. A watch interval in seconds repeats the latter operation.
+Retryable reads wait for the next interval. Expiry ends the watch and triggers
+the configured notification. Use `--webui-api` to print the loopback dashboard
+address with read-only progress and nonce-protected cancellation. SIGTERM exits
+130 and reaps an active child. No remote browser mode is supported.
+
+Repeated `--password-provider` values define fallback order. Keyring probes the
+existing disposable vault. Parameter requires `-p -` and reads the fixture proof
+from bounded JSON stdin. Console uses the same stream. Web UI requires explicit
+approval without receiving credentials. The cookie-directory option leases a
+private existing directory during the operation. Session data remains in the OS
+vault. This does not read or write icloudpd cookie files or accept passwords in argv.

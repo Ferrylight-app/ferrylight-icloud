@@ -2,6 +2,8 @@ import tempfile
 from pathlib import Path
 import copy
 import hashlib
+import subprocess
+import os
 import unittest
 import gate
 from capture import scan
@@ -103,6 +105,29 @@ class Evidence(unittest.TestCase):
             self.assertIn(path.encode(),raw)
             (root/"review.sarif").write_bytes(raw)
             security.check_projection(root,good,commit)
+            source=root/"original"
+            source.mkdir()
+            (source/"java.sarif").write_bytes(gate.encode(document))
+            good["code"]["java"]["sha256"]=gate.digest(gate.encode(document))
+            raw=security.render(good["code"],commit)
+            (root/"review.sarif").write_bytes(raw)
+            output=root/"jvm.json"
+            output.write_bytes(gate.encode(good))
+            def reconcile():
+                return subprocess.run(["node","ci/reconcile.cjs",source,output],capture_output=True,
+                                      env={**os.environ,"EXPECTED_SHA":commit}).returncode
+            self.assertEqual(reconcile(),0)
+            proof=gate.decode((root/"reconciliation.json").read_bytes())
+            self.assertEqual(proof,security.reconciliation(good["code"],commit))
+            self.assertNotIn(b"private-canary",gate.encode(proof))
+            # Remove the finding and re-seal the Python summaries. Node must detect
+            # the discrepancy against the raw scanner result independently.
+            reduced=copy.deepcopy(good)
+            reduced["code"]["java"].update(findings=0,alerts=[])
+            output.write_bytes(gate.encode(reduced))
+            (root/"review.sarif").write_bytes(security.render(reduced["code"],commit))
+            self.assertNotEqual(reconcile(),0)
+            output.write_bytes(gate.encode(good))
             for before, after in ((b'"startLine":34',b'"startLine":33'), (commit.encode(),b'f'*40),
                                   (path.encode(), b'other.java'), (b'"ruleId":"r"',b'"ruleId":"x"')):
                 (root/"review.sarif").write_bytes(raw.replace(before,after))

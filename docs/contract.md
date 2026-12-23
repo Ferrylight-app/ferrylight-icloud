@@ -232,3 +232,29 @@ The job uses the public reviews API with no credentials. Unavailable, ambiguous,
 dismissed, stale or missing approval leaves security blocked. This mechanism only
 applies to same-repository PRs. A main-branch build cannot inherit an approval.
 Automated checks remain mandatory. No review overrides scanner failures.
+
+Before discarding raw SARIF, [a separate Node verifier](../ci/reconcile.cjs)
+reads every original result and rule independently of the Python reducer. It checks
+multiplicity, severity, paths, lines, repository file hashes and input digests. Both
+jobs publish `reconciliation.json` with totals and per-result digests. Reviewers
+can rerun `security.reconciliation(code, commit)` from the checked-out ci directory
+on each summary's code object. The gate requires an exact match. Removing a finding
+and resealing the Python summaries is a negative test. This provides a second check
+on the runner. An external reviewer still cannot reconstruct the original reports
+from hashes or independently prove that CodeQL itself emitted every possible alert.
+Only the review body digest is logged by the release gate.
+
+`ferrylight-cloud --mobile` selects legacy noninteractive command grammar, stream
+routing and exit statuses. Missing mobile snapshots produce a reauthentication JSON
+line. This mode does not read arbitrary credential files, launch an interactive
+session or dispatch live operations. The public help describes the commands this
+build can actually run. Use the documented --test-ca aliases for synthetic reads,
+sign-in and mutations. An optional isolated reference executable may be passed to
+tests/mobile_contract.py. Exact streams are required for its differential verdict.
+
+The cross-runtime job also runs six interleaved diagnostic pairs with CPython's
+normal collector and with cyclic collection deferred until process exit. Both
+processes check the projection digest. diagnostics.json stores wall time and four
+counters per sample (process CPU ns, GC pause ns, involuntary switches, minor
+faults). These probes run after the uninstrumented comparison. The manual mode
+is diagnostic only. Both cohorts and all original noisy measurements are retained.
