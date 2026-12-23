@@ -784,6 +784,24 @@ class Peer(BaseHTTPRequestHandler):
             if mode=="probe-offline" and path.endswith("/validate"):
                 assert good
                 return self.send(503)
+            if mode=="matrix-mail" and path.endswith("/validate"):
+                assert good
+                return self.send(200,dict(dsInfo={"dsid":owner,"hsaVersion":2,"hasICloudQualifyingDevice":True},
+                        hsaChallengeRequired=True,hsaTrustedBrowser=False,webservices={}))
+            if mode in ("matrix-consent","matrix-denied") and not path.endswith("/validate"):
+                assert good
+                params=urllib.parse.parse_qs(self.path.partition("?")[2])
+                assert params["dsid"]==[owner] and params["clientId"][0].startswith("auth-")
+                if path.endswith("/requestWebAccessState"):
+                    self.server.workflow=data["workflowUuid"]
+                    assert uuid.UUID(self.server.workflow).version==4
+                    return self.send(200,dict(isWebAccessAllowed=mode=="matrix-consent",isDeviceConsentedForPCS=True))
+                if path.endswith("/generateSessionIdToken"):
+                    assert self.command=="GET"
+                    return self.send(200,{})
+                assert path.endswith("/requestPCS") and data==dict(workflowUuid=self.server.workflow,appName="photos",
+                                                               derivedFromUserAction=True,isFinalAttempt=False)
+                return self.send(200,dict(status="success"))
             if mode=="profile-expired" and path.endswith("/validate"):
                 assert good
                 return self.send(401)
@@ -1015,7 +1033,13 @@ with tempfile.TemporaryDirectory() as tmp:
             command_evidence(p,reply)
         if args[0]=="contract-check":
             assert p.stdout.count(b"\n")==1
-            shape=reply["shape"]
+            shape=reply.get("httpTrace",reply["shape"])
+            if reply["step"]=="index":
+                fields=["validate HTTP 200","validate dsInfo.dsid: string","validate webservices.ckdatabasews.url: string",
+                        "validate webservices.photosupload.url: string"]
+                if "schema" in reply:
+                    fields.insert(0,"records/query records: "+reply["schema"]["records"])
+                assert reply["shape"]==fields,name
             steps=[r[4] for r in events if r[0]==case and r[4] is not None]
             assert [int(r.split(" HTTP ")[1]) for r in shape]==steps
             contracts.append([case,reply["status"],reply["exitCode"],reply["step"],reply["reason"],shape,sha(p.stderr),reply.get("schema")])
@@ -1034,6 +1058,29 @@ with tempfile.TemporaryDirectory() as tmp:
         return reply
 
     run("mobile-login",["session","login"],0,"login",accepted=True)
+    if len(sys.argv)==3 and sys.argv[2]=="--options":
+        from option_installed import collect
+        def start(behavior):
+            global case,mode
+            case,mode=rnd(),behavior
+            return case
+        def trace():
+            assert not errors
+            return [[method,path.split("/")[-1],status] for ident,method,host,path,status in events if ident==case]
+        cmd=[exe.with_name("ferrylight-download"),"direct","--local-ca",ca,"--port",str(server.server_port),
+             "--username",profile,"--auth-only"]
+        start("matrix-denied")
+        denied=subprocess.run([*cmd,"--adp-web-access"],cwd=root,input=b"",capture_output=True,timeout=15)
+        assert denied.returncode==1 and json.loads(denied.stdout)==dict(index=1,ok=False)
+        assert [r[1] for r in trace()]==["validate","requestWebAccessState"]
+        for wrong in (["--password","unsafe"],["--password","-","--watch-with-interval","1"],
+                      ["--password","-","--password-provider","keyring"],["--mfa-no-auto-push"]):
+            start("never")
+            bad=subprocess.run([*cmd,*wrong],cwd=root,input=b"",capture_output=True,timeout=10)
+            assert bad.returncode==2 and not bad.stdout and bad.stderr==b"Invalid direct options\n" and not trace()
+        collect(exe,ca,key,server.server_port,profile,start,trace,login,confidential)
+        server.shutdown()
+        sys.exit(0)
     run("mobile-status",["session","status"],0,"restore")
     run("session-alias",["session","status"],0,"restore")
     run("mobile-refresh",["session","refresh"],0,"renew")
@@ -1155,7 +1202,7 @@ with tempfile.TemporaryDirectory() as tmp:
     for reason in ("clash","no-owner"):
         profiles(reason,listing,1,[dict(index=1,ok=False)],progress,reason)
     profiles("baseline",session_options,0,[first],progress)
-    prompt=[*session_options,"--password-provider","console","--mfa-provider","console"]
+    prompt=[*session_options,"--password-provider","console","--mfa-provider","console","--mfa-no-auto-push"]
     profiles("reauth-many",[*prompt,"-u",rnd()],2,[],b"Invalid direct options\n")
     profiles("reauth-repeat",[*prompt,"--watch-with-interval","1"],2,[],b"Invalid direct options\n")
     profiles("reauth-owner",prompt,1,[dict(index=1,ok=False)],progress,"never",secret=rnd()+"@example.invalid")

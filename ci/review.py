@@ -15,7 +15,7 @@ AUTHOR_ID = 28957303
 # never a human approval. Any change in the exercised sources requires triage.
 PROBE = "tests/webview/SessionProbe.java"
 SOURCE = "8fb4c0c1de7a8eb6a04751bd1eb79325d9efac0eb9f1c6323b511168433f1ba2"
-CONTEXT = "3cc02bfaf532cb9ec25d405370f9562a9b46ef4ef7b162d8a5ae196b6bf2b10c"
+CONTEXT = "82afaba16bee8b8a9babda3cc09c8ed53b7fc537363817593f6f3432124e7bcf"
 INPUTS = ["src", "tests", "clients", "Cargo.toml", "Cargo.lock", "ci/webview.sh",
           "ci/platform.sh", ".github/workflows/verify.yml"]
 RULES = {"java":120, "actions":23, "javascript":103, "python":50, "rust":29}

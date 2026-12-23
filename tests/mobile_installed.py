@@ -53,6 +53,19 @@ def probe(exe, ca, port, user, password, start, observe, confidential):
                 before=invoke(["session","login"],(user+"\n"+password+"\n").encode())
                 assert before.returncode==0 and not before.stderr and json.loads(before.stdout)["authenticated"]
                 confidential(before.stdout)
+            if name=="transport":
+                for http,code,status,reason in ((421,4,"reauth_required","session rejected"),
+                                                (429,5,"network","CloudKit (HTTP 429)"),
+                                                (503,5,"network","CloudKit (HTTP 503)")):
+                    start(dict(model,fault=str(http)),{})
+                    failure=invoke(["contract-check","--session",profile,"--compat-json"])
+                    confidential(failure.stdout+failure.stderr)
+                    assert failure.returncode==code and not failure.stderr
+                    assert json.loads(failure.stdout)==dict(status=status,exitCode=code,step="index",reason=reason,shape=[
+                        "validate HTTP 200","validate dsInfo.dsid: string","validate webservices.ckdatabasews.url: string",
+                        "validate webservices.photosupload.url: string"])
+                    assert [(row[2].rsplit("/",1)[1],row[3]) for row in observe()]==[("validate",200),("query",http)]
+                    assert files()==initial
             if name in ("albums","people"):
                 for fault in (["absent","denied","foreign","wrong-id","ambiguous"] if name=="albums" else ["absent"]):
                     start(dict(model,fault=fault),{})
@@ -130,7 +143,7 @@ def probe(exe, ca, port, user, password, start, observe, confidential):
                 assert clean.returncode==0 and not clean.stderr and json.loads(clean.stdout)["stage"]=="cleanup-observed"
                 assert state==dict(transfers=[sha(picture())]*2,commits=2,removed=True)
             else:
-                p=invoke(["contract-check","--session",profile] if name in ("shape","transport","cut") else args)
+                p=invoke(["contract-check","--session",profile,"--compat-json"] if name in ("shape","transport","cut") else args)
             confidential(p.stdout+p.stderr)
             assert all(x.encode() not in p.stdout+p.stderr for x in (user,password,profile))
             assert files()==initial
@@ -139,7 +152,7 @@ def probe(exe, ca, port, user, password, start, observe, confidential):
                 lines=p.stdout.splitlines(keepends=True)
                 assert len(lines)==(3 if name=="late-video" else 1)
                 for line in lines:
-                    assert line==(json.dumps(json.loads(line),separators=(",",":"),sort_keys=True)+"\n").encode()
+                    assert line==(json.dumps(json.loads(line),separators=(",",":"),sort_keys=name not in ("shape","transport","cut"))+"\n").encode()
                 result=json.loads(lines[0])
                 if name in ("albums","people"):
                     assert result["zones"]==dict(private=1,shared=0)
@@ -164,8 +177,11 @@ def probe(exe, ca, port, user, password, start, observe, confidential):
                     assert result["exitCode"]==p.returncode and result["step"]=="index"
                     assert result["status"]==("contract_broken" if name=="shape" else "network")
                     assert result["reason"]=={"shape":"CloudKit records are missing","transport":"CloudKit (HTTP 503)",
-                                              "cut":"transport unavailable"}[name]
-                    assert isinstance(result["shape"],list)
+                                              "cut":"network: EOFException"}[name]
+                    assert list(result)==["status","exitCode","step","reason","shape"]
+                    expected=["validate HTTP 200","validate dsInfo.dsid: string","validate webservices.ckdatabasews.url: string",
+                              "validate webservices.photosupload.url: string"]
+                    assert result["shape"]==(["records/query records: string"] if name=="shape" else [])+expected
                 if name!="terminal":
                     assert not p.stderr
             trace=observe()

@@ -769,6 +769,13 @@ fn mobile_direct(args: &[String]) -> Option<ExitCode> {
         }
         words.push("--confirm-write");
     }
+    let compact = matches!(
+        words.as_slice(),
+        ["contract-check", "--session", _, "--compat-json"]
+    );
+    if compact {
+        words.pop();
+    }
     let op = match words.as_slice() {
         ["session", "login"] => vec!["login"],
         ["session", "status"] => vec!["restore"],
@@ -854,7 +861,7 @@ fn mobile_direct(args: &[String]) -> Option<ExitCode> {
     let mut command = transport.to_vec();
     command.push(profile.to_owned());
     command.extend(op.into_iter().map(str::to_owned));
-    Some(ExitCode::from(direct(&command).unwrap_or(1)))
+    Some(ExitCode::from(direct(&command, compact).unwrap_or(1)))
 }
 
 fn mobile(args: &[String]) -> ExitCode {
@@ -1023,7 +1030,7 @@ fn directory_job(dir: &str, probe: bool) -> Option<Vec<String>> {
 }
 
 #[cfg(target_os = "linux")]
-fn direct(args: &[String]) -> Option<u8> {
+fn direct(args: &[String], compact: bool) -> Option<u8> {
     use ferrylight_icloud::client::direct::{scope, secret::SecretService, Direct};
     use std::io::{self, BufRead, IsTerminal, Read, Write};
     let ca;
@@ -1092,6 +1099,22 @@ fn direct(args: &[String]) -> Option<u8> {
     };
     Some(client.execute(ops, &mut ask, &mut |s| {
         let mut out = io::stdout().lock();
+        if compact {
+            #[derive(serde::Serialize, serde::Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Report {
+                status: String,
+                exit_code: u8,
+                step: String,
+                reason: String,
+                shape: Vec<String>,
+            }
+            let Ok(summary) = serde_json::from_str::<Report>(s) else {
+                return false;
+            };
+            return serde_json::to_writer(&mut out, &summary).is_ok()
+                && writeln!(out).and_then(|_| out.flush()).is_ok();
+        }
         writeln!(out, "{s}").and_then(|_| out.flush()).is_ok()
     }))
 }
@@ -1106,7 +1129,7 @@ fn main() -> ExitCode {
     };
     #[cfg(target_os = "linux")]
     if args.first().is_some_and(|s| s == "direct") {
-        return ExitCode::from(direct(&args[1..]).unwrap_or_else(||{
+        return ExitCode::from(direct(&args[1..],false).unwrap_or_else(||{
  println!("{}",serde_json::json!({"stage":"vault","ok":false,"codeAccepted":false,"authenticated":false}));1
  }));
     }

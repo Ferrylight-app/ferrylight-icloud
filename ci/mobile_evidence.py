@@ -24,14 +24,14 @@ INPUTS = {
 }
 
 OUTPUT = {
-    "cut": "4e9e3854db7f9651ce07722a4baf8058ec9079fa793a974c597953d13cf9dee6",
+    "cut": "e08285a9da975e29c43a0d5b35ae0bf235d90945781c412507fcf3154d51e791",
     "late-video": "cf7e096052243d682b9a0576329185faa81844009355267bbdb3533643014d05",
     "storage": "bb77b609b3e3009aa869d80b40756dde655d6f6a12f1d896d072c80df7c63f79",
     "albums": "63272e35fef85e4fec702ba3596649ddc944f25900670169462b1380c8d6cdb7",
     "people": "f0d2d46592457c9d37471f00f3023b4ae3f925d0eeccc678fa382993fe8f2a7a",
     "summary": "217b8b48698b23ee87e09ccc6d273aa0c850afdb7916c9e4f4fa62f11897e89a",
-    "shape": "d727421fe1a8d7b7dbf2698ac535b866a31961cc4ebb443e41e0c54c5f35d68e",
-    "transport": "bac42ea1fd5e26609bfcfd117af216bed0e3ca363faaf68d4b9eab0d93e0d3e0",
+    "shape": "f78a9329b4d1f7b42d0482695083a5e19ec89256ac7f56f8145d8654f6010c30",
+    "transport": "6baa5ad2a687adf827ab196aa47fbff7964a3c286c0c2e75078e0675d28f960d",
     "write-metadata": "2acc6a3c82176bc49c5f14b20a75d7bcd02d085bd2d7740afb1cae09f9491a29",
     "help": "ce069d0943a1491fe7e59db3242ca0903946b9b6a57e987fc341bf0e54cd5f78",
     "terminal": "fcb0aff0084cae810fea97648a95985bff76af343fa85628c8413652d512c2b8",
@@ -78,7 +78,7 @@ def commands(name,args,movie_digest,job):
         return [["--mobile",*args]]
     words=[args]
     if name in ("cut","shape","transport"):
-        words=[["contract-check","--session","_"]]
+        words=[["contract-check","--session","_","--compat-json"]]
     elif name=="terminal":
         words.append(["session","status"])
     elif name=="late-video":

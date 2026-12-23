@@ -27,7 +27,7 @@ FILES = {
     "jvm-scan": {"jvm.json", "review.sarif", "reconciliation.json"},
     "cross": {"runtime.json","ffi-cost.json","diagnostics.json","rust-trace.json"},
     "security": {"security.json", "review.sarif", "reconciliation.json"},
-    "preview": {"mobile-installed.json","direct.json","cloud.bin","download.bin","fetch.bin","delivery.json","comparisons.jsonl","fuzz.log", "rust.log", "package.log", "reference.log", "COMMIT", "SHA256SUMS", CRATE+".crate"},
+    "preview": {"option-reference.json","option-installed.json","mobile-installed.json","direct.json","cloud.bin","download.bin","fetch.bin","delivery.json","comparisons.jsonl","fuzz.log", "rust.log", "package.log", "reference.log", "COMMIT", "SHA256SUMS", CRATE+".crate"},
     "performance": {"paired.json", "revisions.txt", "control-trace.json"},
     "platform": {"platform.log","device.json"},
 }
@@ -170,6 +170,8 @@ def cases(root, job, sha):
     native=decode((root/"direct.json").read_bytes())
     delivery.direct(native,sha,root/(CRATE+".crate"))
     mobile_evidence.validate(decode((root/"mobile-installed.json").read_bytes()),native)
+    import option_audit
+    option_audit.check(root,native,decode)
     delivery.gateway(decode((root/"delivery.json").read_bytes()),sha,root/(CRATE+".crate"))
     rust = (root/"rust.log").read_text()
     names = re.findall(r"^test (\S+) \.\.\. ok$", rust, re.M)

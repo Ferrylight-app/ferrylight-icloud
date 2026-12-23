@@ -11,6 +11,7 @@ dbus-run-session -- bash -ec '
     echo
     export FERRYLIGHT_TEST_VAULT=disposable
     if [[ -n ${FL_DELIVERY:-} ]]; then
+        if [[ -n ${FL_INSTALLED_OPTIONS:-} ]]; then python3 -B tests/direct.py "$1" --options; fi
         python3 -B tests/direct.py "$1"
         python3 -B tests/delivery.py "$(dirname "$1")/ferrylight-fetch"
     fi

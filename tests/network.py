@@ -94,6 +94,7 @@ class Handler(BaseHTTPRequestHandler):
             more = self.path.endswith("&cursor=second")
             item = dict(id="asset", kind="image", asset={"assetDate": {"value": 500}},
                         master={"resOriginalRes": {"value": dict(size=len(blob), sha256=hashlib.sha256(blob).hexdigest())}})
+            if mode=="matrix": item["asset"]["assetDate"]["value"]=1700000000000
             page = dict(zone="PrimarySync", status=200, changes=[] if more else [item])
             if "&base=" in self.path:
                 base=self.path.split("&base=",1)[1].split("&")[0]
@@ -110,7 +111,7 @@ class Handler(BaseHTTPRequestHandler):
             if mode=="subset" and not more:
                 page["changes"].append(dict(item,id="second"))
                 page["albums"]=[dict(id="album",kind="album",name="Park",members=["second"])]
-            if mode=="two" and not more:
+            if mode in ("two","matrix") and not more:
                 page["changes"].append(dict(item,id="second"))
             if mode == "video":
                 item["kind"]="video"
@@ -130,6 +131,8 @@ class Handler(BaseHTTPRequestHandler):
                 page.update(next="second")
             return self.send(200, page)
         if self.path.startswith("/media?"):
+            if mode=="matrix" and self.server.counter:
+                self.server.counter.hold()
             if mode == "second_unavailable" and token == "Bearer " + second:
                 return self.send(503)
             destinations = {

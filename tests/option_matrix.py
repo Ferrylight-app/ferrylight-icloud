@@ -1,0 +1,136 @@
+"""Public single-switch inputs for installed and pinned subprocesses. No recorded replies."""
+import threading
+import time
+import ctypes
+import os
+import struct
+import shlex
+import hashlib
+import json
+
+import network
+from pathlib import Path
+
+MEDIA = {
+    "auto-delete": [], "delete-after-download": [], "delete-list": ["list"],
+    "delete-list-allow-undated": [], "delete-list-max": ["51"], "keep-icloud-recent-days": ["2"],
+    "keep-unicode-in-filenames": [], "prune-orphans": [], "prune-orphans-adopt-existing": [],
+    "temp-suffix": [".partial"], "threads-num": ["3"], "use-os-locale": [],
+    "username": ["alice"], "watch-with-interval": ["1"],
+}
+MAIL = {"smtp-host":["127.0.0.1"],"smtp-port":["PORT"],"smtp-username":["user@example.invalid"],
+        "smtp-password":["-"],"smtp-no-tls":[],"notification-email":["target@example.invalid"],
+        "notification-email-from":["source@example.invalid"],"notification-script":["HOOK"]}
+AUTH = {"no-progress-bar": [], "adp-web-access":[], "cookie-directory":["private"], "domain":["cn"], "log-level":["error"],
+        "mfa-no-auto-push":[], "mfa-provider":["console"], "password":["-"], "password-provider":["console"],
+        "webui-host":["127.0.0.1"], "webui-api":[]}
+FLAGS = MEDIA | MAIL | AUTH
+assert len(FLAGS)==33
+
+
+def args(name, side):
+    base=[] if name=="username" else ["--username","alice"]
+    if name in MEDIA:
+        if name.startswith("prune"):
+            base+=["--library","SharedSync-one"]
+        if not name.startswith("delete-list"):
+            base+=["--directory","out","--folder-structure","none"]
+        if name.startswith("delete-list-"):
+            base+=["--delete-list","list"]
+        if name=="prune-orphans-adopt-existing":
+            base+=["--prune-orphans"]
+    else:
+        base+=["--auth-only"]
+    if name in MAIL and name!="notification-script":
+        for key in ["smtp-host","smtp-port","notification-email","smtp-username","smtp-password"]:
+            if key!=name and (key not in {"smtp-username","smtp-password"} or name in {"smtp-username","smtp-password"}):
+                base+=["--"+key,*MAIL[key]]
+    if name in {"smtp-username","smtp-password"}:
+        base+=["--notification-email-from","source@example.invalid"]
+    if name=="mfa-no-auto-push":
+        base+=["--password-provider","console","--mfa-provider","console"]
+    if name=="mfa-provider":
+        base+=["--password-provider","console"]
+    if name.startswith("webui-"):
+        base+=["--password-provider","console"]
+        if name=="webui-host":
+            base+=["--webui-api"]
+    return base+(["--"+name,*FLAGS[name]] if side else [])
+
+
+def prepare(root,name):
+    (root/"out").mkdir(mode=0o700)
+    (root/"private").mkdir(mode=0o700)
+    if name.startswith("delete-list"):
+        rows=["asset.JPG\t"+str(len(network.JPEG))+("" if name.endswith("undated") else "\t1700000000")]
+        if name=="delete-list-max":
+            rows += [f"absent{i}.jpg\t1\t1700000000" for i in range(50)]
+        (root/"list").write_text("\n".join(rows)+"\n")
+    if name.startswith("prune") or name=="auto-delete":
+        (root/"out/asset.JPG").write_bytes(network.JPEG)
+        (root/"out/unmanaged").write_bytes(b"keep")
+    hook=root/"notice"
+    hook.write_text('#!/bin/sh\ntest "$#" = 0 && echo ok >> '+shlex.quote(str(root/"seen"))+"\n")
+    hook.chmod(0o700)
+
+
+def digest(value):
+    return hashlib.sha256(value).hexdigest()
+
+
+def files(root):
+    paths=[root/"seen",*(root/"out").rglob("*")]
+    return [[str(p.relative_to(root)),digest(p.read_bytes())] for p in sorted(paths) if p.is_file() and not p.is_symlink()]
+
+
+def bound(rows,program):
+    return dict(revision=os.environ["EXPECTED_SHA"],run=os.environ["GITHUB_RUN_ID"],attempt=os.environ["GITHUB_RUN_ATTEMPT"],
+                program=program,cases=rows)
+
+
+def stamp(name):
+    fields=[name,args(name,0),args(name,1),digest(network.JPEG),1700000000000,
+            "SharedSync-one" if name.startswith("prune") else "PrimarySync","alice","v2",
+            digest(Path(__file__).read_bytes())]]
+    return digest(json.dumps(fields,separators=(",",":")).encode())
+
+class Requests:
+    """Overlap is sampled while the first response is intentionally held."""
+    def __init__(self):
+        self.lock=threading.Lock()
+        self.pending=0
+        self.peak=0
+
+    def hold(self):
+        with self.lock:
+            self.pending+=1
+            self.peak=max(self.peak,self.pending)
+        time.sleep(.15)
+        with self.lock:
+            self.pending-=1
+
+
+class Parts:
+    """Observe short-lived staging names without modifying either writer."""
+    def __init__(self,root):
+        libc=ctypes.CDLL(None,use_errno=True)
+        self.fd=libc.inotify_init1(os.O_NONBLOCK|os.O_CLOEXEC)
+        assert self.fd>=0 and libc.inotify_add_watch(self.fd,os.fsencode(root/"out"),0x100)>=0
+
+    def close(self):
+        names=[]
+        try:
+            while True:
+                data=os.read(self.fd,65536)
+                while data:
+                    _,mask,_,size=struct.unpack_from("iIII",data)
+                    name=data[16:16+size].rstrip(b"\0")
+                    assert not mask & 0x4000
+                    for suffix in (b".part",b".partial"):
+                        if name.endswith(suffix):
+                            names.append(suffix.decode())
+                    data=data[16+size:]
+        except BlockingIOError:
+            return names
+        finally:
+            os.close(self.fd)

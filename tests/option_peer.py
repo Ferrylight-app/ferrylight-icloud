@@ -1,0 +1,51 @@
+"""Run unmodified pinned CLI. Map only HTTP transport and SMTP endpoints to isolated peers."""
+import socket
+import sys
+import urllib.parse
+
+peer,mail = map(int,sys.argv[1:3])
+del sys.argv[1:3]
+sys.argv[0]="icloudpd"
+
+
+def guard(event,values):
+    if event=="socket.connect" and values[1] not in (("127.0.0.1",peer),("127.0.0.1",mail)):
+        raise RuntimeError("non-local connect")
+    if event=="socket.bind" and values[1][0]!="127.0.0.1":
+        raise RuntimeError("non-local bind")
+    if event in ("socket.getaddrinfo","socket.gethostbyname","socket.gethostbyaddr") and values[0]!="127.0.0.1":
+        raise RuntimeError("non-local DNS")
+
+
+sys.addaudithook(guard)
+import requests
+import smtplib
+from icloudpd.cli import cli
+
+send=requests.adapters.HTTPAdapter.send
+
+
+def local(self,request,**kwargs):
+    url=urllib.parse.urlsplit(request.url)
+    if url.scheme!="https":
+        raise RuntimeError("unexpected transport")
+    request.url=f"http://127.0.0.1:{peer}/"+("cn" if url.hostname.endswith(".cn") else "com")+url.path
+    return send(self,request,**kwargs)
+
+
+requests.adapters.HTTPAdapter.send=local
+connect=smtplib.SMTP._get_socket
+
+
+def relay(self,host,port,timeout):
+    if host not in ("127.0.0.1","smtp.gmail.com") or port not in (587,mail):
+        raise RuntimeError("unexpected SMTP")
+    self._host="127.0.0.1"
+    return connect(self,"127.0.0.1",mail,4)
+
+
+smtplib.SMTP._get_socket=relay
+socket.getfqdn=lambda *args:"localhost"
+if "--smtp-password" in sys.argv:
+    sys.argv[sys.argv.index("--smtp-password")+1]=sys.stdin.readline().strip()
+sys.exit(cli())

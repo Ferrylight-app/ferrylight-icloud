@@ -452,7 +452,7 @@ def profile_lock(a):
             raise ValueError()
         fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
         if a.auth_only:
-            name=".fixture-namespace"
+            name=".direct-namespace" if hasattr(a,"local_ca") else ".fixture-namespace"
             try:
                 marker=os.open(name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=fd)
             except FileExistsError:
@@ -527,7 +527,11 @@ def direct_profiles(args):
     parser.add_argument("--local-ca")
     parser.add_argument("--port",type=int)
     parser.add_argument("-u","--username",action="append",required=True)
-    parser.add_argument("--password-provider",choices=["keyring","console"],default="keyring")
+    parser.add_argument("--password-provider",choices=["keyring","console","parameter"])
+    parser.add_argument("--password","-p",choices=["-"])
+    parser.add_argument("--mfa-no-auto-push",action="store_true")
+    parser.add_argument("--cookie-directory",type=Path)
+    parser.add_argument("--adp-web-access",action="store_true")
     parser.add_argument("--mfa-provider",choices=["console"])
     parser.add_argument("--smtp-host",choices=["127.0.0.1"])
     parser.add_argument("--smtp-port",type=int)
@@ -554,7 +558,18 @@ def direct_profiles(args):
             (not 0<a.port<65536 or not a.local_ca) or
             a.notification_script and not Path(a.notification_script).is_absolute()):
         parser.error("")
-    if a.mfa_provider and a.password_provider!="console":
+    if a.adp_web_access and (not a.auth_only or len(a.username)!=1 or a.watch_with_interval or a.password or a.password_provider not in (None,"keyring")):
+        parser.error("")
+    if a.cookie_directory and (not a.auth_only or len(a.username)!=1 or a.watch_with_interval):
+        parser.error("")
+    if a.password:
+        if sys.stdin.isatty() or a.password_provider not in (None,"parameter"):
+            parser.error("")
+        # Owner, password and optional code stay on the child's private input.
+        a.password_provider="console"
+    elif a.password_provider=="parameter":
+        parser.error("")
+    if (a.mfa_provider or a.mfa_no_auto_push) and a.password_provider!="console":
         parser.error("")
     if a.password_provider=="console":
         # Direct reads the terminal itself with echo disabled. A pipe must
@@ -583,7 +598,6 @@ def direct_profiles(args):
     if a.webui_api and not a.watch_with_interval and a.password_provider!="console" or a.webui_host and not a.webui_api:
         parser.error("")
     a.webui_host=a.webui_host or "127.0.0.1"
-    a.mfa_provider="console"
     if a.password_provider=="console" and a.webui_api:
         if not approval(a):
             return 130
@@ -596,6 +610,13 @@ def direct_profiles(args):
             worker.start()
             if not feed.ready.wait(3):
                 return 1
+        if a.cookie_directory:
+            # Namespace only. Never read untrusted cookies or write plaintext session data.
+            a.cookie_directory=Path.cwd()/a.cookie_directory
+            with profile_lock(a) as env:
+                scope=env["FERRYLIGHT_TEST_NAMESPACE"]
+                a.username=["ns_"+hashlib.sha256((scope+":"+a.username[0]).encode()).hexdigest()[:40]]
+                return profile_loop(a,feed,mail_secret)
         return profile_loop(a,feed,mail_secret)
     finally:
         feed.stop.set()
@@ -610,6 +631,12 @@ def profile_loop(a,feed,mail_secret):
         feed.snapshot=dict(states[i],profiles=states.copy())
     peer=[] if a.port is None else ["--local-ca",a.local_ca,"--port",str(a.port)]
     op=["relogin"] if a.password_provider=="console" else ["restore"] if a.auth_only else ["libraries"] if a.list_libraries else ["albums",a.library]
+    if a.cookie_directory and a.password_provider=="console":
+        op=["login"] # the library refuses to overwrite an existing profile
+    if a.adp_web_access:
+        op=["web-access"]
+    elif a.mfa_provider=="console" and not a.mfa_no_auto_push:
+        op.append("--resend")
     while True:
         failed=False
         for index,user in enumerate(a.username,1):

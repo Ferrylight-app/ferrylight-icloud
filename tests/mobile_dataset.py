@@ -113,7 +113,7 @@ def respond(model,state,path,body,partial=False):
         if case=="shape":
             return 200,dict(records="changed")
         if case=="transport":
-            return 503,{}
+            return int(model["fault"]),{}
         if q["recordType"]=="CheckIndexingState":
             return 200,dict(records=[dict(recordName="state",zoneID=zone,fields=dict(state=dict(value="FINISHED")))])
         page = next((f["fieldValue"]["value"] for f in q.get("filterBy",[]) if f["fieldName"]=="startRank"),0)

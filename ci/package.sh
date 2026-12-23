@@ -11,6 +11,7 @@ name=ferrylight-icloud-0.1.0
 out="$PWD/target/preview-$sha"
 mkdir "$out"
 cp "target/package/$name.crate" "$out/"
+cp target/option-reference.json "$out/"
 cd "$out"
 printf '%s\n' "$sha" > COMMIT
 sha256sum COMMIT "$name.crate" > SHA256SUMS
@@ -29,7 +30,7 @@ cp "$bin/ferrylight-cloud" "$out/cloud.bin"
 cp "$bin/ferrylight-download" "$out/download.bin"
 cp "$bin/ferrylight-fetch" "$out/fetch.bin"
 chmod 600 "$out/"*.bin
-export FL_DIRECT="$out/direct.json"
+export FL_DIRECT="$out/direct.json" FL_INSTALLED_OPTIONS="$out/option-installed.json"
 export FL_OPTION_LOG="$temp/option-groups"
 : >"$FL_OPTION_LOG"
 python3 tests/mcp.py "$bin/ferrylight-mcp"

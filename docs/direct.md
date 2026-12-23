@@ -377,3 +377,30 @@ personal media for this diagnostic. The separate --observe-cleanup JOB
 performs reads only. For a registered MP4, --observe-location JOB checks
 the linked asset, capture date and revision across at most six ten-second
 delta polls and reports presence only. It never writes location data.
+
+### Direct profile switches and comparison scope
+
+With `ferrylight-download direct --auth-only --username PROFILE`, use
+`--password -` only with a private input pipe containing the account,
+password and optional verification code on separate lines. Literal passwords
+in arguments are rejected. For terminal input use `--password-provider console`.
+Adding `--mfa-provider console` requests a verification push unless
+`--mfa-no-auto-push` is set. Acceptance of a code still requires the final
+account login. For one profile, `--cookie-directory PRIVATE` selects a
+separate keyring namespace. The private directory holds a random namespace
+marker. Keep the directory for subsequent restores and omit the password
+option. No session cookies are imported from disk. On restore only,
+`--adp-web-access` explicitly requests access for the saved account and
+requires provider consent. The client cannot grant that permission.
+
+For mobile contract-check, `--compat-json` provides the compact failure
+report with allowlisted shape and reason. Use the default mode for extended
+diagnostics. Both modes keep credentials and response bodies private.
+
+The preview includes a diagnostic matrix of 33 switches with baseline and
+flag runs for both the installed launcher and pinned icloudpd. Reference
+traffic uses loopback adapters. The launcher exercises both the gateway
+media interface and direct profile operations. SMTP and browser checks use
+local peers. A rejection, a silent no-op, or identical output without the
+required effect earns no credit. These measurements do not certify the 66
+option groups or replace the separate delivery comparisons.

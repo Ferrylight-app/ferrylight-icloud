@@ -1,0 +1,144 @@
+"""One disposable provider per comparison pass. The child can connect only to these loopback ports."""
+import json
+import os
+import secrets
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+from pathlib import Path
+from option_matrix import Requests, bound, Parts, MAIL, FLAGS, args, files, digest, network, prepare, stamp
+from local_notices import sink
+
+class Peer(BaseHTTPRequestHandler):
+    def log_message(self,*args):
+        pass
+
+    def serve(self):
+        path=self.path
+        body=self.rfile.read(int(self.headers.get("Content-Length",0)))
+        data=json.loads(body or b"{}") or {}
+        op=path.split("/")[-1]
+        if op in ("validate","accountLogin"):
+            op+="/"+path.split("/")[1]
+            challenge=self.server.flag in MAIL or self.server.flag.startswith("mfa-") and not self.server.trust
+            reply=dict(dsInfo=dict(dsid="123",hsaVersion=2,hasICloudQualifyingDevice=True),hsaTrustedBrowser=not challenge,
+                       hsaChallengeRequired=challenge,webservices=dict(ckdatabasews=dict(url="https://peer.invalid")))
+        elif op=="list":
+            reply=dict(zones=[dict(zoneID=dict(zoneName="SharedSync-one"))] if "/shared/" in path else [dict(zoneID=dict(zoneName="PrimarySync"))])
+        elif op=="batch":
+            reply=dict(batch=[dict(records=[dict(fields=dict(itemCount=dict(value=2)))])])
+        elif op=="query":
+            q=data["query"]
+            kind=q["recordType"]
+            op=kind
+            rows=[]
+            if kind=="CheckIndexingState":
+                rows=[dict(fields=dict(state=dict(value="FINISHED")))]
+            elif kind.startswith("CPLAssetAndMaster"):
+                keys=[key for key in ("asset","second") if "p"+key not in self.server.removed]
+                for key in keys[q["filterBy"][0]["fieldValue"]["value"]:]:
+                    name=("café" if key=="asset" and self.server.flag=="keep-unicode-in-filenames" else key)+".JPG"
+                    resource=dict(size=len(network.JPEG),downloadURL="https://peer.invalid/media",fileChecksum="AA==")
+                    fields=dict(itemType=dict(value="public.jpeg"),filenameEnc=dict(value=name,type="STRING"),
+                                resOriginalRes=dict(value=resource),resOriginalFileType=dict(value="public.jpeg"))
+                    rows.extend([dict(recordName=key,recordType="CPLMaster",fields=fields),
+                                 dict(recordName="p"+key,recordChangeTag="1",recordType="CPLAsset",
+                                      fields=dict(masterRef=dict(value=dict(recordName=key)),assetDate=dict(value=1700000000000)))])
+            reply=dict(records=rows)
+        elif op=="modify":
+            rec=data["operations"][0]["record"]
+            assert rec["fields"]["isDeleted"]["value"]==1 and rec["recordName"] in ("passet","psecond")
+            assert rec["recordName"] not in self.server.removed
+            self.server.removed.add(rec["recordName"])
+            op+="-"+rec["recordName"]
+            reply=dict(records=[rec])
+        elif op=="media":
+            if self.server.flag=="threads-num":
+                self.server.counter.hold()
+            reply=network.JPEG
+        elif op=="requestWebAccessState":
+            reply=dict(isWebAccessAllowed=True,isDeviceConsentedForPCS=True)
+        elif op=="requestPCS":
+            reply=dict(status="success")
+        elif op=="auth":
+            reply=b'<script type="application/json" class="boot_args">{"direct":{"twoSV":{"phoneNumberVerification":{"trustedPhoneNumbers":[{"id":1,"obfuscatedNumber":"***"}]}}}}</script>'
+        elif op=="trust":
+            assert self.server.verified
+            self.server.trust=True
+            reply={}
+        elif op=="securitycode":
+            if self.command=="POST":
+                assert data["securityCode"]["code"]=="123456"
+                self.server.verified=True
+            op=self.command+"-code"
+            reply={}
+        elif op=="generateSessionIdToken":
+            reply={}
+        else:
+            op="other"
+            reply={}
+        if len(self.server.calls)>500:
+            raise RuntimeError("unbounded traversal")
+        self.server.calls.append(op)
+        raw=reply if isinstance(reply,bytes) else json.dumps(reply).encode()
+        self.send_response(200)
+        self.send_header("Content-Length",str(len(raw)))
+        self.send_header("Content-Type","application/octet-stream" if isinstance(reply,bytes) else "application/json")
+        self.end_headers()
+        self.wfile.write(raw)
+
+    do_GET=do_POST=do_PUT=serve
+
+
+def collect(output,selected):
+    result={}
+    with tempfile.TemporaryDirectory() as work,ThreadingHTTPServer(("127.0.0.1",0),Peer) as peer:
+        threading.Thread(target=peer.serve_forever,daemon=True).start()
+        ca,key=[Path(work)/name for name in ("cert","key")]
+        subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","1","-subj","/CN=localhost",
+                        "-addext","subjectAltName=IP:127.0.0.1","-keyout",key,"-out",ca],check=True,stderr=subprocess.DEVNULL)
+        with sink(ca,key,matrix="pinned") as (received,mail,_,secret,*_):
+            port=mail[3]
+            for name in selected:
+                result[name]=[]
+                for side in range(2):
+                    with tempfile.TemporaryDirectory(dir=work) as directory:
+                        root=Path(directory)
+                        prepare(root,name)
+                        for vault in (root/".pyicloud",root/"private"):
+                            vault.mkdir(mode=0o700,exist_ok=True)
+                            (vault/"alice.session").write_text(json.dumps(dict(session_token="offline",session_id="fake",scnt="state")))
+                        argv=[dict(PORT=port,HOOK=str(root/"notice")).get(a,a) for a in args(name,side)]
+                        env=dict(PATH="/usr/bin:/bin",HOME=directory,LC_ALL="C.UTF-8",TZ="UTC",PYTHONPATH=os.environ["PYTHONPATH"],
+                                 SSL_CERT_FILE=str(ca),PYTHON_KEYRING_BACKEND="keyring.backends.null.Keyring")
+                        peer.counter=Requests()
+                        peer.flag=name
+                        peer.calls=[]
+                        peer.removed=set()
+                        peer.trust=peer.verified=False
+                        received.clear()
+                        cmd=[sys.executable,"-B",Path(__file__).with_name("option_peer.py").resolve(),str(peer.server_port),port,*argv]
+                        parts=Parts(root)
+                        with subprocess.Popen(cmd,cwd=root,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE) as p:
+                            stdin=secret.encode()+b"\n" if "--smtp-password" in argv else b"123456\n" if name.startswith("mfa-") else b""
+                            try:
+                                out,err=p.communicate(stdin,timeout=5 if name=="watch-with-interval" and side else 35)
+                            except subprocess.TimeoutExpired:
+                                assert name=="watch-with-interval" and side
+                                p.send_signal(signal.SIGINT)
+                                out,err=p.communicate(timeout=4)
+                        assert secret.encode() not in out+err
+                        if os.getenv("DEBUG_OPTION"):
+                            print(name,side,p.returncode,peer.calls[:10],received,len(files(root)),flush=True)
+                        result[name].append(dict(id=secrets.token_hex(16),argv=args(name,side),source=stamp(name),status=p.returncode,parts=parts.close(),out=digest(out),
+                                                 err=digest(err),files=files(root),server=peer.calls,mail=received.copy(),peak=peer.counter.peak,
+                                                 profile=[(root/d/"alice").exists() for d in (".pyicloud","private")]))
+        peer.shutdown()
+    Path(output).write_text(json.dumps(bound(result,os.environ["OPTION_SOURCE"])))
+
+
+if __name__=="__main__":
+    collect(sys.argv[1],sys.argv[2:] or FLAGS)

@@ -768,6 +768,8 @@ def validate_contracts(row):
             if label=="mobile-malformed":
                 schema=dict(records="string",token="null",fields=[])
         step="done" if not code else "index" if stage=="records/query" else stage
+        if label=="mobile-cut":
+            reason="network: EOFException"
         if label=="mobile-malformed":
             reason="CloudKit records are missing"
         if label=="mobile-unavailable":
@@ -809,6 +811,9 @@ if __name__=="__main__":
                acceptance.AUTOMATION:direct_report["launcher"],acceptance.ANDROID:digest}
     import mobile_evidence
     native=mobile_evidence.validate(gate.decode((root/"mobile-installed.json").read_bytes()),direct_report)
+    import option_audit
+    stats=option_audit.check(root,direct_report,gate.decode)
+    print("Diagnostic option comparisons against pinned upstream (33 pairs, no automatic credit)",stats)
     print("Validated deterministic installed candidate",len(native),"cases. Reference comparisons are separate.")
     for name,pair in reports.get(acceptance.MOBILE,{}).items():
         require(pair["actual"][0]["id"]==native[name]["id"] and pair["input"]==native[name]["input"])

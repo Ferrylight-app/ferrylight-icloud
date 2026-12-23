@@ -98,6 +98,8 @@ pub struct Direct<'a> {
     cancelled: bool,
     trace: Option<Vec<String>>,
     last_status: Option<u16>,
+    truncated: bool,
+    fields: Vec<String>,
 }
 impl<'a> Direct<'a> {
     pub fn new(host: &'a dyn Host, profile: &str, local: Option<(u16, &[u8])>) -> Result<Self> {
@@ -139,6 +141,8 @@ impl<'a> Direct<'a> {
             cancelled: false,
             trace: None,
             last_status: None,
+            truncated: false,
+            fields: Vec::new(),
         })
     }
     fn stage(&mut self, s: &str) {
@@ -182,6 +186,7 @@ impl<'a> Direct<'a> {
     }
     fn send(&mut self, b: ureq::http::request::Builder, body: &[u8]) -> Result<Response> {
         self.active()?;
+        self.truncated = false;
         self.last_status = None;
         let response = self
             .agent
@@ -205,17 +210,31 @@ impl<'a> Direct<'a> {
     }
     fn parse(&mut self, mut r: Response) -> Result<V> {
         let mut bytes = Zeroizing::new(Vec::new());
+        let declared = r
+            .headers()
+            .get("content-length")
+            .and_then(|v| v.to_str().ok()?.parse::<u64>().ok());
         r.body_mut()
             .as_reader()
             .take(LIMIT as u64 + 1)
             .read_to_end(&mut bytes)
-            .map_err(|_| {
+            .map_err(|err| {
+                self.truncated = declared.is_some_and(|n| (bytes.len() as u64) < n)
+                    && !matches!(
+                        err.kind(),
+                        std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+                    );
                 // Preserve the observed HTTP trace, but a truncated body
                 // is a transport failure even after a successful status.
                 self.last_status = None;
                 Failure
             })?;
         check(bytes.len() <= LIMIT)?;
+        if declared.is_some_and(|n| n > bytes.len() as u64) {
+            self.last_status = None;
+            self.truncated = true;
+            return Err(Failure);
+        }
         if bytes.is_empty() {
             Ok(json!({}))
         } else {
@@ -319,18 +338,36 @@ impl<'a> Direct<'a> {
             }
         }
         let v = self.parse(r)?;
+        fn kind(v: &V) -> &'static str {
+            match v {
+                V::Null => "null",
+                V::String(_) => "string",
+                V::Bool(_) => "boolean",
+                V::Number(_) => "number",
+                V::Array(_) => "array",
+                V::Object(_) => "object",
+            }
+        }
+        if self.trace.is_some() && stage == "validate" {
+            self.fields.push(format!("validate HTTP {status}"));
+            for (name, node) in [
+                ("dsInfo.dsid", &v["dsInfo"]["dsid"]),
+                (
+                    "webservices.ckdatabasews.url",
+                    &v["webservices"]["ckdatabasews"]["url"],
+                ),
+                (
+                    "webservices.photosupload.url",
+                    &v["webservices"]["photosupload"]["url"],
+                ),
+            ] {
+                self.fields.push(format!("validate {name}: {}", kind(node)));
+            }
+        }
         if self.trace.is_some() && stage == "records/query" && self.result.get("schema").is_none() {
             // Only fixed field names and JSON types cross the diagnostic boundary.
-            fn kind(v: &V) -> &'static str {
-                match v {
-                    V::Null => "null",
-                    V::String(_) => "string",
-                    V::Bool(_) => "boolean",
-                    V::Number(_) => "number",
-                    V::Array(_) => "array",
-                    V::Object(_) => "object",
-                }
-            }
+            self.fields
+                .push(format!("records/query records: {}", kind(&v["records"])));
             let mut types = std::collections::BTreeSet::new();
             for record in v["records"].as_array().into_iter().flatten() {
                 let name = match record["recordType"].as_str() {
@@ -424,7 +461,81 @@ impl<'a> Direct<'a> {
         self.call("trust", AUTH, "/2sv/trust", "GET", V::Null, &[200, 204])?;
         Ok(())
     }
-    fn account(&mut self, renew: bool) -> Result<bool> {
+    // A restore must never trigger consent on its own. Only an explicit
+    // request can send a consent prompt, and the same workflow follows it.
+    fn web_access(&mut self) -> Result<()> {
+        let mut bytes = [0u8; 16];
+        getrandom::getrandom(&mut bytes).map_err(|_| Failure)?;
+        bytes[6] = (bytes[6] & 15) | 64;
+        bytes[8] = (bytes[8] & 63) | 128;
+        let h = crate::hex(&bytes).to_uppercase();
+        let uuid = format!(
+            "{}-{}-{}-{}-{}",
+            &h[..8],
+            &h[8..12],
+            &h[12..16],
+            &h[16..20],
+            &h[20..]
+        );
+        let query = format!("?dsid={}&clientId={}", self.owner, self.frame);
+        let workflow = json!({"workflowUuid":uuid});
+        for attempt in 0..=40 {
+            self.active()?;
+            let (_, state) = self.call(
+                "consent",
+                SETUP,
+                &format!("/requestWebAccessState{query}"),
+                "POST",
+                workflow.clone(),
+                &[200],
+            )?;
+            check(state["isWebAccessAllowed"] == true)?;
+            if state["isDeviceConsentedForPCS"] == true {
+                break;
+            }
+            check(state["isDeviceConsentedForPCS"] == false && attempt < 40)?;
+            if attempt == 0 {
+                self.call(
+                    "consent",
+                    SETUP,
+                    &format!("/enableDeviceConsentForPCS{query}"),
+                    "POST",
+                    workflow.clone(),
+                    &[200, 204],
+                )?;
+            }
+            std::thread::sleep(Duration::from_secs(3));
+        }
+        self.call(
+            "consent",
+            SETUP,
+            &format!("/generateSessionIdToken{query}"),
+            "GET",
+            V::Null,
+            &[200, 204],
+        )?;
+        for attempt in 0..=10 {
+            self.active()?;
+            let body = json!({"appName":"photos","workflowUuid":uuid,"isFinalAttempt":false,"derivedFromUserAction":attempt==0});
+            let (_, reply) = self.call(
+                "consent",
+                SETUP,
+                &format!("/requestPCS{query}"),
+                "POST",
+                body,
+                &[200],
+            )?;
+            if reply["status"] == "success" {
+                self.save()?;
+                self.stage("web-access");
+                return Ok(());
+            }
+            check(reply["status"] == "pending" && attempt < 10)?;
+            std::thread::sleep(Duration::from_secs(3));
+        }
+        Err(Failure)
+    }
+    fn account(&mut self, renew: bool, consent: bool) -> Result<bool> {
         let (_, v) = if renew {
             self.call("account",SETUP,"/accountLogin","POST",json!({"accountCountryCode":text(&self.state["X-Apple-ID-Account-Country"])?,"dsWebAuthToken":text(&self.state["X-Apple-Session-Token"])?,"extended_login":true,"trustToken":self.state["X-Apple-TwoSV-Trust-Token"].as_str().unwrap_or("")}),&[200])?
         } else {
@@ -442,8 +553,11 @@ impl<'a> Direct<'a> {
         )?;
         self.owner = owner;
         self.state["owner"] = json!(self.owner);
-        check(v["isWebAccessBlocked"] != true && v["isADPEnabled"] != true)?;
+        check(v["isWebAccessBlocked"] != true && (consent || v["isADPEnabled"] != true))?;
         if v["hsaChallengeRequired"] == true || v["hsaTrustedBrowser"] != true {
+            if !renew && v["hsaChallengeRequired"] == true {
+                self.result["reauthRequired"] = json!(true);
+            }
             return Ok(false);
         }
         self.cloud = service(
@@ -500,10 +614,10 @@ impl<'a> Direct<'a> {
                             && opts[1].parse::<u16>().is_ok_and(|n| (1..1000).contains(&n))),
             )?;
             let pending = self.signin(ask)?;
-            let trusted = self.account(true)?;
+            let trusted = self.account(true, false)?;
             if pending || !trusted {
                 self.challenge(opts, ask)?;
-                check(self.account(true)?)?
+                check(self.account(true, false)?)?
             }
         } else {
             let raw = saved.ok_or(Failure)?;
@@ -541,14 +655,14 @@ impl<'a> Direct<'a> {
                 return Ok(());
             }
             text(&self.state["cookie"])?;
-            match self.account(op == "renew") {
+            match self.account(op == "renew", op == "web-access" && opts.is_empty()) {
                 Err(_)
                     if op == "contract"
                         && matches!(self.last_status, Some(401 | 421))
                         && self.result["stage"] == "validate" =>
                 {
                     self.state["cookie"] = V::Null;
-                    check(self.account(true)?)?;
+                    check(self.account(true, false)?)?;
                     self.result
                         .as_object_mut()
                         .ok_or(Failure)?
@@ -563,6 +677,7 @@ impl<'a> Direct<'a> {
         match op.as_str() {
             "login" | "relogin" => Ok(()),
             "renew" | "restore" => check(opts.is_empty()),
+            "web-access" if opts.is_empty() => self.web_access(),
             "account" => self.quota(opts),
             "storage-check" if opts.is_empty() => {
                 self.quota(opts)?;
@@ -615,6 +730,7 @@ impl<'a> Direct<'a> {
                 self.result["stage"].clone()
             };
             self.result["reason"] = match (index, code, self.last_status) {
+                (true, 5, None) if self.truncated => json!("network: EOFException"),
                 (true, 5, Some(http)) => json!(format!("CloudKit (HTTP {http})")),
                 (true, 3, _)
                     if self.result["schema"]
@@ -625,7 +741,13 @@ impl<'a> Direct<'a> {
                 }
                 _ => json!(reason),
             };
-            self.result["shape"] = json!(trace);
+            if index && !success {
+                self.fields.sort();
+                self.result["httpTrace"] = json!(trace);
+                self.result["shape"] = json!(self.fields);
+            } else {
+                self.result["shape"] = json!(trace);
+            }
         }
         if !deliver(&self.result.to_string()) {
             return 1;

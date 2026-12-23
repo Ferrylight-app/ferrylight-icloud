@@ -24,6 +24,30 @@ def test(source, sha):
     delivery.gateway(row,sha,package)
     direct = gate.decode((source/"direct.json").read_bytes())
     delivery.direct(direct,sha,package)
+    import option_audit
+    reports=[gate.decode((source/("option-"+side+".json")).read_bytes()) for side in ("reference","installed")]
+    option_audit.check(source,direct,gate.decode)
+    def reject_change(row,field,value):
+        saved=row[field]
+        row[field]=value
+        try:
+            option_audit.audit(reports,direct)
+        except ValueError:
+            pass
+        else:
+            raise RuntimeError("option substitution accepted "+field)
+        finally:
+            row[field]=saved
+    for report in reports:
+        cases=report["cases"]
+        for base,item in cases.values():
+            reject_change(item,"source","0"*64)
+            reject_change(item,"argv",item["argv"]+["--foreign"])
+            reject_change(item,"id",base["id"])
+        for name,field,value in (("smtp-no-tls","mail",[]),("threads-num","peak",2),
+                                 ("cookie-directory","profile",False),
+                                 ("adp-web-access","server",[]),("mfa-no-auto-push","server",[])):
+            reject_change(cases[name][1],field,value)
     import mobile_evidence
     paired=gate.decode((source/"mobile-installed.json").read_bytes())
     rows=mobile_evidence.validate(paired,direct)

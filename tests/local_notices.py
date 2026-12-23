@@ -10,7 +10,7 @@ import time
 
 
 @contextlib.contextmanager
-def sink(cert,key):
+def sink(cert,key,*,matrix=None):
     observed=[]
     reject=[]
     times=[]
@@ -20,7 +20,8 @@ def sink(cert,key):
     tls.minimum_version=ssl.TLSVersion.TLSv1_3
     tls.load_cert_chain(cert,key)
 
-    class Server(socketserver.TCPServer):
+    class Server(socketserver.ThreadingTCPServer):
+        daemon_threads=True
         def handle_error(self,request,address):
             observed.append(["unexpected"])
 
@@ -74,6 +75,18 @@ def sink(cert,key):
                         raise ValueError()
                     message=email.message_from_bytes(b"".join(lines))
                     assert sorted(message.keys())==["Date","From","Subject","To"]
+                    if matrix is not None:
+                        assert message["From"]==sender and sender in ("target@example.invalid","source@example.invalid")
+                        assert message["To"]==recipient=="target@example.invalid"
+                        if matrix=="pinned":
+                            assert message["Subject"]=="icloud_photos_downloader: Two step authentication has expired"
+                            assert "alice's two-step authentication has expired" in message.get_payload()
+                        else:
+                            assert message["Subject"]=="Ferrylight session expired"
+                            assert message.get_payload().strip()=="Profile 1 requires sign-in."
+                        observed.append(["received",secure,authenticated,sender=="source@example.invalid"])
+                        self.wfile.write(b"250 ok\r\n")
+                        continue
                     assert message["From"]==sender=="source@example.invalid"
                     assert message["To"]==recipient=="target@example.invalid"
                     assert message["Subject"]=="Ferrylight session expired"
