@@ -85,6 +85,9 @@ class Handler(BaseHTTPRequestHandler):
             item = dict(id="asset", kind="image", asset={"assetDate": {"value": 500}},
                         master={"resOriginalRes": {"value": dict(size=len(blob), sha256=hashlib.sha256(blob).hexdigest())}})
             page = dict(zone="PrimarySync", status=200, changes=[] if more else [item])
+            if mode=="jpeg-library" and not more:
+                item["master"]["resOriginalFileType"]={"value":"public.jpeg"}
+                page["albums"]=[dict(id="album",kind="album",name="Trip",members=["asset"])]
             if mode=="two" and not more:
                 page["changes"].append(dict(item,id="second"))
             if mode == "video":

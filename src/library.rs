@@ -105,14 +105,19 @@ impl Catalog {
         self.items.get(id)?["kind"].as_str()
     }
 
-    /// Only HEIC or HEIF originals receive the optional HEVC movie suffix.
-    pub fn heic(&self, id: &str) -> Result<bool, Error> {
+    /// Type of the selected original. Never interpret a server-provided filename as a path.
+    pub fn original_type(&self, id: &str) -> Result<Option<&str>, Error> {
         let row = self.items.get(id).ok_or(Error::Missing)?;
         let ty = row["asset"]
             .get("resOriginalFileType")
             .unwrap_or(&row["master"]["resOriginalFileType"]);
+        Ok(ty["value"].as_str())
+    }
+
+    /// Only HEIC or HEIF originals receive the optional HEVC movie suffix.
+    pub fn heic(&self, id: &str) -> Result<bool, Error> {
         Ok(matches!(
-            ty["value"].as_str(),
+            self.original_type(id)?,
             Some("public.heic" | "public.heif")
         ))
     }

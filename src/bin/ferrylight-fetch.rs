@@ -657,7 +657,7 @@ fn pass(o: &Options, probes: &Probes) -> Result<(), Error> {
         if !catalog.in_collection(id, "visible")? {
             continue;
         }
-        if o.recent == Some(recent) || o.until.is_some_and(|n| n > 0 && found >= n) {
+        if o.recent == Some(recent) || o.until.is_some_and(|n| found >= n) {
             break;
         }
         recent += 1;
@@ -722,6 +722,12 @@ fn pass(o: &Options, probes: &Probes) -> Result<(), Error> {
                 (true, Some("original")) => format!("{id}.MOV"),
                 (true, Some("suffix")) if catalog.heic(id)? => format!("{id}_HEVC.MOV"),
                 (true, Some("suffix")) => format!("{id}.MOV"),
+                (false, _)
+                    if version == "original"
+                        && catalog.original_type(id)? == Some("public.jpeg") =>
+                {
+                    format!("{id}.JPG")
+                }
                 _ => format!("{id}.{version}"),
             };
             if !safe(&name) {

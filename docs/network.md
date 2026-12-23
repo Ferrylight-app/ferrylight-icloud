@@ -324,3 +324,16 @@ in a fresh one. The two outputs are published individually.
 Other `--mobile` commands provide noninteractive diagnostics. The mode cannot
 import mobile sessions, log in or change remote assets. Help documents the
 actual subset. Use a disposable working directory for tests.
+
+The gateway labels an explicitly typed public.jpeg original with the asset ID
+and .JPG. Untyped originals keep .original. It never trusts a remote filename
+as a path. Existing .original files are left untouched when type metadata
+changes. A zero value of --until-found stops before the first item.
+
+[CLI engine comparisons](../tests/engine.py) execute the pinned upstream
+entry point with an in-memory authenticated account and media transport.
+They compare both streams at upstream log level error, status, indexing,
+on-disk bytes and repeated downloads on an aligned one-asset library.
+The upstream dry run requests media for selected items. This client avoids
+those requests. Its gateway uses bounded ranges and a local account scope
+marker. These differences are checked separately from exact output matches.
