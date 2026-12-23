@@ -201,7 +201,8 @@ def direct(row, revision, archive):
         expect("rank-loop",1,"records/query",smart,authenticated=True)
         expect("foreign-face",1,"records/lookup",read,authenticated=True)
         expect("face-private",1,"face",read,authenticated=True)
-        expect("face-expired",1,"face",read+[["GET",cdn,"/face",403]],authenticated=True)
+        for label in ("face-expired","face-denied-body"):
+            expect(label,1,"face",read+[["GET",cdn,"/face",403]],authenticated=True)
         expected_files.append(row["source"])
         expect("cover",0,"face",read+[["GET",cdn,"/face",200]],authenticated=True)
         expected_files.pop()

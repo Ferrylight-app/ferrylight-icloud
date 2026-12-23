@@ -115,11 +115,16 @@ class Peer(BaseHTTPRequestHandler):
         for key, val in headers.items():
             self.send_header(key, val)
         self.send_header("Content-Length", str(len(raw)))
+        # Both endpoints deliberately offer bytes the client must reject on
+        # headers. Capture this before the next subprocess can change mode.
+        reject_body = (mode=="bad-range" or
+                       (mode=="face-denied-body" and self.command=="GET" and
+                        self.path.split("?")[0]=="/face" and status==403))
         self.end_headers()
         try:
             self.wfile.write(raw)
         except (BrokenPipeError,ConnectionResetError,ssl.SSLEOFError):
-            if mode != "bad-range":
+            if not reject_body:
                 raise
 
     def serve(self):
@@ -222,7 +227,9 @@ class Peer(BaseHTTPRequestHandler):
                 return self.send(200,video)
             if path=="/face":
                 assert self.path=="/face?sig="+flow
-                return self.send(403 if mode=="face-expired" else 200,payload)
+                if mode=="face-expired":
+                    return self.send(403,b"")
+                return self.send(403 if mode=="face-denied-body" else 200,payload)
             if path=="/video":
                 assert self.path=="/video?sig="+flow
                 if mode=="cut":
@@ -852,7 +859,7 @@ with tempfile.TemporaryDirectory() as tmp:
     run("rank-loop",smart,1,"records/query",behavior="rank-loop")
     crop=["face-file",zone,person,face,sha(payload),"cover.bin"]
     run("foreign-face",crop[:2]+[extra]+crop[3:],1,"records/lookup",behavior="face-ok")
-    for flag in ("face-private","face-expired"):
+    for flag in ("face-private","face-expired","face-denied-body"):
         run(flag,crop,1,"face",behavior=flag)
         assert not (root/"cover.bin").exists()
     run("cover",crop,0,"face",behavior="face-ok")
