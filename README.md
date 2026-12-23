@@ -5,7 +5,7 @@ Use [library replay](docs/replay.md) for change tokens, media variants, metadata
 and verified exports. Use [MCP over stdio](docs/mcp.md) for read-only projection of a single page.
 The replay CLI writes only to an explicit private destination on Linux. No command reads files from paths embedded in input.
 The separate [gateway client](docs/network.md) reads libraries and downloads verified media with a host-provisioned session.
-The [direct read client](docs/cloud.md) exercises CloudKit listing and deltas over HTTPS with Secret Service.
+The [direct read client](docs/cloud.md) exercises CloudKit listing, durable deltas and scoped media reads over HTTPS with Secret Service.
 Only synthetic sessions have been tested. There is no direct Apple sign-in or production compatibility claim.
 This unofficial experiment is independent of Apple.
 
@@ -95,7 +95,7 @@ assert!(scan.snapshot("local-profile").unwrap().is_empty());
 ~~~
 
 [Replay a library](docs/replay.md) to apply token-bound changes and verify a scripted download.
-This separate offline CLI can export one verified file into an explicitly supplied private directory.
+This separate offline CLI can export one verified file or metadata companion into an explicitly supplied private directory.
 The MCP server exposes neither replay nor filesystem operations.
 
 The Rust `upload::send` API accepts a caller-provided transport and one or two in-memory byte slices.

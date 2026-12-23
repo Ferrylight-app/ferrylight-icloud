@@ -11,6 +11,15 @@ pub struct Directory {
 
 #[cfg(not(target_os = "linux"))]
 impl Directory {
+    pub(crate) fn stream(
+        &self,
+        _: &[String],
+        _: &str,
+        _: &Resource,
+        _: impl FnMut(usize, usize) -> Result<Vec<u8>, Error>,
+    ) -> Result<String, Error> {
+        Err(Error::UnsafePath)
+    }
     pub(crate) fn private(_: &Path) -> Result<Self, Error> {
         Err(Error::UnsafePath)
     }
@@ -139,6 +148,122 @@ mod linux {
             Ok(Self { dir })
         }
 
+        /// Each name is claimed by an immutable receipt before any bytes are requested.
+        pub(crate) fn stream(
+            &self,
+            names: &[String],
+            key: &str,
+            expected: &Resource,
+            mut fetch: impl FnMut(usize, usize) -> Result<Vec<u8>, Error>,
+        ) -> Result<String, Error> {
+            use sha2::{Digest, Sha256};
+            use std::io::{Seek, SeekFrom};
+            fn hash(file: &mut File) -> Result<String, Error> {
+                file.rewind().map_err(io)?;
+                let mut h = Sha256::new();
+                std::io::copy(file, &mut h).map_err(io)?;
+                Ok(format!("{:x}", h.finalize()))
+            }
+            if key.len() != 64 || !key.bytes().all(|c| c.is_ascii_hexdigit()) {
+                return Err(Error::Invalid);
+            }
+            let root = pinned(&self.dir);
+            for name in names {
+                checked(name)?;
+                if name.starts_with("ferrylight.") || name.starts_with("ferrylight-") {
+                    return Err(Error::UnsafePath);
+                }
+                let target = root.join(name);
+                let receipt = format!("ferrylight-{:x}.claim", Sha256::digest(name.as_bytes()));
+                match self.read(&receipt, 64)? {
+                    Some(owner) if owner != key.as_bytes() => continue,
+                    None => {
+                        match target.symlink_metadata() {
+                            Ok(m) if m.is_file() => continue,
+                            Ok(_) => return Err(Error::UnsafePath),
+                            Err(e) if e.kind() == ErrorKind::NotFound => (),
+                            Err(e) => return Err(io(e)),
+                        }
+                        self.publish(
+                            &receipt,
+                            &Resource {
+                                size: key.len(),
+                                sha256: format!("{:x}", Sha256::digest(key)),
+                            },
+                            key.as_bytes(),
+                        )?;
+                    }
+                    Some(_) => (),
+                }
+                let part = root.join(format!(".fl-{key}.part"));
+                match OpenOptions::new()
+                    .read(true)
+                    .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+                    .open(&target)
+                {
+                    Ok(mut file) => {
+                        let m = file.metadata().map_err(io)?;
+                        if !m.is_file()
+                            || m.len() != expected.size as u64
+                            || hash(&mut file)? != expected.sha256
+                        {
+                            return Err(Error::Integrity);
+                        }
+                        if let Ok(other) = part.symlink_metadata() {
+                            if m.dev() == other.dev() && m.ino() == other.ino() {
+                                fs::remove_file(&part).map_err(io)?;
+                                self.dir.sync_all().map_err(io)?
+                            }
+                        }
+                        return Ok(name.clone());
+                    }
+                    Err(e) if e.kind() == ErrorKind::NotFound => (),
+                    Err(_) => return Err(Error::UnsafePath),
+                }
+                let mut file = OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .create(true)
+                    .truncate(false)
+                    .mode(0o600)
+                    .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+                    .open(&part)
+                    .map_err(io)?;
+                let m = file.metadata().map_err(io)?;
+                if !m.is_file()
+                    || m.nlink() != 1
+                    || m.mode() & 0o077 != 0
+                    || m.len() > expected.size as u64
+                {
+                    return Err(Error::UnsafePath);
+                }
+                let mut offset = file.seek(SeekFrom::End(0)).map_err(io)? as usize;
+                while offset < expected.size {
+                    let end = expected.size.min(offset + 1024 * 1024);
+                    let block = fetch(offset, end)?;
+                    if block.len() != end - offset {
+                        return Err(Error::Range);
+                    }
+                    file.write_all(&block).map_err(io)?;
+                    file.sync_data().map_err(io)?;
+                    offset = end;
+                }
+                if hash(&mut file)? != expected.sha256 {
+                    fs::remove_file(part).map_err(io)?;
+                    return Err(Error::Integrity);
+                }
+                file.sync_all().map_err(io)?;
+                let info = part.symlink_metadata().map_err(io)?;
+                if info.ino() != m.ino() || info.dev() != m.dev() || info.nlink() != 1 {
+                    return Err(Error::Conflict);
+                }
+                fs::hard_link(&part, target).map_err(io)?;
+                fs::remove_file(part).map_err(io)?;
+                self.dir.sync_all().map_err(io)?;
+                return Ok(name.clone());
+            }
+            Err(Error::Conflict)
+        }
         pub(crate) fn private(root: &Path) -> Result<Self, Error> {
             let handle = Self::open(root)?;
             let info = handle.dir.metadata().map_err(io)?;

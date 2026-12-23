@@ -25,6 +25,12 @@ echo '{"status":200,"zone":"mine","records":[]}' | "$bin/ferrylight-page" | grep
 if echo '{' | "$bin/ferrylight-page"; then exit 1; fi
 "$bin/ferrylight-replay" --library SharedSync-test --id a --directory "$temp" --name sample.bin < fixtures/library.json
 printf abc | cmp - "$temp/sample.bin"
+python3 -c 'import json; d=json.load(open("fixtures/library.json")); d["libraries"][1]["pages"][0]["changes"][0]["asset"]["assetDate"]={"value":0}; print(json.dumps(d))' > "$temp/metadata.json"
+for format in xmp exif; do
+    "$bin/ferrylight-replay" --library SharedSync-test --id a --sidecar "$format" --directory "$temp" --name item < "$temp/metadata.json"
+    test -s "$temp/item.$format"
+done
+echo 'PASS installed metadata companions'
 python3 tests/network.py "$bin/ferrylight-fetch"
 bash ci/keyring.sh "$bin/ferrylight-cloud"
 echo 'PASS installed archive CLI and SDK checks complete'

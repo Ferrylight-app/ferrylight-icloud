@@ -152,3 +152,10 @@ time and elapsed time. The same 10% limit applies independently in every series.
 when an earlier one is noisy or regresses. No trimming, retries until pass, pooling away a noisy batch
 or substituting results from another SHA. Any inconclusive series blocks admission. Confirmed loss in a
 series also blocks admission. Scheduling statistics are diagnostic only. They never excuse an outlier.
+
+## Concurrent requests
+
+A process admits at most eight active HTTP exchanges and at most 34 MiB of combined reserved response
+capacity, including bounded headers. Exhaustion returns Limit without launching another curl process.
+A cancelled exchange kills and reaps its child and returns the reservation. These limits apply to active
+transport buffers, not the resident memory of the entire application or other processes.

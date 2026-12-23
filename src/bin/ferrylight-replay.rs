@@ -42,8 +42,8 @@ fn run() -> Result<Value, Error> {
         let value = match key.as_str() {
             "--list-groups" | "--metadata" | "--list-albums" | "--skip-photos"
             | "--skip-videos" | "--list-libraries" | "--dry-run" => String::new(),
-            "--storage" | "--collection" | "--album" | "--library" | "--size" | "--id"
-            | "--directory" | "--name" => args
+            "--sidecar" | "--storage" | "--collection" | "--album" | "--library" | "--size"
+            | "--id" | "--directory" | "--name" => args
                 .next()
                 .and_then(|s| s.into_string().ok())
                 .filter(|s| !s.is_empty() && !s.starts_with('-'))
@@ -55,7 +55,13 @@ fn run() -> Result<Value, Error> {
         }
     }
     let get = |key: &str| flags.get(key).map(String::as_str);
-    if (get("--storage").is_some() && flags.len() != 1)
+    if (get("--sidecar").is_some()
+        && (get("--directory").is_none()
+            || get("--id").is_none()
+            || ["--dry-run", "--size", "--metadata"]
+                .iter()
+                .any(|k| get(k).is_some())))
+        || (get("--storage").is_some() && flags.len() != 1)
         || (get("--list-groups").is_some()
             && flags
                 .keys()
@@ -143,6 +149,22 @@ fn run() -> Result<Value, Error> {
     if !ids.contains(&id) {
         return Err(Error::Missing);
     }
+    if let Some(format) = get("--sidecar") {
+        use sha2::{Digest, Sha256};
+        let data = catalog.sidecar(id, format)?;
+        let name = format!("{}.{format}", get("--name").ok_or(Error::Invalid)?);
+        let spec = ferrylight_icloud::library::Resource {
+            size: data.len(),
+            sha256: format!("{:x}", Sha256::digest(&data)),
+        };
+        publish(
+            Path::new(get("--directory").ok_or(Error::Invalid)?),
+            &name,
+            &spec,
+            &data,
+        )?;
+        return Ok(json!({"sidecar":format,"bytes":data.len()}));
+    }
     if get("--metadata").is_some() {
         return catalog.metadata(id);
     }
@@ -187,6 +209,7 @@ No login or network access. The only write requires both --directory and --name.
   --collection NAME               visible, favorites, hidden, recently-deleted
   --skip-videos | --skip-photos
   --id ID                         Select one item for verification
+  --sidecar xmp|exif              Publish one companion with --directory, --name and --id
   --metadata                      Return metadata including GPS, without byte transfer
   --size VERSION                  original, alternative, adjusted, medium, thumb,
                                   live-original, live-adjusted, live-medium, live-thumb

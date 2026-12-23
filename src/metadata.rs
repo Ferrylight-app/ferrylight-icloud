@@ -71,3 +71,158 @@ pub(crate) fn extract(fields: &Value) -> Result<Value, Error> {
     }
     Ok(out)
 }
+
+struct LocalTime {
+    calendar: String,
+    clock: String,
+    offset: String,
+    millis: i64,
+}
+
+fn local_time(data: &Value) -> Result<Option<LocalTime>, Error> {
+    let Some(ms) = data["localMillis"].as_i64() else {
+        return Ok(None);
+    };
+    let offset = data["offsetSeconds"].as_i64().ok_or(Error::Invalid)?;
+    if offset % 60 != 0 {
+        return Err(Error::Invalid);
+    }
+    let mut days = ms.div_euclid(86400000) + 719162;
+    let seconds = ms.rem_euclid(86400000) / 1000;
+    let mut year = 1;
+    let leap = |y: i64| y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+    loop {
+        let length = if leap(year) { 366 } else { 365 };
+        if days < length {
+            break;
+        }
+        days -= length;
+        year += 1;
+    }
+    for (m, length) in [
+        31,
+        if leap(year) { 29 } else { 28 },
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ]
+    .iter()
+    .enumerate()
+    {
+        if days < *length {
+            return Ok(Some(LocalTime {
+                calendar: format!("{year:04}-{:02}-{:02}", m + 1, days + 1),
+                clock: format!(
+                    "{:02}:{:02}:{:02}",
+                    seconds / 3600,
+                    seconds % 3600 / 60,
+                    seconds % 60
+                ),
+                offset: format!(
+                    "{}{:02}{:02}",
+                    if offset < 0 { "-" } else { "+" },
+                    offset.abs() / 3600,
+                    offset.abs() % 3600 / 60
+                ),
+                millis: ms.rem_euclid(1000),
+            }));
+        }
+        days -= length;
+    }
+    Err(Error::Invalid)
+}
+
+/// Standalone Exif APP1 payload, containing a little-endian TIFF and one Exif sub-IFD.
+fn exif(date: LocalTime) -> Vec<u8> {
+    let stamp = format!("{} {}\0", date.calendar.replace('-', ":"), date.clock);
+    let zone = format!("{}:{}\0", &date.offset[..3], &date.offset[3..]);
+    let sub = format!("{:03}\0", date.millis);
+    let mut out = b"Exif\0\0II".to_vec();
+    let short = |v: &mut Vec<u8>, n: u16| v.extend_from_slice(&n.to_le_bytes());
+    let long = |v: &mut Vec<u8>, n: u32| v.extend_from_slice(&n.to_le_bytes());
+    short(&mut out, 42);
+    long(&mut out, 8);
+    short(&mut out, 1);
+    short(&mut out, 0x8769);
+    short(&mut out, 4);
+    long(&mut out, 1);
+    long(&mut out, 26);
+    long(&mut out, 0);
+    short(&mut out, 3);
+    // Data begins after the TIFF header, primary IFD and three Exif entries.
+    for (tag, n, pointer) in [(0x9003, 20, 68), (0x9011, 7, 88), (0x9291, 4, 0)] {
+        short(&mut out, tag);
+        short(&mut out, 2);
+        long(&mut out, n);
+        if n == 4 {
+            out.extend_from_slice(sub.as_bytes())
+        } else {
+            long(&mut out, pointer)
+        }
+    }
+    long(&mut out, 0);
+    out.extend_from_slice(stamp.as_bytes());
+    out.extend_from_slice(zone.as_bytes());
+    out
+}
+
+pub(crate) fn sidecar(fields: &Value, format: &str) -> Result<Vec<u8>, Error> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let data = extract(fields)?;
+    let local = local_time(&data)?;
+    match format {
+        "exif" => return Ok(exif(local.ok_or(Error::Missing)?)),
+        "xmp" => (),
+        _ => return Err(Error::Invalid),
+    }
+    let mut text = String::from(
+        r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmlns:exif="http://ns.adobe.com/exif/1.0/" xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/">"#,
+    );
+    let mut emit = |tag: &str, v: &str| text.push_str(&format!("<{tag}>{v}</{tag}>"));
+    for (src, tag) in [
+        ("captionEnc", "dc:title"),
+        ("extendedDescEnc", "dc:description"),
+    ] {
+        if let Some(raw) = value(fields, src)? {
+            let decoded = STANDARD
+                .decode(raw.as_str().ok_or(Error::Invalid)?)
+                .map_err(|_| Error::Invalid)?;
+            let mut s = String::from_utf8(decoded).map_err(|_| Error::Invalid)?;
+            s.retain(|c| {
+                matches!(c, '\t' | '\r' | '\n') || c >= ' ' && !matches!(c, '\u{fffe}' | '\u{ffff}')
+            });
+            if !s.is_empty() {
+                emit(
+                    tag,
+                    &s.replace('&', "&amp;")
+                        .replace('<', "&lt;")
+                        .replace('>', "&gt;")
+                        .replace('\r', "&#13;"),
+                )
+            }
+        }
+    }
+    for (key, tag) in [
+        ("latitude", "exif:GPSLatitude"),
+        ("longitude", "exif:GPSLongitude"),
+        ("rating", "xmp:Rating"),
+    ] {
+        if !data[key].is_null() {
+            emit(tag, &data[key].to_string())
+        }
+    }
+    if let Some(date) = local {
+        let stamp = format!("{}T{}{}", date.calendar, date.clock, date.offset);
+        emit("xmp:CreateDate", &stamp);
+        emit("photoshop:DateCreated", &stamp);
+    }
+    text.push_str("</rdf:Description></rdf:RDF></x:xmpmeta>");
+    Ok(text.into_bytes())
+}

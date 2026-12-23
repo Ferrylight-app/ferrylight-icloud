@@ -7,6 +7,47 @@ use std::{
     time::{Duration, Instant},
 };
 
+use std::sync::Mutex;
+
+const RESPONSE_BYTES: usize = 34 * 1024 * 1024;
+static ACTIVE: Mutex<(usize, usize)> = Mutex::new((0, 0));
+struct RequestBudget(usize);
+impl RequestBudget {
+    fn take(bytes: usize) -> Result<Self, Error> {
+        let mut state = ACTIVE.lock().map_err(|_| Error::Limit)?;
+        if state.0 >= 8 || bytes > RESPONSE_BYTES - state.1 {
+            return Err(Error::Limit);
+        }
+        state.0 += 1;
+        state.1 += bytes;
+        Ok(Self(bytes))
+    }
+}
+impl Drop for RequestBudget {
+    fn drop(&mut self) {
+        if let Ok(mut state) = ACTIVE.lock() {
+            state.0 -= 1;
+            state.1 -= self.0;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn aggregate_body_reservations_release_on_failure() {
+        let one = RequestBudget::take(16 * 1024 * 1024).unwrap();
+        let two = RequestBudget::take(16 * 1024 * 1024).unwrap();
+        assert!(matches!(
+            RequestBudget::take(3 * 1024 * 1024),
+            Err(Error::Limit)
+        ));
+        drop((one, two));
+        assert!(RequestBudget::take(RESPONSE_BYTES).is_ok());
+    }
+}
+
 pub(super) struct Response {
     pub code: u64,
     pub location: Option<String>,
@@ -56,6 +97,18 @@ fn parse(mut raw: Vec<u8>, limit: usize) -> Result<Response, Error> {
     })
 }
 
+pub(super) struct MediaHost {
+    pub origin: String,
+    pub pin: String,
+}
+
+#[derive(Clone, Copy)]
+struct Range<'a> {
+    end: usize,
+    ca: Option<&'a std::path::Path>,
+    host: Option<&'a MediaHost>,
+}
+
 impl<S: Store> Client<S> {
     pub(super) fn exchange(
         &mut self,
@@ -65,7 +118,38 @@ impl<S: Store> Client<S> {
         auth: bool,
         post: Option<(&str, Option<&std::path::Path>)>,
     ) -> Result<Response, Error> {
+        self.request(path, offset, limit, auth, post, None)
+    }
+
+    pub(super) fn range_request(
+        &mut self,
+        path: &str,
+        start: usize,
+        end: usize,
+        ca: Option<&std::path::Path>,
+        host: Option<&MediaHost>,
+    ) -> Result<Response, Error> {
+        self.request(
+            path,
+            Some(start),
+            end - start,
+            false,
+            None,
+            Some(Range { end, ca, host }),
+        )
+    }
+
+    fn request(
+        &mut self,
+        path: &str,
+        offset: Option<usize>,
+        limit: usize,
+        auth: bool,
+        post: Option<(&str, Option<&std::path::Path>)>,
+        range: Option<Range<'_>>,
+    ) -> Result<Response, Error> {
         self.check()?;
+        let _budget = RequestBudget::take(limit.checked_add(16389).ok_or(Error::Limit)?)?;
         let mut cmd = Command::new("/usr/bin/curl");
         cmd.env_clear()
             .args([
@@ -83,13 +167,22 @@ impl<S: Store> Client<S> {
             .arg(limit.to_string())
             .arg("--max-time")
             .arg(self.timeout.as_secs_f64().to_string());
-        if let Some((_, Some(ca))) = post {
+        if let Some(ca) = post.and_then(|p| p.1).or_else(|| range.and_then(|r| r.ca)) {
             cmd.arg("--cacert").arg(ca);
         }
         if let Some(i) = offset {
-            cmd.arg("--range").arg(format!("{i}-"));
+            cmd.arg("--range")
+                .arg(if let Some(Range { end, .. }) = range {
+                    format!("{i}-{}", end - 1)
+                } else {
+                    format!("{i}-")
+                });
         }
-        if let Some(pin) = &self.pin {
+        let media = range.and_then(|r| r.host);
+        if media.is_some() && (auth || post.is_some()) {
+            return Err(Error::Denied);
+        }
+        if let Some(pin) = media.map(|m| &m.pin).or(self.pin.as_ref()) {
             cmd.arg("--resolve").arg(pin);
         }
         let mut child = cmd
@@ -115,7 +208,7 @@ impl<S: Store> Client<S> {
         } else {
             Ok(())
         }
-        .and_then(|_| writeln!(input, "url = \"{}{path}\"", session.origin));
+        .and_then(|_| writeln!(input, "url = \"{}{path}\"", media.map(|m|&m.origin).unwrap_or(&session.origin)));
         drop(input);
         let stdout = child.stdout.take().ok_or(Error::Io)?;
         let cap = limit + 16388;

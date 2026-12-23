@@ -37,6 +37,8 @@ jobs:
           RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
           python3 licenses.py | diff - DEPENDENCIES.md
       - run: bash ci/dependencies.sh
+      - name: Bounded coverage-guided and CLI campaigns
+        run: bash ci/fuzz.sh | tee target/fuzz.log
       - name: Reference comparisons
         run: python3 -B ci/capture.py reference | tee target/reference.log
       - name: Offline installation and smoke tests
@@ -49,7 +51,7 @@ jobs:
         run: |
           out="target/preview-$EXPECTED_SHA"
           python3 -B ci/test_archive.py "$out" "$EXPECTED_SHA"
-          cp target/{rust,reference,package}.log "$out/"
+          cp target/{rust,reference,package,fuzz}.log "$out/"
           python3 -B ci/gate.py record preview "$out"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

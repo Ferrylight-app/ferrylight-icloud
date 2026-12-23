@@ -2,7 +2,7 @@
 
 This read-only subset speaks CloudKit-shaped HTTPS directly. The integration suite uses a disposable loopback server
 and synthetic accounts. Live service compatibility is unverified. There is no Apple login, credential acquisition,
-2FA, token refresh, remote logout, production write operation or direct CDN download. The separate [fetch](network.md) command
+2FA, token refresh, remote logout, production write operation or verified production CDN compatibility. The separate [fetch](network.md) command
 still requires its own gateway. MCP has no access to either client or its sessions.
 
 ## Run the synthetic test
@@ -66,7 +66,7 @@ Run ferrylight-cloud --help to inspect options. With a provisioned synthetic pro
   at UTC midnight or YYYY-MM-DDTHH:MM:SS with optional 1–3 fractional digits and a required Z or ±HH:MM offset. Equal endpoints select that instant. Undated records fail active date filters. --skip-screenshots uses assetSubtypeV2 equal to 3.
   Repeated --exclude-filename patterns support ASCII case-insensitive literals, * and ? on STRING filenameEnc.
   Reject bracket patterns, unsupported encodings and missing names when required. Names are never printed.
-  --skip-live-photos drops the companion indication. No media bytes are fetched.
+  --skip-live-photos drops the companion indication. The listing modes do not fetch media bytes.
 * Status 0 indicates success, 1 a runtime error, 2 invalid arguments. Unexpected diagnostics are reduced to fixed categories.
 
 ## Synthetic edit and reconciliation
@@ -103,3 +103,30 @@ No cookie or signed media URL is saved. The checksum detects damage, not deliber
 the same UID. Locking, file sync, atomic replacement and directory sync bind the cursor, queue bit
 and snapshot together. A killed writer can leave an unused private staging file. The 16 MiB
 state limit and 32 MiB request budget apply. Only read refreshes can be queued.
+
+## Signed media reads
+
+Use --download ID repeatedly (up to 100 unique IDs), --directory DIR and optionally --size with
+original, alternative, medium, thumb, adjusted, live-original, live-adjusted, live-medium or live-thumb.
+The existing Linux directory must be owned by the caller, mode 0700, and dedicated to one account and zone.
+The host can pin one separate HTTPS endpoint using --media-origin and --media-ip together. The test CA
+namespace accepts only localhost on an explicit nonprivileged port and 127.0.0.1. Normal profiles require
+a validated public IPv4 address. Without a pin only the profile origin is eligible. Never derive the pin
+from a listing. The tests run two separate loopback TLS servers. No production service was queried.
+
+The adapter expects the selected resource to contain size, a 64-digit hexadecimal sha256 and downloadURL.
+Only the bounded /media/ path syntax in [the adapter](../src/client/cloud/media.rs) is accepted.
+An opaque fileChecksum is insufficient. Real provider URL, checksum and authentication compatibility remain
+unverified. Requests for media never send the account cookie, follow redirects or print the signed URL.
+Batch responses are joined by record name before claiming any names. For a 401 or 403, refresh that asset
+once and require the original name, digest and length before retrying. Require exact HTTP 206 ranges,
+at most 1 MiB per request and 512 MiB total planned per invocation. Backoff and retries are bounded.
+
+Name-size matching reserves an alternate size suffix on collision. --file-match-policy name-id7
+uses the upstream seven-character Base64 prefix when filesystem-safe. Unsafe names and ambiguous
+collisions fail closed. Empty extensions never borrow dots from ancestor paths. The CLI retains
+ferrylight.scope and per-name .claim files. Reuse requires matching ownership evidence and a full digest.
+Distinct IDs with equal content retain independent claims. A damaged existing final file is never replaced.
+Private partial files use .fl-<key>.part. A new process resumes at their actual length and checks the full
+file before linking it without replacement. Files already published before a later batch failure remain valid.
+No deletion of unrelated files is supported.

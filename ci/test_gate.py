@@ -44,13 +44,13 @@ class Evidence(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             log = root/"platform.log"
-            log.write_text("PASS Chromium offline restart and CORS\nPASS Android projection and invalid input\nPASS WebView offline cache and CORS\n")
+            log.write_text("PASS Chromium offline restart and CORS\nPASS Android projection and invalid input\nPASS WebView offline cache and CORS\nPASS Android replay, changes and integrity against Linux\n")
             raw = gate.encode(gate.evidence(root,"platform", self.identity))
             (root/"report.json").write_bytes(raw)
             needs = {"platform":{"result":"success", "outputs":{"digest":gate.digest(raw)}}}
             def read():
                 return gate.consume(root, "platform", self.identity, needs)
-            self.assertEqual(read(), ["android","chromium","webview"])
+            self.assertEqual(read(), ["android","chromium","replay_device","webview"])
             needs["platform"]["result"] = "failure"
             with self.assertRaises(ValueError):
                 read()

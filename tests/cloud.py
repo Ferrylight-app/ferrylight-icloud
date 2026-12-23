@@ -1,6 +1,7 @@
 """Loopback CloudKit fixtures. Requires a disposable D-Bus and keyring from tests/vault.sh."""
 import json
 import wire
+import media_wire
 import os
 from pathlib import Path
 import ssl
@@ -17,6 +18,7 @@ calls = []
 waiting, release = threading.Event(), threading.Event()
 mode = "ok"
 owner = "alice"
+signature=os.urandom(16).hex()
 canary = os.getenv("FL_VAULT", "synthetic-secret")
 
 
@@ -33,6 +35,9 @@ def master():
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
+
+    def do_GET(self):
+        media_wire.get(self,mode,signature)
 
     def do_POST(self):
         data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -54,7 +59,9 @@ class Handler(BaseHTTPRequestHandler):
         if mode=="zone-timeout":
             self.close_connection=True
             return
-        if mode in ("wire","partial-index","bad-count","duplicate-zone","missing-owner","revoked","repeat-asset","repeat-folder","stale-folder","orphan","no-master"):
+        if mode.startswith("media-") and op=="records/lookup":
+            out=media_wire.lookup(data,mode,cdn.server_port,signature)
+        elif mode in ("wire","partial-index","bad-count","duplicate-zone","missing-owner","revoked","repeat-asset","repeat-folder","stale-folder","orphan","no-master"):
             if op=="records/lookup":
                 out={"records":[]}
             else:
@@ -160,7 +167,7 @@ def run(*args, code=0, ca="ca"):
     result = subprocess.run([sys.argv[1], "-u", owner, "--test-ca", str(root / ca), *args],
                             timeout=12, capture_output=True, text=True)
     assert result.returncode == code, (mode, code, result.stderr)
-    assert not any(v in result.stderr + result.stdout for v in (canary, "opaque", "t0", "t1", "t2"))
+    assert not any(v in result.stderr + result.stdout for v in (signature,canary, "opaque", "t0", "t1", "t2"))
     if code:
         assert not result.stdout
     return result.stdout
@@ -211,6 +218,17 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         if mode == "redirect":
             assert len(calls) == 1
     mode = "ok"
+    def select_media(value):
+        global mode
+        mode=value
+        media_wire.requests.clear()
+        media_wire.lookups.clear()
+    with ThreadingHTTPServer(("127.0.0.1",0),Handler) as cdn:
+        cdn.socket=ctx.wrap_socket(cdn.socket,server_side=True)
+        threading.Thread(target=cdn.serve_forever,daemon=True).start()
+        media_wire.compare(run,select_media,root,owner,signature,cdn.server_port)
+        cdn.shutdown()
+    mode="ok"
     cache=root/"cache"
     cache.mkdir(mode=0o700)
     opts=("--cache",str(cache))

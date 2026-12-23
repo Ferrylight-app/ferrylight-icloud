@@ -23,7 +23,7 @@ options_skip_live_photos | --skip-live-photos | action='store_true' | subset
 options_live_photo_directory | --live-photo-directory | default=None | unsupported
 options_screenshot_directory | --screenshot-directory | default=None | unsupported
 options_video_directory | --video-directory | default=None | unsupported
-options_xmp_sidecar | --xmp-sidecar | action='store_true' | unsupported
+options_xmp_sidecar | --xmp-sidecar | action='store_true' | replay alternate interface
 options_xmp_sidecar_only | --xmp-sidecar-only | action='store_true' | unsupported
 options_force_size | --force-size | action='store_true' | subset
 options_auto_delete | --auto-delete | action='store_true' | unsupported
@@ -45,7 +45,7 @@ options_dry_run | --dry-run | action='store_true' default=False | subset
 options_keep_unicode_in_filenames | --keep-unicode-in-filenames | action='store_true' default=False | unsupported
 options_live_photo_mov_filename_policy | --live-photo-mov-filename-policy | choices=['suffix', 'original'] default='suffix' type=lower | unsupported
 options_align_raw | --align-raw | choices=['as-is', 'original', 'alternative'] default='as-is' type=lower | unsupported
-options_file_match_policy | --file-match-policy | choices=['name-size-dedup-with-suffix', 'name-id7'] default='name-size-dedup-with-suffix' type=lower | unsupported
+options_file_match_policy | --file-match-policy | choices=['name-size-dedup-with-suffix', 'name-id7'] default='name-size-dedup-with-suffix' type=lower | direct subset
 options_skip_created_before | --skip-created-before | default=None type=parse_timestamp_or_timedelta_tz_error | direct subset
 options_skip_created_after | --skip-created-after | default=None type=parse_timestamp_or_timedelta_tz_error | direct subset
 options_skip_photos | --skip-photos | action='store_true' | subset

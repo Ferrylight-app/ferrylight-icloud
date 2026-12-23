@@ -122,3 +122,15 @@ visits across its checkpoints. Split large batches at complete transaction bound
 The reference suite also compares final bytes against the upstream response writer in 12 cases
 around the 16 KiB chunk boundary. The harness explicitly sets append mode from the supplied offset.
 It tests the writer and the replay CLI, without invoking the upstream HTTP client or retry policy.
+
+## Optional companions
+
+Use --id ID --directory DIR --name NAME and --sidecar xmp or --sidecar exif to create NAME.xmp or NAME.exif
+alongside a separately managed original. Existing files are never replaced. Each operation writes one file.
+This interface does not edit JPEGs or set filesystem dates. The EXIF output is a standalone Exif payload,
+with DateTimeOriginal, SubSecTimeOriginal and OffsetTimeOriginal. It requires a date.
+XMP carries CreateDate, DateCreated, rating, coordinates and title/description when provided.
+Supply assetDate in UTC milliseconds and timeZoneOffset in whole-minute multiples of seconds.
+Use normalized location.value with lat and lon and standard Base64 UTF-8 strings in captionEnc.value and
+extendedDescEnc.value. XML 1.0 controls are filtered before escaping text. GPS and captions are sensitive.
+See [independent round trips](../tests/sidecars.py) for the synthetic examples.

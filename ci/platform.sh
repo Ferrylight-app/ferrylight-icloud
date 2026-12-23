@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Standalone public fixtures only. No account, app project or production endpoints.
 set -euo pipefail
-cargo build --locked --bin ferrylight-page
+cargo build --locked --bin ferrylight-page --bin ferrylight-replay
 npm install --prefix "$RUNNER_TEMP/browser" --no-save --ignore-scripts --no-audit playwright-core@1.55.0
 NODE_PATH="$RUNNER_TEMP/browser/node_modules" CHROME=$(command -v google-chrome) node tests/browser.cjs target/debug/ferrylight-page
 rustup target add --toolchain 1.91.1 x86_64-linux-android aarch64-linux-android
@@ -12,7 +12,7 @@ sdkmanager --install "$image" "ndk;$ndk"
 bin="$ANDROID_HOME/ndk/$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
 export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$bin/x86_64-linux-android26-clang"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$bin/aarch64-linux-android26-clang"
-cargo build --locked --release --bin ferrylight-page --target x86_64-linux-android --target aarch64-linux-android
+cargo build --locked --release --bin ferrylight-page --bin ferrylight-replay --target x86_64-linux-android --target aarch64-linux-android
 export ANDROID_USER_HOME="$RUNNER_TEMP/android-user"
 export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
 mkdir -p "$ANDROID_AVD_HOME"
@@ -44,4 +44,7 @@ for case in json.load(open("fixtures/pages.json")) + [dict(input=None, expected=
     assert json.loads(result.stdout) == case["expected"]
 print("PASS Android projection and invalid input")
 PY
+adb push target/x86_64-linux-android/release/ferrylight-replay /data/local/tmp/replay
+adb shell chmod 700 /data/local/tmp/replay
+python3 -B tests/android_replay.py target/debug/ferrylight-replay emulator
 bash ci/webview.sh

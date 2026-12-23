@@ -6,7 +6,12 @@ GUARDS = "network isolation, redirect policy, diagnostic and disk sentinels"
 WRITE = "loopback conditional favorite, reconciliation and uncertain write refusal"
 WIRE = "HTTPS library inventory, folder cursors and complete phase validation"
 CACHE = "scoped offline queue, killed delta recovery and exact cursor replay"
+MEDIA = "signed HTTPS batch refresh, scoped dedup, disk limit, killed resume and verified video"
+FUZZ = {"edge_corpus": "1000000 edge-guided page and transaction mutations",
+        "cli_corpus": "512 CLI argument and metadata mutations"}
 PACKAGE = {
+    "media": MEDIA,
+    "sidecar_package": "installed metadata companions",
     "wire": WIRE, "cache": CACHE,
     "sdk": "MCP SDK lifecycle and inline pages",
     "mcp": "initialize, tools/list, tools/call, input restrictions, ping",
@@ -14,10 +19,12 @@ PACKAGE = {
     "installed": "installed archive CLI and SDK checks complete",
 }
 REFERENCE = {
+    "ref_media": MEDIA,
+    "filenames": "collision suffix, extensionless and Live filenames against upstream",
+    "sidecars": "EXIF and XMP round trips against piexif and upstream metadata",
     "wire_reference": WIRE, "cache_reference": CACHE,
     "provider": "zone, hierarchy, counts and ordered phase IDs against pinned PhotosService and PhotoAlbum",
     "versions": "54 version selections against PhotoAsset.versions",
-    "metadata": "24 normalized metadata projections against build_metadata",
     "transfers": "12 binary transfers against download_response_to_path with explicit append policy",
     "flags": "66 option groups and aliases against upstream parser",
     "parser": "19 CLI statuses against icloudpd parser with engine stubbed",
@@ -34,19 +41,13 @@ GAPS = {
     "account": "Compare participant changes and quota responses on the wire",
     "album_writes": "Reconcile a stale membership tag after concurrent edits",
     "people": "Check missing covers and denied face crops against provider fixtures",
-    "variants": "Retry expired signed variants after a partial batch lookup",
-    "metadata": "Compare EXIF and XMP sidecar contents and timestamps",
-    "download": "Resume a large streamed video across CDN expiry and crash",
     "upload": "Exercise provider reservation, chunk retry and lost commit receipt over TLS",
-    "dedup": "Compare suffix collisions and extensionless pairs on disk",
     "mutations": "Reconcile uncertain delete and restore acknowledgements on the feed",
     "retention": "Compare dry-run and applied delete lists including near matches",
     "cleanup": "Interrupt quarantine and recover after an ownership change",
     "mobile_cli": "Compare command output and statuses against the isolated mobile runner",
     "options": "Compare effects and exit codes for all 66 options and conflicts",
     "automation": "Exercise watch interruption, worker shutdown, notifications and hooks",
-    "resources": "Stress concurrent cancellation against aggregate byte and process limits",
-    "fuzz": "Run sustained coverage-guided parser fuzzing and replay findings",
     "security": "Verify independent review and high/critical issue disposition",
     "platform": "Compare device UniFFI with Kotlin",
     "performance": "Repeat equal-work Kotlin, binding, native and upstream budgets on dedicated hardware",
@@ -65,11 +66,11 @@ REQUIRE = {
     "people": "groups_keep_only_visible_assets_and_separate_kinds",
     "crawl": "wire wire_reference provider tls follows_markers_preserving_duplicates_and_counting_tombstones",
     "delta": "cache cache_reference transfer::directory::linux::tests::state_replacement_crashes tls refresh_uses_checkpoint_and_rolls_back_a_failed_transaction",
-    "variants": "versions scoped_pagination_delta_and_version_priority",
-    "metadata": "metadata visibility_metadata_and_smart_filters",
-    "download": "transfers network reconnect_preserves_only_valid_ranges",
+    "variants": "media ref_media versions scoped_pagination_delta_and_version_priority",
+    "metadata": "sidecar_package sidecars metadata visibility_metadata_and_smart_filters",
+    "download": "media ref_media guards transfers network reconnect_preserves_only_valid_ranges",
     "upload": "paired_upload_resume_and_uncertain_commit quota_denial_and_expiry_abort_before_commit",
-    "dedup": "scoped_duplicate_must_match_all_evidence",
+    "dedup": "media ref_media filenames scoped_duplicate_must_match_all_evidence",
     "mutations": "sync reference_sync explicit_changes_are_scoped_and_atomic",
     "retention": "retention_only_plans_complete_old_items",
     "cleanup": "no_cleanup_without_two_complete_scans_and_unchanged_unique_copy",
@@ -83,12 +84,12 @@ REQUIRE = {
     "paths": ("guards rejects_symlink_ancestors_and_parent_escape publish_only_verified_bytes_without_clobbering "
               "transfer::directory::linux::tests::pinned_root_survives_replacement"),
     "redirects": "guards tls network client::tests::address_is_pinned_before_connections",
-    "resources": "refusal_limits_and_cancellation_during_transfer inputs_cannot_expand_catalog_beyond_the_page_limit",
+    "resources": "concurrent_budget_survives_cancellation_waves client::http::tests::aggregate_body_reservations_release_on_failure network refusal_limits_and_cancellation_during_transfer inputs_cannot_expand_catalog_beyond_the_page_limit",
     "integrity": ("transfer::directory::linux::tests::crash_boundaries resume_restart_and_integrity "
                   "corrupt_partial_cannot_commit publish_only_verified_bytes_without_clobbering network"),
-    "fuzz": "mutations_are_deterministic_and_fail_atomically truncated_and_mutated_inputs_are_total",
+    "fuzz": "edge_corpus cli_corpus mutations_are_deterministic_and_fail_atomically truncated_and_mutated_inputs_are_total",
     "security": "guards tls",
-    "platform": "chromium android webview",
+    "platform": "chromium android webview replay_device",
     "performance": "paired",
     "package": "archive installed network guards tls sdk mcp sync",
 }

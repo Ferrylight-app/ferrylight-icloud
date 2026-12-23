@@ -20,11 +20,11 @@ album_writes | create folder or album, rename, delete, add or remove members | r
 people | faces, crops, people, pets, memories | groups, cover art, metadata | absent references, expired URL | pending | [Preclassified visible groups](../tests/collections.rs) | Provider recognition and artwork
 crawl | main, hidden, deleted, videos, master batches | complete listing, dedup per zone | inconsistent counts, missing masters, repeated page | run report | [Synthetic HTTPS and restart evidence](../tests/wire.py) | Revalidate on each SHA and attempt
 delta | token, cursor, changes, tombstones | atomic checkpoint and replay | expired token, interrupt, rollback | run report | [Synthetic HTTPS and restart evidence](../tests/cloud.py) | Revalidate on each SHA and attempt
-variants | original, adjusted, alternative, RAW, JPEG, HEIC, thumbnails, video, Live pairs | select resources and signed URLs singly and in batches | missing variant, refresh expired link | pending | [54 normalized selection comparisons](../tests/reference.py) | Provider URL refresh and batch lookup
-metadata | EXIF, XMP, GPS, time zones, captions, favorites | preserve timestamps, optional sidecars | invalid dates, XML controls, missing fields | pending | [24 rating, location and date projections](../tests/reference.py) | EXIF and XMP sidecars
-download | selected variants, Range, partial file | bounded stream, verify size and digest, atomic rename | 416, short read, changed entity, disk full | pending | [HTTP ranges, retry, persisted restart and verified files](../tests/network.py) | Crash recovery, large videos and real CDN
+variants | original, adjusted, alternative, RAW, JPEG, HEIC, thumbnails, video, Live pairs | select resources and signed URLs singly and in batches | missing variant, refresh expired link | run report | [Executable evidence](../tests/media_wire.py) | Revalidate on each SHA and attempt
+metadata | EXIF, XMP, GPS, time zones, captions, favorites | preserve timestamps, optional sidecars | invalid dates, XML controls, missing fields | run report | [Executable evidence](../tests/sidecars.py) | Revalidate on each SHA and attempt
+download | selected variants, Range, partial file | bounded stream, verify size and digest, atomic rename | 416, short read, changed entity, disk full | run report | [Executable evidence](../tests/media_wire.py) | Revalidate on each SHA and attempt
 upload | image, video, paired assets, original evidence | reserve, stream, commit once, reconcile | duplicate, expired slot, quota, uncertain commit | pending | [Injected transport and reconciliation](../tests/upload.rs) | Provider reservations and commit
-dedup | IDs, filename, size, hash, collision | deterministic suffixes, distinct copies | ambiguous evidence prevents deletion | pending | [Reuse only after hash match](../tests/network.py) | Filename policies and alternate suffixes
+dedup | IDs, filename, size, hash, collision | deterministic suffixes, distinct copies | ambiguous evidence prevents deletion | run report | [Executable evidence](../tests/media_wire.py) | Revalidate on each SHA and attempt
 mutations | hide, unhide, trash, restore, expunge | explicit scoped confirmation and reconciliation | permission, stale change tag, partial failure | pending | [In-memory scoped changes](../tests/mutation.rs) | Remote confirmation and reconciliation
 retention | age, delete list, downloaded variants | dry run, unique matches, limits, require complete copies | missing Live companion or date keeps asset | pending | [Content and age prefilter](../tests/mutation.rs) | Complete retention policy and delete list
 cleanup | complete scans, ownership, recently deleted | baseline, quarantine or remove verified files | filtered or incomplete scans preserve data | pending | [Two-scan candidate review](../tests/cleanup.rs) | Quarantine, recovery and ownership
@@ -36,9 +36,9 @@ isolation | two accounts with overlapping IDs and zones | isolate caches, creden
 redaction | sentinel secrets in headers, payloads, paths, errors | no leaks in logs, reports or artifacts | fail closed on unknown error | run report | [Sentinel on errors and reflected JSON](../tests/network.py) | Check both streams and archive contents on each attempt
 paths | absolute, traversal, symlinks, device names | writes under chosen root only | reject escaping or racing links | run report | [Private stable root, no replacement](../tests/transfer.rs) | Revalidate on each SHA and attempt
 redirects | allowed hosts, redirects, DNS, credentials | HTTPS allowlist, strip credentials | reject private destinations, downgrade and loops | run report | [Direct TLS, wrong CA, expiry, hostname and redirects](../tests/cloud.py) | Revalidate on each SHA and attempt
-resources | hostile pages, bodies, retries, deadlines | cap bytes, depth, concurrency and backoff | cancel promptly, no partial success | pending | [Timeout, byte and retry bounds](../tests/network.py) | Sustained concurrency and stress
+resources | hostile pages, bodies, retries, deadlines | cap bytes, depth, concurrency and backoff | cancel promptly, no partial success | run report | [Executable evidence](../tests/limits.rs) | Revalidate on each SHA and attempt
 integrity | injected crash at every write boundary | previous data or verified complete commit | rollback and idempotent restart | run report | [Hash and exclusive publication](../tests/transfer.rs) | Revalidate on each SHA and attempt
-fuzz | malformed JSON, cursors, CLI, metadata | bounded property and fuzz runs | no crash or secret echo | pending | [Deterministic mutations](../tests/properties.rs) | Long-running fuzz campaigns
+fuzz | malformed JSON, cursors, CLI, metadata | bounded property and fuzz runs | no crash or secret echo | run report | [Executable evidence](../ci/fuzz.rs) | Revalidate on each SHA and attempt
 security | dependency and secret scans, reviewed findings | zero open high or critical issues and leaks | block on missing report | pending | [Local dependency and secret scans](../ci/secrets.sh) | Independent high and critical review
 platform | isolated JVM, Android ABIs, emulator, WebView, Chromium | parity, disabled by default, offline restart, clear, CORS | fallback and denied external access | pending | [Standalone emulator and web consumers](../ci/platform.sh) | Device and bridge comparison after hosted smoke tests
 performance | release Rust, UniFFI, Kotlin, upstream on identical large libraries | p50/p95/p99, throughput, peak RSS, FFI overhead | block confirmed regressions over 10% | pending | [Paired release builds with A/A controls](../tests/paired.py) | Dedicated host, JVM and device budgets
@@ -67,7 +67,7 @@ lack evidence. No job publishes a release. See [direct read boundaries](cloud.md
 
 ## Partial offline evidence
 
-The following checks exercise normalized input only. These groups remain pending for full client parity.
+The following checks exercise normalized input only. The table above and the per-attempt gate determine acceptance.
 
 * zones, albums, crawl, delta, isolation and variants use tests/library.rs and tests/replay.rs.
 * variants and metadata also use tests/reference.py against the pinned upstream, described in [replay](replay.md).
@@ -78,7 +78,7 @@ The following checks exercise normalized input only. These groups remain pending
 * mutations and retention use tests/mutation.rs on detached catalogs. Remote authorization, durable ownership,
   deletion-list disambiguation and service reconciliation remain pending.
 * tests/properties.rs runs deterministic mutations of page bytes and transaction fields.
-  This bounded corpus complements the examples. Coverage-guided fuzzing remains pending.
+  The bounded campaign below adds coverage feedback.
 * login, challenge and sessions have sanitized response tests in tests/session.rs. The offline transition
   model accepts explicit user-selected routes, expires on 401/421 and requires separate trust and completion.
   It cannot authenticate a user, validate a token, store credentials or authorize any operation.
@@ -115,3 +115,21 @@ of successful test lines. Unknown output cannot be relayed as diagnostics. Only 
 canaries. Rust harness output and performance and platform data have no access to the fixtures'
 runtime credentials. [Archive fault checks](../ci/test_archive.py) corrupt the package, checksums
 and source revision independently in a temporary copy before the preview can be sealed.
+
+## Reading and robustness evidence
+
+[Loopback fixtures](../tests/wire.py) compare real upstream PhotosService, PhotoLibrary and PhotoAlbum
+results with the direct CLI. A test kills the CLI between feed pages and checks the reloaded cursor.
+The [media fixture](../tests/media_wire.py) interrupts a large video twice, enforces an output size limit,
+expires its signed path and checks the final bytes after restarting the installed CLI.
+The acceptance scope is synthetic protocol behavior. It excludes live-service certification, unsupported
+checksum formats, in-place metadata editing and a general-purpose offline write queue.
+
+Run cargo build --locked then bash ci/fuzz.sh on Linux with Rust 1.91.1. Only the test library uses LLVM
+SanitizerCoverage edge guards. A deterministic seed feeds one million mutations to normalized page, cursor,
+transaction and sidecar consumers. Inputs that hit fresh edges extend the mutation pool. The driver
+checks that the campaign increases coverage and reports the counts. Another 512 bounded subprocess cases
+cover CLI and metadata handling. The gate checks both outcomes and coverage growth. This bounded campaign
+does not replace independent security review. The [concurrency stress test](../tests/limits.rs) drives ten
+waves of 24 clients through an isolated listener. The platform job compares replay outputs and failures
+on Linux and Android. Mobile app fallback and Kotlin/UniFFI acceptance remain separate.

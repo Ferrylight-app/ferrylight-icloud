@@ -112,6 +112,11 @@ impl Catalog {
         )
     }
 
+    /// Serialize a single optional companion without changing the original media.
+    pub fn sidecar(&self, id: &str, format: &str) -> Result<Vec<u8>, Error> {
+        crate::metadata::sidecar(&self.items.get(id).ok_or(Error::Missing)?["asset"], format)
+    }
+
     pub fn metadata(&self, id: &str) -> Result<Value, Error> {
         crate::metadata::extract(&self.items.get(id).ok_or(Error::Missing)?["asset"])
     }
@@ -227,39 +232,49 @@ impl Catalog {
     /// Resolve one requested rendition. Asset fields override master fields.
     pub fn resource(&self, id: &str, version: &str) -> Result<Resource, Error> {
         let row = self.items.get(id).ok_or(Error::Missing)?;
-        let asset = &row["asset"];
-        let master = &row["master"];
-        let field = match (row["kind"].as_str(), version) {
-            (_, "original") => "resOriginalRes",
-            (Some("image"), "alternative") => "resOriginalAltRes",
-            (Some("image"), "adjusted") => "resJPEGFullRes",
-            (Some("image"), "medium") => "resJPEGMedRes",
-            (Some("image"), "thumb") => "resJPEGThumbRes",
-            (Some("video"), "medium") | (Some("image"), "live-medium") => "resVidMedRes",
-            (Some("video"), "thumb") | (Some("image"), "live-thumb") => "resVidSmallRes",
-            (Some("image"), "live-adjusted") if asset.get("resVidMedRes").is_some() => {
-                "resVidMedRes"
-            }
-            (Some("image"), "live-original" | "live-adjusted") => "resOriginalVidComplRes",
-            _ => return Err(Error::Missing),
-        };
-        let res = &asset
-            .get(field)
-            .or_else(|| master.get(field))
-            .ok_or(Error::Missing)?["value"];
-        let size = res["size"].as_u64().ok_or(Error::Invalid)?;
-        if size > 16 * 1024 * 1024 {
-            return Err(Error::Limit);
-        }
-        let hex = res["sha256"]
-            .as_str()
-            .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
-            .ok_or(Error::Invalid)?;
-        Ok(Resource {
-            size: size as usize,
-            sha256: hex.to_ascii_lowercase(),
-        })
+        let res = rendition(&row["asset"], &row["master"], row["kind"].as_str(), version)?;
+        resource(res, 16 * 1024 * 1024)
     }
+}
+
+pub(crate) fn rendition<'a>(
+    asset: &'a Value,
+    master: &'a Value,
+    kind: Option<&str>,
+    version: &str,
+) -> Result<&'a Value, Error> {
+    let field = match (kind, version) {
+        (_, "original") => "resOriginalRes",
+        (Some("image"), "alternative") => "resOriginalAltRes",
+        (Some("image"), "adjusted") => "resJPEGFullRes",
+        (Some("image"), "medium") => "resJPEGMedRes",
+        (Some("image"), "thumb") => "resJPEGThumbRes",
+        (Some("video"), "medium") | (Some("image"), "live-medium") => "resVidMedRes",
+        (Some("video"), "thumb") | (Some("image"), "live-thumb") => "resVidSmallRes",
+        (Some("image"), "live-adjusted") if asset.get("resVidMedRes").is_some() => "resVidMedRes",
+        (Some("image"), "live-original" | "live-adjusted") => "resOriginalVidComplRes",
+        _ => return Err(Error::Missing),
+    };
+    let res = &asset
+        .get(field)
+        .or_else(|| master.get(field))
+        .ok_or(Error::Missing)?["value"];
+    Ok(res)
+}
+
+pub(crate) fn resource(res: &Value, limit: u64) -> Result<Resource, Error> {
+    let size = res["size"].as_u64().ok_or(Error::Invalid)?;
+    if size > limit {
+        return Err(Error::Limit);
+    }
+    let hex = res["sha256"]
+        .as_str()
+        .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        .ok_or(Error::Invalid)?;
+    Ok(Resource {
+        size: size as usize,
+        sha256: hex.to_ascii_lowercase(),
+    })
 }
 
 /// Resolve libraries independently of their indexing state. Duplicate names are ambiguous.

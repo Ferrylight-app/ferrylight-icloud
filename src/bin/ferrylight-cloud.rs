@@ -11,6 +11,8 @@ use std::{collections::BTreeMap, process::ExitCode};
 const HELP: &str =
     "ferrylight-cloud -u PROFILE [--test-ca PATH] [--list-libraries | --auth-only | --logout]
 [--inspect-libraries | --crawl | --list-albums | --album PATH ...]
+[--media-origin HTTPS_ORIGIN --media-ip IPV4]
+[--download ID ... --directory DIR [--size VERSION] [--file-match-policy POLICY]]
 [--cache DIR [--offline | --queue-refresh | --refresh]]
 [--test-favorite ID with --test-ca only]
 [--library NAME] [--refresh] [--ignore-indexing-state] [--recent N]
@@ -119,6 +121,7 @@ struct Options {
     recent: usize,
     excludes: Vec<String>,
     albums: Vec<String>,
+    downloads: Vec<String>,
     after: i64,
     before: i64,
 }
@@ -128,10 +131,17 @@ fn parse(args: Vec<String>) -> Result<Options, ()> {
     let mut values = BTreeMap::new();
     let mut excludes = Vec::new();
     let mut albums = Vec::new();
+    let mut downloads = Vec::new();
     while let Some(k) = args.next() {
         let key = if k == "-u" { "--username" } else { &k };
         let val = match key {
             "--test-ca"
+            | "--media-origin"
+            | "--media-ip"
+            | "--download"
+            | "--size"
+            | "--directory"
+            | "--file-match-policy"
             | "--cache"
             | "--album"
             | "--test-favorite"
@@ -165,6 +175,13 @@ fn parse(args: Vec<String>) -> Result<Options, ()> {
             | "--ignore-indexing-state" => String::new(),
             _ => return Err(()),
         };
+        if key == "--download" {
+            if downloads.len() >= 100 {
+                return Err(());
+            }
+            downloads.push(val);
+            continue;
+        }
         if key == "--album" {
             if albums.len() >= 32 {
                 return Err(());
@@ -186,6 +203,55 @@ fn parse(args: Vec<String>) -> Result<Options, ()> {
         if values.insert(key.to_string(), val).is_some() {
             return Err(());
         }
+    }
+    if values.contains_key("--media-origin") != values.contains_key("--media-ip")
+        || (downloads.is_empty() && values.contains_key("--media-ip"))
+    {
+        return Err(());
+    }
+    if !downloads.is_empty() {
+        if !albums.is_empty()
+            || !excludes.is_empty()
+            || !values.contains_key("--directory")
+            || !matches!(
+                values.get("--size").map(String::as_str),
+                None | Some(
+                    "original"
+                        | "alternative"
+                        | "medium"
+                        | "thumb"
+                        | "adjusted"
+                        | "live-original"
+                        | "live-adjusted"
+                        | "live-medium"
+                        | "live-thumb"
+                )
+            )
+            || values.keys().any(|k| {
+                !matches!(
+                    k.as_str(),
+                    "--username"
+                        | "--test-ca"
+                        | "--library"
+                        | "--size"
+                        | "--media-origin"
+                        | "--media-ip"
+                        | "--directory"
+                        | "--file-match-policy"
+                )
+            })
+            || !matches!(
+                values.get("--file-match-policy").map(String::as_str),
+                None | Some("name-id7" | "name-size-dedup-with-suffix")
+            )
+        {
+            return Err(());
+        }
+    } else if ["--directory", "--size", "--file-match-policy"]
+        .iter()
+        .any(|k| values.contains_key(*k))
+    {
+        return Err(());
     }
     if values.contains_key("--cache") {
         if !albums.is_empty()
@@ -269,6 +335,7 @@ fn parse(args: Vec<String>) -> Result<Options, ()> {
     Ok(Options {
         excludes,
         albums,
+        downloads,
         values,
         recent,
         before,
@@ -311,6 +378,12 @@ fn run(o: Options) -> Result<(), Error> {
         o.values.get("--test-ca").map(Into::into),
         Cancellation::default(),
     )?;
+    if let Some(origin) = o.values.get("--media-origin") {
+        cloud.pin_media_host(
+            origin,
+            o.values["--media-ip"].parse().map_err(|_| Error::Invalid)?,
+        )?;
+    }
     if has("--logout") {
         return cloud.logout();
     }
@@ -368,6 +441,23 @@ fn run(o: Options) -> Result<(), Error> {
     let zone = matches.next().ok_or(Error::Missing)?;
     if matches.next().is_some() {
         return Err(Error::Conflict);
+    }
+    if !o.downloads.is_empty() {
+        let names = cloud.download(
+            zone,
+            &o.downloads,
+            o.values
+                .get("--size")
+                .map(String::as_str)
+                .unwrap_or("original"),
+            std::path::Path::new(&o.values["--directory"]),
+            o.values
+                .get("--file-match-policy")
+                .map(String::as_str)
+                .unwrap_or("name-size-dedup-with-suffix"),
+        )?;
+        println!("{}", serde_json::json!(names));
+        return Ok(());
     }
     if has("--list-albums") {
         println!("{}", cloud.album_names(zone)?);

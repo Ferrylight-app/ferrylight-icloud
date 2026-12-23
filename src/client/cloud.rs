@@ -15,6 +15,7 @@ use std::{
 mod cache;
 pub use cache::CacheMode;
 mod collections;
+mod media;
 type PageSet = (BTreeMap<String, Asset>, Vec<String>, Option<String>);
 
 #[derive(Clone)]
@@ -62,6 +63,7 @@ pub struct Cloud<S> {
     scope: std::sync::Arc<()>,
     ca: Option<PathBuf>,
     bytes: usize,
+    media: Option<super::http::MediaHost>,
 }
 
 fn field<'a>(v: &'a Value, k: &str) -> &'a Value {
@@ -204,6 +206,7 @@ impl<S: Store> Cloud<S> {
             scope: std::sync::Arc::new(()),
             ca,
             bytes: 0,
+            media: None,
         })
     }
 

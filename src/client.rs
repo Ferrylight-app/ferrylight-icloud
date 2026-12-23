@@ -79,8 +79,11 @@ fn endpoint(s: &Session, local: bool) -> Result<Option<String>, Error> {
         }
         return Ok(None);
     }
-    let host = s.origin.strip_prefix("https://").ok_or(Error::Denied)?;
-    let ip = s.address.ok_or(Error::Denied)?;
+    Ok(Some(https_pin(&s.origin, s.address.ok_or(Error::Denied)?)?))
+}
+
+fn https_pin(origin: &str, ip: Ipv4Addr) -> Result<String, Error> {
+    let host = origin.strip_prefix("https://").ok_or(Error::Denied)?;
     if host.len() > 253
         || !host.contains('.')
         || !host.ends_with(|c: char| c.is_ascii_alphabetic())
@@ -106,7 +109,7 @@ fn endpoint(s: &Session, local: bool) -> Result<Option<String>, Error> {
     {
         return Err(Error::Denied);
     }
-    Ok(Some(format!("{host}:443:{ip}")))
+    Ok(format!("{host}:443:{ip}"))
 }
 
 fn encoded(s: &str) -> Result<String, Error> {
