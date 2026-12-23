@@ -57,7 +57,11 @@ with ThreadingHTTPServer(("127.0.0.1",0),Handler) as server:
                 raise RuntimeError(f"Android vault phase {i} timed out")
         assert not sequence
         assert [(a,b) for a,b,_ in events if a=="issue"]==[("issue","alpha"),("issue","beta"),("issue","alpha"),("issue","alpha")]
-        assert [owner for op,owner,_ in events if op=="check"]==list("ababaabbabb")
+        assert [(owner,status) for op,owner,status in events if op=="check"]==[
+            ("alpha",200), ("beta",200), ("alpha",503), ("beta",200),
+            ("alpha",200), ("alpha",421), ("beta",200), ("beta",200),
+            ("alpha",200), ("beta",200), ("beta",200),
+        ]
     finally:
         adb("reverse","--remove","tcp:17988")
         server.shutdown()
