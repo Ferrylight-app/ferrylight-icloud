@@ -1,0 +1,73 @@
+# icloudpd 1.36.2 option inventory
+
+All rows pending. Each option requires an options test for valid, omitted, repeated, conflicting and malformed input.
+See [contract](contract.md) for effects and errors. Values are parser defaults before configuration resolution.
+
+Test ID | Flags | Constraints and defaults
+---|---|---
+options_directory | -d --directory | string
+options_auth_only | --auth-only | action='store_true'
+options_adp_web_access | --adp-web-access | action='store_true'
+options_cookie_directory | --cookie-directory | default='~/.pyicloud'
+options_size | --size | choices=['original', 'medium', 'thumb', 'adjusted', 'alternative'] default=None action='append' type=lower
+options_live_photo_size | --live-photo-size | choices=['original', 'adjusted', 'medium', 'thumb'] default='original' action='store' type=lower
+options_recent | --recent | type=non_negative_int default=None
+options_until_found | --until-found | type=non_negative_int default=None
+options_album | -a --album | action='append' default=[]
+options_list_albums | -l --list-albums | action='store_true'
+options_library | --library | default='PrimarySync'
+options_list_libraries | --list-libraries | action='store_true'
+options_skip_videos | --skip-videos | action='store_true'
+options_skip_screenshots | --skip-screenshots | action='store_true'
+options_skip_live_photos | --skip-live-photos | action='store_true'
+options_live_photo_directory | --live-photo-directory | default=None
+options_screenshot_directory | --screenshot-directory | default=None
+options_video_directory | --video-directory | default=None
+options_xmp_sidecar | --xmp-sidecar | action='store_true'
+options_xmp_sidecar_only | --xmp-sidecar-only | action='store_true'
+options_force_size | --force-size | action='store_true'
+options_auto_delete | --auto-delete | action='store_true'
+options_prune_orphans | --prune-orphans | action='store_true'
+options_prune_orphans_adopt_existing | --prune-orphans-adopt-existing | action='store_true'
+options_folder_structure | --folder-structure | default='{:%Y/%m/%d}' type=validate_folder_structure
+options_set_exif_datetime | --set-exif-datetime | action='store_true'
+options_smtp_username | --smtp-username | default=None
+options_smtp_password | --smtp-password | default=None
+options_smtp_host | --smtp-host | default='smtp.gmail.com'
+options_smtp_port | --smtp-port | type=port_number default=587
+options_smtp_no_tls | --smtp-no-tls | action='store_true'
+options_notification_email | --notification-email | default=None type=str
+options_notification_email_from | --notification-email-from | default=None type=str
+options_notification_script | --notification-script | type=pathlib.Path default=None
+options_delete_after_download | --delete-after-download | action='store_true'
+options_keep_icloud_recent_days | --keep-icloud-recent-days | type=non_negative_int default=None
+options_dry_run | --dry-run | action='store_true' default=False
+options_keep_unicode_in_filenames | --keep-unicode-in-filenames | action='store_true' default=False
+options_live_photo_mov_filename_policy | --live-photo-mov-filename-policy | choices=['suffix', 'original'] default='suffix' type=lower
+options_align_raw | --align-raw | choices=['as-is', 'original', 'alternative'] default='as-is' type=lower
+options_file_match_policy | --file-match-policy | choices=['name-size-dedup-with-suffix', 'name-id7'] default='name-size-dedup-with-suffix' type=lower
+options_skip_created_before | --skip-created-before | default=None type=parse_timestamp_or_timedelta_tz_error
+options_skip_created_after | --skip-created-after | default=None type=parse_timestamp_or_timedelta_tz_error
+options_skip_photos | --skip-photos | action='store_true'
+options_delete_list | --delete-list | default=None type=pathlib.Path
+options_delete_list_allow_undated | --delete-list-allow-undated | action='store_true'
+options_delete_list_max | --delete-list-max | default=50 type=non_negative_int
+options_exclude_filename | --exclude-filename | action='append'
+options_temp_suffix | --temp-suffix | type=validate_temp_suffix default='.part'
+options_ignore_indexing_state | --ignore-indexing-state | action='store_true'
+options_username | -u --username | type=lower
+options_password | -p --password | default=None type=str
+options_help | --help -h | action='store_true'
+options_version | --version | action='store_true'
+options_use_os_locale | --use-os-locale | action='store_true'
+options_only_print_filenames | --only-print-filenames | action='store_true'
+options_log_level | --log-level | choices=['debug', 'info', 'error'] default='debug' type=lower
+options_no_progress_bar | --no-progress-bar | action='store_true'
+options_threads_num | --threads-num | type=int default=1
+options_domain | --domain | choices=['com', 'cn'] default='com'
+options_watch_with_interval | --watch-with-interval | type=non_negative_int default=None
+options_webui_api | --webui-api | action='store_true'
+options_password_provider | --password-provider | choices=['console', 'keyring', 'parameter', 'webui'] default=None action='append' type=lower
+options_mfa_provider | --mfa-provider | choices=['console', 'webui'] default='console' type=lower
+options_mfa_no_auto_push | --mfa-no-auto-push | default=False action='store_true'
+options_webui_host | --webui-host | default='0.0.0.0'
