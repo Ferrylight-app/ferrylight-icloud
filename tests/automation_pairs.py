@@ -62,7 +62,8 @@ def expiration(cmd,invoke,root):
         began=time.time()
         status,out,err,seen,left=oracle(["--auth-only","--adp-web-access",*options],
                                        owner="fixture-login",fixture=fixture,expired=True)
-        assert valid_failure_log(out,err,began,time.time(),False,"expired")
+        stopped=time.time()
+        assert valid_failure_log(out,err,began,stopped,False,"expired")
         ref=receipt()
         assert attempted.read_bytes()==b"x"
         attempted.unlink()
@@ -70,7 +71,8 @@ def expiration(cmd,invoke,root):
         trial=invocation([*cmd,*options],fixture)
         started=time.time()
         result=invoke(options,1,capture=True)
-        assert valid_failure_log(result[1].decode(),result[2],started,time.time(),False,"expired")
+        finished=time.time()
+        assert valid_failure_log(result[1].decode(),result[2],started,finished,False,"expired")
         actual=receipt()
         assert attempted.read_bytes()==b"x"
         attempted.unlink()
@@ -80,7 +82,7 @@ def expiration(cmd,invoke,root):
         if mode=="success":
             assert ref["notified"] and actual["notified"] and status==result[0]==1
             stages=[["expired","hook-delivered","reaped"] for _ in range(2)]
-        compare("automation",key,(status,out,err,ref),(*result,actual),left,trial,stages)
+        compare("automation",key,(status,out,err,ref),(*result,actual),left,trial,stages,dict(windows=[[int(began),int(stopped)],[int(started),int(finished)]]))
 
 
 def observe(fn,argv,fixture,effects):
@@ -312,6 +314,8 @@ def cycles(cmd,more,mirror,other,select):
         trace=invocation(args,fixture)
         launched=time.time()
         if continuous:
+            select.watch_requests.clear()
+        if continuous:
             with subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,bufsize=0) as child:
                 try:
                     deadline=time.monotonic()+15
@@ -329,6 +333,8 @@ def cycles(cmd,more,mirror,other,select):
                             commits.append(current)
                             generation=current
                         time.sleep(.025)
+                    starts=select.watch_requests.copy()
+                    assert len(starts)==2+int(name=="retry")
                     assert events("changes/zone")==2 and recovered==(name=="retry")
                     child.terminate()
                     stdout,rest=child.communicate(timeout=6)
@@ -364,8 +370,9 @@ def cycles(cmd,more,mirror,other,select):
                 if (name=="retry" and (not positive or len(seen)==1)) or key=="restart.error":
                     raise engine.PyiCloudFailedLoginException("unavailable")
             pauses=[]
-            def tick(_):
-                pauses.append(1)
+            def tick(seconds):
+                assert seconds==1
+                pauses.append(seconds)
                 if len(pauses)>=(3 if name=="retry" else 2):
                     raise KeyboardInterrupt()
             # Patch only the pinned module's clock. Its scheduling, parser,
@@ -390,8 +397,14 @@ def cycles(cmd,more,mirror,other,select):
             assert seen.count("alice")==2 and status==code==0
             assert events("private/zones/list")==events("changes/zone")==2
             traces=[["duplicate-owner","processed","reaped"] for _ in range(2)]
+        timing=None
         if name=="retry" or key=="restart.error":
-            assert valid_failure_log(out,err,began,time.time(),continuous)
+            stopped=time.time()
+            timing=dict(windows=[[int(began),int(stopped)],[int(launched),int(finished)]])
+            if continuous:
+                from watch_probe import probes
+                timing.update(probes=probes(),delays=[b-a for a,b in zip(starts,starts[1:])],ticks=pauses)
+            assert valid_failure_log(out,err,began,stopped,continuous)
             assert valid_failure_log(stdout.decode(),stderr,launched,finished,continuous)
             for changed in ("",out.replace("unavailable","timeout"),out+"extra",out[19:],
                             out.replace("continuing","stopping") if continuous else out+out):
@@ -401,5 +414,5 @@ def cycles(cmd,more,mirror,other,select):
         if key=="providers.error":
             assert (code,stdout,stderr)==(status,out.encode(),err.encode())
         compare("automation",key,(status,out,err,dict(attempts=seen.count("alice")+seen.count("bob"),files=[])),
-                (code,stdout,stderr,dict(attempts=events("private/zones/list"),files=[])),baseline,trace,traces)
+                (code,stdout,stderr,dict(attempts=events("private/zones/list"),files=[])),baseline,trace,traces,timing)
     select("ok")

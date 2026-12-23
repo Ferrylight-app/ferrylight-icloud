@@ -54,8 +54,10 @@ def save(row,reference,candidate):
             print(json.dumps(dict(payload,binding=fingerprint(payload)),sort_keys=True,separators=(",",":")),file=output)
 
 
-def compare(group,key,a,b,reference,candidate,events=None):
+def compare(group,key,a,b,reference,candidate,events=None,timing=None):
     row=sample(group,key,a,b)
     if events is not None:
         row["events"]=events
+    if timing is not None:
+        row["timing"]=timing
     save(row,reference,candidate)

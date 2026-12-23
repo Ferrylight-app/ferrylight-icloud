@@ -91,14 +91,18 @@ def audit_ffi(data,cpu):
         require([(row["name"],row["tier"]) for row in series]==cohort(i))
         for row in series:
             require(row["digest"]==digests[row["name"]] and metrics(row)==row["metrics"])
-    require(len(data["scheduling"])==6)
-    for i,batch in enumerate(data["scheduling"]):
-        require([r["name"] for r in batch]==trace_order(i))
-        for row in batch:
-            require([v["warmup"] for v in row["passes"]]==[100,1200])
-            for v in row["passes"]:
-                require(v["digest"]==digests[row["name"]] and len(v["samples"])==1000)
-                require(all(len(s)==2 and all(type(x) is int and x>=0 for x in s) and s[0]>0 for s in v["samples"]))
+    for key in ("scheduling","control"):
+        require(len(data[key])==6)
+        for i,batch in enumerate(data[key]):
+            require([r["name"] for r in batch]==trace_order(i))
+            for row in batch:
+                require(row["instrumented"] is (key=="scheduling"))
+                require([v["warmup"] for v in row["passes"]]==[100,1200])
+                for v in row["passes"]:
+                    require(v["digest"]==digests[row["name"]] and len(v["samples"])==1000)
+                    require(all(len(s)==2 and all(type(x) is int and x>=0 for x in s) and s[0]>0 for s in v["samples"]))
+                    if key=="control":
+                        require(all(s[1]==0 for s in v["samples"]))
     require(len(data["traces"])==6)
     tail={"ping":[],"echo":[]}
     for i,batch in enumerate(data["traces"]):
@@ -146,16 +150,18 @@ def ffi_cost(java,cpu):
             row=json.loads(subprocess.check_output(args,timeout=150))
             batch.append(dict(row,name=name))
             Path("target/cross/ffi-cost.json").write_text(json.dumps(data,separators=(",",":")))
-    data["scheduling"]=[]
+    data["scheduling"],data["control"]=[],[]
     for i in range(6):
-        batch=[]
-        data["scheduling"].append(batch)
-        for name in trace_order(i):
-            require(os.sched_getaffinity(0)=={cpu})
-            args=[java[0],"-Dprobe.scheduling=true",*java[1:],name]
-            row=json.loads(subprocess.check_output(args,timeout=150))
-            batch.append(dict(row,name=name))
-            Path("target/cross/ffi-cost.json").write_text(json.dumps(data,separators=(",",":")))
+        for key in (("control","scheduling") if i%2 else ("scheduling","control")):
+            mode="true" if key=="scheduling" else "control"
+            batch=[]
+            data[key].append(batch)
+            for name in trace_order(i):
+                require(os.sched_getaffinity(0)=={cpu})
+                args=[java[0],f"-Dprobe.scheduling={mode}",*java[1:],name]
+                row=json.loads(subprocess.check_output(args,timeout=150))
+                batch.append(dict(row,name=name))
+                Path("target/cross/ffi-cost.json").write_text(json.dumps(data,separators=(",",":")))
     audit_ffi(data,cpu)
 
 

@@ -61,6 +61,29 @@ def shape(result):
     return code,bool(out),bool(err)
 
 
+def decode_tiles(image):
+    """Decode the fixture's baseline 4:2:0 scan including per-channel prediction."""
+    scan=image.split(bytes.fromhex("ffda000c03010002000300003f00"),1)[1][:-2]
+    assert scan.replace(b"\xff\x00",b"").find(b"\xff")==-1
+    bits="".join(f"{n:08b}" for n in scan.replace(b"\xff\x00",b"\xff"))
+    index=0
+    def read(count):
+        nonlocal index
+        index+=count
+        assert index<=len(bits)
+        return int(bits[index-count:index],2)
+    dc=[0]*3
+    for channel in (0,0,0,0,1,2)*300:
+        symbol=read(2)
+        assert symbol<3
+        width=(0,9,10)[symbol]
+        if width:
+            value=read(width)
+            dc[channel]+=value if value>=1<<(width-1) else value+1-(1<<width)
+        assert abs(dc[channel])==256 and read(1)==0
+    assert len(bits)-index<8 and not bits[index:].strip("1")
+
+
 def fixture(binary):
     import re
     from datetime import datetime,timezone
@@ -86,6 +109,18 @@ def fixture(binary):
         assert bytes.fromhex("ffc000110800f0014003012200021101031101") in image
         assert bytes.fromhex("ffda000c03010002000300003f00") in image
         assert datetime.fromtimestamp(created-86400+18000,timezone.utc).strftime("%Y:%m:%d %H:%M:%S").encode() in image
+        decode_tiles(image)
+        offset=image.index(bytes.fromhex("ffda000c03010002000300003f00"))+14
+        for broken in (image[:-20]+image[-2:],image[:offset]+b"\xc0"+image[offset+1:]):
+            try:
+                decode_tiles(broken)
+            except AssertionError:
+                continue
+            raise AssertionError("corrupt JPEG accepted")
+        (root/"blocked").write_bytes(b"sentinel")
+        p=invoke("fixtures","blocked")
+        assert p.returncode==1 and not p.stdout and p.stderr==b"Fixture destination must be a private directory\n"
+        assert (root/"blocked").read_bytes()==b"sentinel"
         p=invoke("fixtures","another")
         assert p.returncode==0 and not p.stderr
         another=(root/"another"/p.stdout.decode().strip()).read_bytes()
@@ -141,7 +176,10 @@ if __name__=="__main__":
             assert set(re.findall(rb"--[a-z-]+",result[1])) >= {
                 b"--write",b"--write-big-video",b"--albums",b"--people",b"--storage",b"--relogin",
                 b"--album-create",b"--album-add",b"--session",b"--upload",b"--test-ca",b"--confirm-write"}
-            assert b"unavailable" in result[1]
+            for phrase in (b"session login",b"login <session-file>",b"contract-check --session <session-file> [--upload <dir>]",
+                           b"--album-create <folderId> <name> [<since>]",b"--album-add <albumId> <assetId>...",
+                           b"fixtures <dir>",b"--write <fixtures-dir>",b"Append --confirm-write",b"unavailable"):
+                assert phrase in result[1]
         if len(sys.argv)==3:
             baseline=run(sys.argv[2],args)
             assert shape(baseline)==expected

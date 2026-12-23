@@ -11,6 +11,7 @@ import threading
 
 db = {}
 feed = []
+feed_origin = 0
 slots = {}
 replays = {}
 duplicates = 0
@@ -36,7 +37,7 @@ def answer(op, data, zone):
         reply["owner"]="bob"
     if op=="records/lookup":
         reply["records"]=[db.get(k, row(k,"Absent","absent")) for k in data["keys"]]
-        reply["syncToken"]=str(len(feed))
+        reply["syncToken"]=str(feed_origin+len(feed))
     elif op=="records/modify":
         assert data["atomic"] is True
         change, = data["operations"]
@@ -59,13 +60,10 @@ def answer(op, data, zone):
         reply["records"]=[db[key]]
     elif op=="changes/zone":
         token=data["syncToken"]
-        if token=="1700000000":
-            start=0
-        elif token.isdecimal() and int(token)<=len(feed):
-            start=int(token)
-        else:
+        if not token.isdecimal() or not feed_origin<=int(token)<=feed_origin+len(feed):
             return reply
-        reply.update(records=feed[start:] if fault!="lag" else [],syncToken=str(len(feed)),moreComing=False)
+        start=int(token)-feed_origin
+        reply.update(records=feed[start:] if fault!="lag" else [],syncToken=str(feed_origin+len(feed)),moreComing=False)
     elif op=="account/status":
         reply.update(capacity=100,used=101 if fault=="quota" else 42 if fault=="paired" else 60,participants=participants)
     elif op=="records/query":
@@ -73,7 +71,7 @@ def answer(op, data, zone):
             blocked.set()
             resume.wait(12)
             return None
-        reply.update(records=list(db.values()),complete=fault!="incomplete",count=len(db),syncToken=str(len(feed)))
+        reply.update(records=list(db.values()),complete=fault!="incomplete",count=len(db),syncToken=str(feed_origin+len(feed)))
     elif op=="artwork/read":
         assert data["key"]=="crop"
         if fault=="denied":
@@ -142,7 +140,7 @@ def answer(op, data, zone):
 
 def exercise(root, owner, canary, calls):
     import media_wire
-    global fault
+    global fault, feed_origin
     cmd=[sys.argv[1],"-u",owner,"--test-ca",str(root/"ca"),"--test-operation"]
     def run(op,code=0,problem="",directory=None,**kw):
         global fault
@@ -212,7 +210,7 @@ def exercise(root, owner, canary, calls):
     retry=["live-check","--album-create","f","Prior"]
     mobile(*retry,"unknown",code=1)
     mobile(*retry,"0",confirm=False,code=2)
-    start=str(len(feed))
+    start=str(feed_origin+len(feed))
     edit("previous","create",name="Prior",parent="f")
     total=len(feed)
     assert mobile(*retry,start)==dict(album="previous",changed=False) and len(feed)==total
@@ -221,6 +219,31 @@ def exercise(root, owner, canary, calls):
     assert len(feed)==total+1
     edit("previous","drop")
     edit("ambiguous","drop")
+    # "since" is a change cursor, including when its text looks like an epoch.
+    # A match before the cursor is excluded, a later match is reused.
+    old_db,old_feed=db.copy(),feed.copy()
+    try:
+        feed.clear()
+        feed_origin=1699999999
+        title="Second visit"
+        edit("first-match","create",name=title,parent="f")
+        edit("last-match","create",name=title,parent="f")
+        command=["live-check","--album-create","f",title]
+        mobile(*command,"1699999998",code=1)
+        mobile(*command,"1699999999",code=1)
+        assert mobile(*command,"1700000000")==dict(album="last-match",changed=False)
+        assert len(feed)==2
+        mobile(*command,"1700000002",code=1)
+        assert len(feed)==2
+        created=mobile(*command,"1700000001")
+        assert created["changed"] and db[created["album"]]["fields"]==dict(name=title,parent="f",members=[])
+        assert mobile(*command,"1700000001")==dict(album=created["album"],changed=False)
+        assert len(feed)==3
+    finally:
+        feed_origin=0
+        db.clear()
+        db.update(old_db)
+        feed[:]=old_feed
     if pairs.active():
         old_db,old_feed=db.copy(),feed.copy()
         try:
@@ -231,6 +254,7 @@ def exercise(root, owner, canary, calls):
             ]:
                 db.clear()
                 feed.clear()
+                feed_origin=1700000000 if case=="since" else 0
                 db["folder"]=row("folder","CPLFolder",name="Folder")
                 db["album"]=row("album","CPLAlbum",name="Other",members=[])
                 for item in ("first","second"):
@@ -239,11 +263,19 @@ def exercise(root, owner, canary, calls):
                 proc,context=pairs.run(case,cmd[0],["live-check",*args,"--confirm-write"],cmd[1:-1])
                 assert len(feed)==1
                 if case=="album-add":
+                    assert json.loads(proc.stdout)=="confirmed"
                     assert db["album"]["fields"]["members"]==["first","second"]
                 else:
-                    assert db[json.loads(proc.stdout)["album"]]["fields"]==dict(name="Summer",parent="folder",members=[])
+                    expected=digest(json.dumps([owner,"folder","Summer"],separators=(",",":")).encode())
+                    assert json.loads(proc.stdout)==dict(album=expected,changed=True)
+                    assert db[expected]["fields"]==dict(name="Summer",parent="folder",members=[])
+                    if case=="since":
+                        assert any(op.endswith("changes/zone") and req["syncToken"]==args[-1] for op,req in calls)
                 pairs.record(proc,context,restore=pairs.restored(calls),modify=len(feed))
+                if case=="album-add":
+                    assert mobile("live-check",*args,"first")=="unchanged" and len(feed)==1
         finally:
+            feed_origin=0
             feed[:]=old_feed
             db.clear()
             db.update(old_db)
@@ -303,7 +335,7 @@ def exercise(root, owner, canary, calls):
         proc,context=pairs.run("people",cmd[0],["live-check","--people"],cmd[1:-1])
         assert json.loads(proc.stdout)==result
         pairs.record(proc,context,restore=pairs.restored(calls))
-    assert len(result)==3 and {p["kind"] for p in result}=={"person","pet","memory"}
+    assert result==[dict(id=k,kind=k,title=k.title(),art="YXJ0",members=["visible"]) for k in ("memory","person","pet")]
     assert all(p["members"]==["visible"] and p["art"]=="YXJ0" for p in result)
     db["pet"]["fields"]["cover"]="missing"
     assert next(p for p in run("people") if p["kind"]=="pet")["art"] is None

@@ -735,6 +735,16 @@ fn main() -> ExitCode {
         eprintln!("Interactive sign-in unavailable");
         return ExitCode::FAILURE;
     }
+    let session_notice = if legacy {
+        match args.get(1).map(String::as_str) {
+            Some("session") if args.get(2).is_some_and(|s| s == "login") => Some("session"),
+            Some("login") => Some("login"),
+            Some("live-check") if args.get(2).is_some_and(|s| s == "--relogin") => Some("refresh"),
+            _ => None,
+        }
+    } else {
+        None
+    };
     match if legacy {
         mobile_fixture(&args[1..])
     } else {
@@ -745,7 +755,19 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
         Ok(o) => match run(o) {
-            Ok(()) => ExitCode::SUCCESS,
+            Ok(()) => {
+                if let Some(action) = session_notice {
+                    if action == "refresh" {
+                        println!("Fixture session refreshed.");
+                    } else {
+                        println!("Fixture sign-in complete. Session saved in Secret Service.");
+                        if action == "session" {
+                            eprintln!("Stop active sources before switching sessions.");
+                        }
+                    }
+                }
+                ExitCode::SUCCESS
+            }
             Err(e) => {
                 eprintln!("{e:?}");
                 ExitCode::FAILURE

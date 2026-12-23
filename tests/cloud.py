@@ -18,6 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 if os.environ.get("FERRYLIGHT_TEST_VAULT") != "disposable":
     sys.exit("run with tests/vault.sh")
 calls = []
+watch_requests = []
 waiting, release = threading.Event(), threading.Event()
 mode = "ok"
 owner = "alice"
@@ -69,6 +70,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         assert self.path.startswith("/database/1/com.apple.photos.cloud/production/")
         action = self.path.split("/production/")[1]
+        if action=="private/zones/list":
+            watch_requests.append(time.monotonic_ns())
         calls.append((action, data))
         db, op = action.split("/", 1)
         zone = dict(zoneName="PrimarySync" if db == "private" else "SharedSync", zoneType="REGULAR_CUSTOM_ZONE")
@@ -342,6 +345,7 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         operations.retention(run,select_media,root,cdn.server_port,owner,canary,media_wire.SMALL)
         cdn.shutdown()
     mode="ok"
+    select_media.watch_requests=watch_requests
     automation_wire.watch(root,owner,canary,select_media)
     provision("alice","alice")
     calls.clear()

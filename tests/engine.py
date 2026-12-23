@@ -196,6 +196,8 @@ with net.run() as host:
         assert not any(path.startswith("/media?") for path,*_ in net.calls)
         compare("options",key+".success",result(status,out,err,seen.count("media")),
                 result(p.returncode,p.stdout,p.stderr,0),baseline,trial)
+    import build_identity
+    build_identity.verify()
     for flag in ("--version","-h","--help"):
         net.calls.clear()
         trial=invocation([*gateway,flag],JPEG_INPUT)

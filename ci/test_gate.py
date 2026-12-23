@@ -9,6 +9,23 @@ import gate
 from capture import scan
 
 
+def timed_sample(row):
+    import diagnostics
+    from observations import observation
+    key=row["case"]
+    watch=key=="retry.success"
+    proof=dict(windows=[[1700000000,1700000001],[1700000010,1700000013]])
+    if watch:
+        proof.update(ticks=[1,1,1],delays=[1000000000]*2,probes=[])
+        for period,t in ((1,1700000000),(3,1735689599)):
+            proof["probes"].append([dict(starts=[0,period,2*period],elapsed=2*period,waits=waits,
+                streams=observation((130,diagnostics.failed(key,t,t),"",[]))) for waits in ([1]*(2*period),[period]*2)])
+    for side,(t,_) in zip(("reference","candidate"),proof["windows"]):
+        effects={"notified":key.endswith(".success")} if key.startswith("expiry") else dict(attempts=3 if watch else 1,files=[])
+        row[side]=observation((130 if watch else 1,diagnostics.failed(key,t,t),"",effects))
+    return proof
+
+
 class Evidence(unittest.TestCase):
     def setUp(self):
         self.identity = {"sha":"a"*40, "run":"42", "attempt":"1", "repository":"org/name"}
@@ -372,6 +389,37 @@ class Evidence(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check(**args)
 
+    def test_clocks_and_identity_fail_closed(self):
+        import diagnostics
+        from copy import deepcopy
+        from observations import sample
+        from unittest.mock import patch
+        row=sample("automation","retry.success",(130,"","",[]),(130,"","",[]))
+        proof=timed_sample(row)
+        diagnostics.timed(row,proof)
+        for field,value in (("delays",[999999999,1000000000]),("ticks",[1,2,1]),
+                            ("ticks",[1,1]),("windows",[[1,2],[3,4]]),("probes",[])):
+            with self.assertRaises(ValueError):
+                diagnostics.timed(row,dict(proof,**{field:value}))
+        for i in range(2):
+            for side in range(2):
+                for field,value in (("starts",[0,1]),("starts",[0,2,4]),("elapsed",1),
+                                    ("streams",{}),("waits",[1])):
+                    changed=deepcopy(proof)
+                    changed["probes"][i][side][field]=value
+                    with self.assertRaises(ValueError):
+                        diagnostics.timed(row,changed)
+        for side in ("candidate","reference"):
+            for field,value in (("code",1),("effects","1"*64),("err","1"*64),("out","1"*64)):
+                with patch.dict(row[side],{field:value}),self.assertRaises(ValueError):
+                    diagnostics.timed(row,proof)
+        original=Path.read_text
+        def wrong(path,*args,**kwargs):
+            raw=original(path,*args,**kwargs)
+            return raw.replace("ferrylight-icloud","wrong") if path.name=="Cargo.lock" else raw
+        with patch.object(Path,"read_text",wrong),self.assertRaises(ValueError):
+            diagnostics.versions()
+
     def test_functional_is_separate_and_narrow(self):
         import compatibility as c
         logs=c.log_digests(0,1)
@@ -403,7 +451,7 @@ class Evidence(unittest.TestCase):
         from unittest.mock import patch
         import compare
         digests={"ping":"1"*64,"echo":"2"*64}
-        data=dict(template=compare.TEMPLATE,cpu=3,series=[],traces=[],scheduling=[])
+        data=dict(template=compare.TEMPLATE,cpu=3,series=[],traces=[],scheduling=[],control=[])
         for i in range(6):
             batch=[]
             for name,tier in compare.cohort(i):
@@ -411,12 +459,19 @@ class Evidence(unittest.TestCase):
                 row["metrics"]=compare.metrics(row)
                 batch.append(row)
             data["series"].append(batch)
-            data["scheduling"].append([dict(name=n,passes=[
+            data["control"].append([dict(name=n,instrumented=False,passes=[
+                dict(warmup=w,digest=digests[n],samples=[[10,0]]*1000) for w in (100,1200)]) for n in compare.trace_order(i)])
+            data["scheduling"].append([dict(name=n,instrumented=True,passes=[
                 dict(warmup=w,digest=digests[n],samples=[[10,5]]*1000) for w in (100,1200)]) for n in compare.trace_order(i)])
             data["traces"].append([dict(name=n,digest=digests[n],trace=[[10,8,0,0]]*1000)
                                    for n in compare.trace_order(i)])
         with patch.object(compare,"controls",return_value=digests):
             compare.audit_ffi(data,3)
+            ctrl=data["control"][0][0]
+            with patch.dict(ctrl, instrumented=True), self.assertRaises(ValueError):
+                compare.audit_ffi(data,3)
+            with patch.dict(ctrl["passes"][1],samples=[[1,1]]*1000), self.assertRaises(ValueError):
+                compare.audit_ffi(data,3)
             warm=data["scheduling"][0][1]["passes"][1]
             for field,value in (("warmup",100),("digest","3"*64),("samples",[]),("samples",[[1,-1]]*1000)):
                 with patch.dict(warm,{field:value}), self.assertRaises(ValueError):
@@ -462,6 +517,11 @@ class Evidence(unittest.TestCase):
             left=invocation(argv,key)
             right=invocation(["--mobile",*argv],key)
             row.update(revision=sha,runs=[left,right])
+            import diagnostics
+            if row["group"]=="automation" and key in diagnostics.TIMED:
+                row["timing"]=timed_sample(row)
+            if row["group"]=="options" and key=="--version.success":
+                row["reference"],row["candidate"]=diagnostics.versions()
             if row["group"]=="mobile_cli":
                 gold[key]=(argv,row["reference"],left)
         with tempfile.TemporaryDirectory() as work, patch.object(parity,"mobile_reference",return_value=gold):
@@ -480,6 +540,12 @@ class Evidence(unittest.TestCase):
                         [flag,dict(second,runs=[dict(r,flags=["-u"]) for r in flag["runs"]])]):
                 with self.assertRaises(ValueError):
                     load(bad)
+            version=next(r for r in rows if r["case"]=="--version.success")
+            retry=next(r for r in rows if r["case"]=="retry.success")
+            for bad in (dict(version,candidate=version["reference"]),dict(version,reference=version["candidate"]),
+                        dict(retry,timing=None),dict(retry,timing=dict(retry["timing"],ticks=[1]))):
+                with self.assertRaises(ValueError):
+                    load([bad])
             with contextlib.redirect_stdout(io.StringIO()):
                 cases=sorted(complete)+load(rows)
         with contextlib.redirect_stdout(io.StringIO()) as out:

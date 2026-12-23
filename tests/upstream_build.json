@@ -1,0 +1,11 @@
+{
+  "build": {
+    "commit_sha": "abcdefgh",
+    "commit_timestamp": 1234567890,
+    "version": "0.0.1"
+  },
+  "module": "281e2d91ddbd2d24eb3039161d9d56b2f999b4adaeee821845b1b2d7977f2b76",
+  "name": "icloudpd",
+  "release": "1.36.2",
+  "revision": "7c6eb78437be996e15adb8716e23d187387dc518"
+}

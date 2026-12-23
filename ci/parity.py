@@ -1,4 +1,5 @@
 """Recompute coverage from individual observations in the anchored preview."""
+import diagnostics
 import hashlib
 import json
 import re
@@ -33,13 +34,22 @@ def required():
     return dict(mobile_cli=mobile,options=options,automation=automation)
 
 
-def qualify(rows,verbose=False):
+def qualify(rows,verbose=False,verify_diagnostics=False):
     matrix=required()
     seen={key:set() for key in matrix}
     mismatches={key:set() for key in matrix}
     reasons={key:{} for key in matrix}
     for row in rows:
         require(type(row) is dict)
+        validated=False
+        if verify_diagnostics:
+            group,key=row["group"],row["case"]
+            if group=="options" and key=="--version.success":
+                require([row["reference"],row["candidate"]]==diagnostics.versions())
+                validated=True
+            if group=="automation" and key in diagnostics.TIMED:
+                diagnostics.timed(row,row.pop("timing",None))
+                validated=True
         shape={"group","case","source","reference","candidate"}
         staged=row.get("group")=="automation" and row.get("case") in STAGES
         require(set(row)==(shape|{"events"} if staged else shape))
@@ -62,7 +72,10 @@ def qualify(rows,verbose=False):
             require(type(traces) is list and len(traces)==2 and
                     all(type(t) is list and all(type(v) is str for v in t) for t in traces))
             incomplete=not all(reached(key,t) for t in traces)
-        if row["candidate"]!=ref or invalid or incomplete:
+        different=row["candidate"]!=ref
+        if verbose and different:
+            print("Literal difference",group,key,sorted(k for k in ref if row["candidate"][k]!=ref[k]))
+        if (different and not validated) or invalid or incomplete:
             mismatches[group].add(key)
             fields=sorted(k for k in ref if row["candidate"][k]!=ref[k])
             if invalid:
@@ -151,7 +164,8 @@ def cases(root,decode,sha):
             if row["group"]=="options" and key.startswith("-"):
                 require(key.split(".")[0] in run["flags"])
         require(runs[0]["inputs"]==runs[1]["inputs"])
-        if row["group"]=="mobile_cli":
+        group=row["group"]
+        if group=="mobile_cli":
             args,result,record=oracle[key]
             require(row["reference"]==result and runs[0]==record)
             canonical=["--mobile",*args]
@@ -162,4 +176,4 @@ def cases(root,decode,sha):
                 canonical.extend(["-u","$PROFILE","--test-ca","$CA"])
                 require(runs[1]["flags"]==[x for x in canonical if x.startswith("-")])
             require(record["argv"]==fingerprint(args) and runs[1]["argv"]==fingerprint(canonical))
-    return qualify(rows,True)
+    return qualify(rows,True,verify_diagnostics=True)

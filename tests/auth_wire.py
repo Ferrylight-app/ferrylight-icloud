@@ -125,6 +125,15 @@ def exercise(root,port):
                ("refresh","--test-refresh","",0), ("status","--auth-only","revoked",1),
                ("status","--auth-only","",1), ("login",login,"",0),
                ("logout","--logout","",0), ("status","--auth-only","",1)]
+    def notice(kind):
+        if kind=="session":
+            return (b"Fixture sign-in complete. Session saved in Secret Service.\n",
+                    b"Stop active sources before switching sessions.\n")
+        if kind=="login":
+            return b"Fixture sign-in complete. Session saved in Secret Service.\n",b""
+        if kind=="relogin":
+            return b"Fixture session refreshed.\n",b""
+        raise AssertionError(kind)
     traces = []
     for positional in (False, True, "mobile", "aliases"):
         trace = []
@@ -145,15 +154,26 @@ def exercise(root,port):
                 # A session alone is insufficient for a contract check.
                 # This server deliberately returns no private library.
                 assert result.returncode==1 and result.stderr==b"Missing\n" and not result.stdout
+            elif (positional=="mobile" and name=="login") or (positional=="aliases" and name in ("login","refresh")):
+                kind="session" if positional=="mobile" else "relogin" if name=="refresh" else "login"
+                assert result.returncode==expected==0 and (result.stdout,result.stderr)==notice(kind)
             else:
                 assert result.returncode==expected and not result.stdout
-            assert all(not v or v.encode() not in result.stderr for v in (proof,current,frame,access,"fixture-code"))
+            assert all(not v or v.encode() not in result.stderr+result.stdout for v in (proof,current,frame,access,"fixture-code"))
             trace.append((result.returncode,result.stdout,result.stderr,tuple(history)))
         traces.append(trace)
-    assert traces[0]==traces[1]==traces[2]
+    assert traces[0]==traces[1]
+    for step,base,session in zip(actions,traces[0],traces[2],strict=True):
+        if step[0]=="login":
+            assert base[1:3]==(b"",b"") and session==(base[0],*notice("session"),base[3])
+        else:
+            assert session==base
     for step,base,alias in zip(actions,traces[0],traces[3],strict=True):
         if step[0]=="status" and not step[-1]:
             assert base[3]==alias[3] and base[3]
+        elif step[0] in ("login","refresh"):
+            kind="login" if step[0]=="login" else "relogin"
+            assert base[1:3]==(b"",b"") and alias==(base[0],*notice(kind),base[3])
         else:
             assert base==alias
     import mobile_positive as mobile
@@ -165,6 +185,7 @@ def exercise(root,port):
             previous=current
             payload=b"" if key=="relogin" else json.dumps(body).encode()
             proc,context=mobile.run(key,cli[0],args,cli[1:],payload)
+            assert (proc.stdout,proc.stderr)==notice(key)
             if key=="relogin":
                 assert previous!=current and any(v.endswith("account/refresh") for v in history)
             else:

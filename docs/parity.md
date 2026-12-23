@@ -234,10 +234,15 @@ keep the service unavailable through multiple intervals and exercise restart.
 Run `python -B ci/compatibility.py PREVIEW START END` at the matching
 checkout after verifying the preview archive. START and END are UTC Unix
 seconds covering the reference job step (maximum one hour). This report
-rechecks the 532 observations and their bindings. Only literal equality
-can qualify for release. The functional count additionally recognizes
-the exact version line from Cargo.toml against the pinned source build's
-placeholder metadata, and exact error messages at different valid times.
+rechecks the 532 observations and their bindings. The gate reports every
+literal difference. It requires exact equality except for two typed checks.
+For version output it reconstructs both complete lines from package metadata.
+The reference job reads the pinned Git objects and checks the runtime
+module against them. The 1.36.2 project ships source defaults of 0.0.1,
+abcdefgh and Unix second 1234567890 before packaging. The candidate must
+identify its own name and version from Cargo.toml and Cargo.lock and state
+the compatibility target separately. For clocked failures the gate rebuilds
+both timestamped outputs within each process window in UTC.
 The accepted log lines include the level, spacing, account alias and
 continuation message when applicable. Timestamps must fall in the step.
 The two lines of one retry must use the same second or adjacent seconds.
@@ -262,3 +267,25 @@ giving 100 and 1200 preceding calls for identical 1000-sample windows.
 The scheduling counters include measurement overhead and may be disabled
 on a host. Zero counts alone cannot rule out scheduling delays. These
 traces do not replace the original cohorts, A/A or the 10% threshold.
+
+
+The retry case records the three reference scheduler ticks through
+interruption and two monotonic intervals between three TLS requests.
+With controlled clocks both implementations must also start cycles at
+0, 1, 2 and at 0, 3, 6 seconds. The reference sleeps in one-second slices.
+The candidate waits for a whole period. The last interrupted wait contributes
+no extra attempt. Comparing wall time between separate processes would
+measure launch order.
+
+The scheduler diagnostic alternates each instrumented process pair with
+a control pair using the same inputs, digests and warmup windows without
+reading schedstat. All samples stay in ffi-cost.json. A zero in a control
+delay column denotes disabled observation.
+
+Mobile comparisons still require exact stream and effect digests. The
+session adapter confirms successful fixture sign-in and refresh using the
+actual vault backend. It cannot promise interactive account prompts.
+The fixture test decodes the complete baseline scan and rejects corruption.
+Album recovery checks both sides of a numeric change token, ambiguous
+matches and idempotent membership. These local checks cannot certify
+identical reference output or JPEG byte lengths.
