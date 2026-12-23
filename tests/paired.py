@@ -112,14 +112,59 @@ def audit(bundle):
     series = bundle["series"]
     if len(series) != 3 or len({(tuple(r["binaries"]),r["cpu"],r["rust"]) for r in series}) != 1:
         raise ValueError("wrong repetition count or changed environment")
+    if not isinstance(bundle.get("preflight"),dict):
+        raise ValueError("missing CPU preflight")
+    preflight = bundle["preflight"]
+    if int(choose(preflight["before"],preflight["after"]))!=series[0]["cpu"] or preflight["cpu"]!=series[0]["cpu"]:
+        raise ValueError("unexpected affinity")
     statuses = [audit_series(report, index) for index, report in enumerate(series)]
     if statuses != [0]*3 or bundle["statuses"] != statuses:
         raise ValueError("blocked series")
 
 
+def counters():
+    result = {}
+    for line in Path("/proc/stat").read_text().splitlines():
+        key, *fields = line.split()
+        if key.startswith("cpu") and key[3:].isdigit():
+            # guest time is already counted in user time.
+            result[int(key[3:])] = list(map(int, fields[:8]))
+    return result
+
+
+def choose(before, after):
+    def score(cpu):
+        delta = [y-x for x,y in zip(before[cpu], after[cpu], strict=True)]
+        total = sum(delta)
+        if len(delta)!=8 or total<=0 or delta[3]<0 or delta[3]>total:
+            raise ValueError("invalid CPU counters")
+        # Prefer the highest index on ties to avoid the boot CPU.
+        return (delta[3]/total, int(cpu))
+    if not before or before.keys()!=after.keys():
+        raise ValueError("CPU set changed")
+    return max(before, key=score)
+
+
+def prepare():
+    # Keep compiler teardown and CPU frequency ramp outside the first pair.
+    allowed = sorted(os.sched_getaffinity(0))
+    def sample():
+        snapshot = counters()
+        return {cpu:snapshot[cpu] for cpu in allowed}
+    before = sample()
+    time.sleep(3)
+    after = sample()
+    cpu = choose(before, after)
+    os.sched_setaffinity(0, {cpu})
+    until = time.monotonic()+5
+    block = bytes(65536)
+    while time.monotonic()<until:
+        hashlib.sha256(block).digest()
+    return dict(cpu=cpu, before=before, after=after)
+
+
 def run(base, candidate, index):
     cpu = max(os.sched_getaffinity(0))
-    os.sched_setaffinity(0, {cpu})
     if os.sched_getaffinity(0) != {cpu}:
         raise RuntimeError("CPU affinity unavailable")
     fixture()
@@ -144,7 +189,7 @@ def run(base, candidate, index):
 
 
 def suite(base, candidate, output):
-    bundle = dict(series=[], statuses=[])
+    bundle = dict(series=[], statuses=[], preflight=prepare())
     for index in range(3):
         status, report = run(base, candidate, index)
         bundle["series"].append(report)

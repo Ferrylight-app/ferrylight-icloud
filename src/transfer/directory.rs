@@ -20,6 +20,9 @@ impl Directory {
     ) -> Result<String, Error> {
         Err(Error::UnsafePath)
     }
+    pub(crate) fn relocate(&self, _: &str, _: &str, _: &Resource) -> Result<(), Error> {
+        Err(Error::Denied)
+    }
     pub(crate) fn private(_: &Path) -> Result<Self, Error> {
         Err(Error::UnsafePath)
     }
@@ -263,6 +266,45 @@ mod linux {
                 return Ok(name.clone());
             }
             Err(Error::Conflict)
+        }
+        /// Move a verified single-link file inside the leased private directory.
+        /// Neither direction may replace another directory entry.
+        pub(crate) fn relocate(
+            &self,
+            src: &str,
+            dst: &str,
+            resource: &Resource,
+        ) -> Result<(), Error> {
+            checked(src)?;
+            checked(dst)?;
+            let root = pinned(&self.dir);
+            let validate = |path: &str| -> Result<_, Error> {
+                let info = root.join(path).symlink_metadata().map_err(io)?;
+                // SAFETY: geteuid takes no arguments.
+                if !info.is_file() || info.nlink() != 1 || info.uid() != unsafe { libc::geteuid() }
+                {
+                    return Err(Error::Conflict);
+                }
+                let bytes = self.read(path, resource.size)?.ok_or(Error::Missing)?;
+                verify(resource, &bytes)?;
+                Ok((info.dev(), info.ino()))
+            };
+            let identity = validate(src)?;
+            let old = CString::new(src).map_err(|_| Error::Invalid)?;
+            let new = CString::new(dst).map_err(|_| Error::Invalid)?;
+            let fd = self.dir.as_raw_fd();
+            // SAFETY: both single-component paths are NUL-terminated and the directory remains borrowed.
+            if unsafe {
+                libc::renameat2(fd, old.as_ptr(), fd, new.as_ptr(), libc::RENAME_NOREPLACE)
+            } != 0
+            {
+                return Err(io(std::io::Error::last_os_error()));
+            }
+            self.dir.sync_all().map_err(io)?;
+            if validate(dst)? != identity {
+                return Err(Error::Conflict);
+            }
+            Ok(())
         }
         pub(crate) fn private(root: &Path) -> Result<Self, Error> {
             let handle = Self::open(root)?;

@@ -13,21 +13,21 @@ stdio | initialized client, named fixture | one text block, no external IO | rej
 login | region, account, credential provider | authenticated session or challenge, ADP approval | throttling, bad credentials, service unavailable | pending | [Sanitized sign-in transitions](../tests/session.rs) | Direct provider authentication and ADP
 challenge | trusted device, SMS, resend, web prompt | validate code, trust or cancel | expired, locked, invalid, push unavailable | pending | [Trusted channel and SMS transcript](../tests/session.rs) | Provider challenge and resend
 sessions | persist, validate, refresh, re-login, sign out | scoped secure store, clear on logout | corrupt, expired, offline, storage failure | pending | [Linux Secret Service, expiry and logout](../tests/cloud.py) | Other platforms, refresh and remote revocation
-account | owner, participants, quota | identity, usage and available storage | forbidden, quota exceeded | pending | [Capacity and quota checks](../tests/account.rs) | Provider identity and participants
+account | owner, participants, quota | identity, usage and available storage | forbidden, quota exceeded | run report | [Stateful loopback HTTPS and installed CLI](../tests/operations.py) | Revalidate the synthetic protocol on each SHA and attempt
 zones | owned and invited shared, personal | list libraries, counts, indexing status | missing zone, partial index, timeout | run report | [Synthetic HTTPS and restart evidence](../tests/wire.py) | Revalidate on each SHA and attempt
 albums | folder hierarchy, smart and user albums | memberships, ordering, album cursors | missing parent, stale token | run report | [Synthetic HTTPS and restart evidence](../tests/wire.py) | Revalidate on each SHA and attempt
-album_writes | create folder or album, rename, delete, add or remove members | refresh changes after acknowledged mutation | conflict, partial batch | pending | [Detached local edits](../tests/mutation.rs) | Remote conflict reconciliation
-people | faces, crops, people, pets, memories | groups, cover art, metadata | absent references, expired URL | pending | [Preclassified visible groups](../tests/collections.rs) | Provider recognition and artwork
+album_writes | create folder or album, rename, delete, add or remove members | refresh changes after acknowledged mutation | conflict, partial batch | run report | [Stateful loopback HTTPS and installed CLI](../tests/operations.py) | Revalidate the synthetic protocol on each SHA and attempt
+people | faces, crops, people, pets, memories | groups, cover art, metadata | absent references, expired URL | run report | [Stateful loopback HTTPS and installed CLI](../tests/operations.py) | Revalidate the synthetic protocol on each SHA and attempt
 crawl | main, hidden, deleted, videos, master batches | complete listing, dedup per zone | inconsistent counts, missing masters, repeated page | run report | [Synthetic HTTPS and restart evidence](../tests/wire.py) | Revalidate on each SHA and attempt
 delta | token, cursor, changes, tombstones | atomic checkpoint and replay | expired token, interrupt, rollback | run report | [Synthetic HTTPS and restart evidence](../tests/cloud.py) | Revalidate on each SHA and attempt
 variants | original, adjusted, alternative, RAW, JPEG, HEIC, thumbnails, video, Live pairs | select resources and signed URLs singly and in batches | missing variant, refresh expired link | run report | [Executable evidence](../tests/media_wire.py) | Revalidate on each SHA and attempt
 metadata | EXIF, XMP, GPS, time zones, captions, favorites | preserve timestamps, optional sidecars | invalid dates, XML controls, missing fields | run report | [Executable evidence](../tests/sidecars.py) | Revalidate on each SHA and attempt
 download | selected variants, Range, partial file | bounded stream, verify size and digest, atomic rename | 416, short read, changed entity, disk full | run report | [Executable evidence](../tests/media_wire.py) | Revalidate on each SHA and attempt
-upload | image, video, paired assets, original evidence | reserve, stream, commit once, reconcile | duplicate, expired slot, quota, uncertain commit | pending | [Injected transport and reconciliation](../tests/upload.rs) | Provider reservations and commit
+upload | image, video, paired assets, original evidence | reserve, stream, commit once, reconcile | duplicate, expired slot, quota, uncertain commit | run report | [Stateful loopback HTTPS and installed CLI](../tests/operations.py) | Revalidate the synthetic protocol on each SHA and attempt
 dedup | IDs, filename, size, hash, collision | deterministic suffixes, distinct copies | ambiguous evidence prevents deletion | run report | [Executable evidence](../tests/media_wire.py) | Revalidate on each SHA and attempt
-mutations | hide, unhide, trash, restore, expunge | explicit scoped confirmation and reconciliation | permission, stale change tag, partial failure | pending | [In-memory scoped changes](../tests/mutation.rs) | Remote confirmation and reconciliation
-retention | age, delete list, downloaded variants | dry run, unique matches, limits, require complete copies | missing Live companion or date keeps asset | pending | [Content and age prefilter](../tests/mutation.rs) | Complete retention policy and delete list
-cleanup | complete scans, ownership, recently deleted | baseline, quarantine or remove verified files | filtered or incomplete scans preserve data | pending | [Two-scan candidate review](../tests/cleanup.rs) | Quarantine, recovery and ownership
+mutations | hide, unhide, trash, restore, expunge | explicit scoped confirmation and reconciliation | permission, stale change tag, partial failure | run report | [Stateful loopback HTTPS and installed CLI](../tests/operations.py) | Revalidate the synthetic protocol on each SHA and attempt
+retention | age, delete list, downloaded variants | dry run, unique matches, limits, require complete copies | missing Live companion or date keeps asset | run report | [Stateful loopback HTTPS and installed CLI](../tests/operations.py) | Revalidate the synthetic protocol on each SHA and attempt
+cleanup | complete scans, ownership, recently deleted | baseline, quarantine or remove verified files | filtered or incomplete scans preserve data | run report | [Stateful loopback HTTPS and installed CLI](../tests/operations.py) | Revalidate the synthetic protocol on each SHA and attempt
 offline | cached library, queued work, reconnect | resume per account without double writes | conflict, invalid cache, lost connectivity | run report | [Synthetic HTTPS and restart evidence](../tests/cloud.py) | Revalidate on each SHA and attempt
 mobile_cli | session login, storage, albums, people, upload, write probes | scoped output, explicit mutation opt-in | bad args fail before IO | pending | [Replay and storage flags](../tests/replay.rs) | Mobile command compatibility
 options | global and per-user options, repeated groups | parity of defaults, conflicts, stdout, stderr, status | reject invalid combinations before IO | pending | [19 parser statuses](../tests/cli_reference.py) and [11 behavioral cases](../tests/behavior.py) | Complete option combinations and output parity
@@ -75,8 +75,8 @@ The following checks exercise normalized input only. The table above and the per
 * cancellation and redaction use tests/scan.rs and tests/replay.rs.
 * upload, dedup and offline retry use tests/upload.rs against an injected transport. The paired upload test cancels after
   one 64 KiB chunk, resumes from the reserved offset and resolves a lost commit reply by checking remote evidence.
-* mutations and retention use tests/mutation.rs on detached catalogs. Remote authorization, durable ownership,
-  deletion-list disambiguation and service reconciliation remain pending.
+* mutations and retention use tests/mutation.rs on detached catalogs. The [loopback adapter](cloud.md) additionally checks
+  ownership receipts, deletion lists and reconciliation. Production writes remain unsupported.
 * tests/properties.rs runs deterministic mutations of page bytes and transaction fields.
   The bounded campaign below adds coverage feedback.
 * login, challenge and sessions have sanitized response tests in tests/session.rs. The offline transition
@@ -85,12 +85,12 @@ The following checks exercise normalized input only. The table above and the per
   For structured SMS responses it requires explicit positive validity, including HTTP 409, and rejects lockouts.
   This intentionally rejects ambiguous success bodies accepted by the upstream fallback.
 * people uses tests/collections.rs for visible, preclassified person, pet and memory groups.
-  Face crop retrieval and service-provided covers remain pending.
+  The loopback service supplies synthetic cover and crop records.
 * account uses tests/account.rs for normalized usage, scope checks, participant IDs, quota and overflow.
-* album_writes uses tests/mutation.rs for detached edits. No remote write adapter is present.
+* album_writes uses tests/mutation.rs for detached edits. The loopback adapter checks tags against a stateful service.
 * cleanup uses tests/cleanup.rs for a read-only candidate filter on two consecutive complete scans.
   It requires matching scope, Recently Deleted evidence and unchanged unique ownership.
-  It never authorizes or performs a filesystem change.
+  The separate opt-in Linux adapter can reversibly quarantine one claimed file.
 
 ## Admission protocol
 

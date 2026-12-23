@@ -16,6 +16,7 @@ mod cache;
 pub use cache::CacheMode;
 mod collections;
 mod media;
+mod operations;
 type PageSet = (BTreeMap<String, Asset>, Vec<String>, Option<String>);
 
 #[derive(Clone)]
@@ -217,7 +218,12 @@ impl<S: Store> Cloud<S> {
     fn post(&mut self, db: &str, op: &str, data: Value) -> Result<Value, Error> {
         let path = format!("/database/1/com.apple.photos.cloud/production/{db}/{op}");
         let body = data.to_string();
-        if body.len() > 65536 {
+        let limit = if self.ca.is_some() && op == "assets/append" {
+            98304
+        } else {
+            65536
+        };
+        if body.len() > limit {
             return Err(Error::Limit);
         }
         self.client.requests += 1;

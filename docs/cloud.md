@@ -130,3 +130,40 @@ Distinct IDs with equal content retain independent claims. A damaged existing fi
 Private partial files use .fl-<key>.part. A new process resumes at their actual length and checks the full
 file before linking it without replacement. Files already published before a later batch failure remain valid.
 No deletion of unrelated files is supported.
+
+## Stateful loopback operations
+
+Use only with disposable fixture data. `ferrylight-cloud -u alice --test-ca CA --test-operation`
+reads one JSON object from stdin (64 KiB maximum). Only a test Secret Service profile for pinned
+localhost and its private PrimarySync zone are eligible. The [fixture](../tests/operations.py)
+defines the wire format. These are synthetic endpoints. Real Apple writes, face recognition and
+account access are outside the evidence. Both an installed package and the development binary
+run against independent instances of this in-memory server over TLS. The server survives CLI restarts.
+
+* `{"op":"account"}` reads participant IDs and quota. Over-quota storage has zero available bytes.
+* `{"op":"people"}` projects person, pet and memory groups. Only visible members are included.
+  An absent cover returns null artwork. A denied or expired crop or bad digest fails the read.
+* `{"op":"edit","key":"a","confirm":"a","tag":"v1","action":"hide"}` requires the exact ID twice.
+  Use hide, unhide, trash, restore or expunge. Expunge is a fixture tombstone for a trashed record.
+  Folder and album actions are folder, create, rename (name), add and remove (member), and drop.
+  Creation uses tag absent and an optional parent folder for albums. Each change uses a conditional
+  record write. Acknowledgement loss triggers a feed read and lookup. No write is retried implicitly.
+  An unchanged result means the desired state was already observed. Resolve competing edits against
+  a fresh tag. Conflicting or partial results fail closed and may require a new read.
+* With `--directory DIR`, `{"op":"upload","names":["photo","video"]}` sends an original and optional
+  companion (16 MiB per file) in 64 KiB chunks. Use a dedicated private input directory. The server
+  keys the reservation by ordered lengths, hashes, owner and zone. Repeat the command with unchanged
+  inputs to resume a broken chunk transfer. A lost commit triggers a lookup and proof comparison.
+* In the private download directory use `{"op":"retention","names":["pair.HEIC"],"before":200,"limit":1}`.
+  Names are exact and case sensitive, time is an exclusive UTC millisecond cutoff, limit is 1–100.
+  The preview returns IDs and a confirm value. Resubmit with that value to trash only the reviewed
+  candidates. A complete unfiltered scan, unique ownership and verified receipts for every listed
+  resource including Live companions are required. Missing copies exclude the item. Each write
+  rechecks the record and files. Earlier successful items stay trashed on a later failure. Preview
+  again before continuing. This bounded fixture accepts one complete page of at most 200 records.
+* `{"op":"cleanup","key":"pair","confirm":"pair","name":"pair.HEIC","restore":false}` moves the
+  original to a deterministic reserved hold name in the same private directory. Use true to restore.
+  Requires two matching complete scans, matching owner, scope, claim, digest and a unique regular file.
+  Quarantine requires a recently deleted record. The atomic Linux rename cannot replace an existing file.
+  Repeat after interruption to verify the destination. A failed post-move scan leaves the bytes in place.
+  No purge is provided. Directory locks coordinate clients. Do not share with untrusted same-UID writers.

@@ -1,6 +1,6 @@
 import unittest
 from copy import deepcopy
-from paired import audit, TEMPLATE, validate, EXPECTED, METRICS, PAIRS, ROUNDS, assess, summarize
+from paired import choose, audit, TEMPLATE, validate, EXPECTED, METRICS, PAIRS, ROUNDS, assess, summarize
 
 
 def case(loss=0):
@@ -41,12 +41,12 @@ class Controls(unittest.TestCase):
             for row in group:
                 row["order"].reverse()
         def bundle(item):
-            return dict(series=[item,middle,report],statuses=[0,0,0])
+            return dict(series=[item,middle,report],statuses=[0,0,0], preflight=dict(cpu=0,before={"0":[0]*8},after={"0":[1]*8}))
         audit(bundle(report))
         with self.assertRaises(ValueError):
             audit(dict(series=[report],statuses=[0]))
         with self.assertRaises(ValueError):
-            audit(dict(series=[report]*3,statuses=[0]*3))
+            audit({**bundle(report), "series":[report]*3})
         for key, value in (("summary", {}), ("warmup", 0), ("expected", "bad"), ("outcome", "inconclusive")):
             with self.assertRaises(ValueError):
                 audit(bundle({**report, key:value}))
@@ -57,6 +57,17 @@ class Controls(unittest.TestCase):
         rounds["repeat"].pop()
         with self.assertRaises(ValueError):
             audit(bundle(report))
+
+    def test_cpu_preflight(self):
+        before = {"2":[0]*8, "10":[0]*8}
+        after = {"2":[1]*8, "10":[1]*8}
+        self.assertEqual(choose(before,after),"10")
+        after["10"][7] = 100
+        self.assertEqual(choose(before,after),"2")
+        with self.assertRaises(ValueError):
+            choose(before,before)
+        with self.assertRaises(ValueError):
+            choose(before,{})
 
     def test_decisions(self):
         clean = {k: case() for k in ROUNDS}

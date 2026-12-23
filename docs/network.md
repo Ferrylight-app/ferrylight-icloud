@@ -159,3 +159,12 @@ A process admits at most eight active HTTP exchanges and at most 34 MiB of combi
 capacity, including bounded headers. Exhaustion returns Limit without launching another curl process.
 A cancelled exchange kills and reaps its child and returns the reservation. These limits apply to active
 transport buffers, not the resident memory of the entire application or other processes.
+
+### Runner preflight after 6afcde4
+
+Before the first pair, capture two snapshots of the allowed Linux CPU counters three seconds apart.
+Select the largest idle fraction with highest index as a deterministic tie breaker, then pin the process
+tree and run a fixed five-second CPU warmup. This keeps build teardown and initial frequency ramp
+outside the measurement. Store both snapshots and recompute the choice in the verifier. No candidate
+or control timings enter the choice. Never change CPU within a run. Keep all three series, all wall
+clock samples and the original 10% budgets. A shared runner can still be interrupted or throttled.

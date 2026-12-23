@@ -14,7 +14,7 @@ const HELP: &str =
 [--media-origin HTTPS_ORIGIN --media-ip IPV4]
 [--download ID ... --directory DIR [--size VERSION] [--file-match-policy POLICY]]
 [--cache DIR [--offline | --queue-refresh | --refresh]]
-[--test-favorite ID with --test-ca only]
+[--test-favorite ID | --test-operation [--directory DIR] with --test-ca only]
 [--library NAME] [--refresh] [--ignore-indexing-state] [--recent N]
 [--exclude-filename PATTERN]... [--skip-screenshots] [--skip-photos | --skip-videos] [--skip-live-photos]
 [--skip-created-before ISO_DATE_OR_TIMESTAMP] [--skip-created-after ISO_DATE_OR_TIMESTAMP]
@@ -159,7 +159,8 @@ fn parse(args: Vec<String>) -> Result<Options, ()> {
                         && !v.chars().any(char::is_control)
                 })
                 .ok_or(())?,
-            "--skip-photos"
+            "--test-operation"
+            | "--skip-photos"
             | "--skip-videos"
             | "--skip-screenshots"
             | "--skip-live-photos"
@@ -209,7 +210,21 @@ fn parse(args: Vec<String>) -> Result<Options, ()> {
     {
         return Err(());
     }
-    if !downloads.is_empty() {
+    if values.contains_key("--test-operation") {
+        if !values.contains_key("--test-ca")
+            || !albums.is_empty()
+            || !downloads.is_empty()
+            || !excludes.is_empty()
+            || values.keys().any(|k| {
+                !matches!(
+                    k.as_str(),
+                    "--username" | "--test-ca" | "--test-operation" | "--directory"
+                )
+            })
+        {
+            return Err(());
+        }
+    } else if !downloads.is_empty() {
         if !albums.is_empty()
             || !excludes.is_empty()
             || !values.contains_key("--directory")
@@ -378,6 +393,20 @@ fn run(o: Options) -> Result<(), Error> {
         o.values.get("--test-ca").map(Into::into),
         Cancellation::default(),
     )?;
+    if has("--test-operation") {
+        use std::io::Read;
+        let mut bytes = Vec::new();
+        std::io::stdin()
+            .take(65537)
+            .read_to_end(&mut bytes)
+            .map_err(|_| Error::Io)?;
+        let answer = cloud.test_operation(
+            &bytes,
+            o.values.get("--directory").map(std::path::Path::new),
+        )?;
+        println!("{answer}");
+        return Ok(());
+    }
     if let Some(origin) = o.values.get("--media-origin") {
         cloud.pin_media_host(
             origin,

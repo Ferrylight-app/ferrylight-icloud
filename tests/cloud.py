@@ -2,6 +2,7 @@
 import json
 import wire
 import media_wire
+import operations
 import os
 from pathlib import Path
 import ssl
@@ -59,7 +60,13 @@ class Handler(BaseHTTPRequestHandler):
         if mode=="zone-timeout":
             self.close_connection=True
             return
-        if mode.startswith("media-") and op=="records/lookup":
+        if mode=="operations" and op!="zones/list":
+            assert db=="private"
+            out=operations.answer(op,data,zone)
+            if out is None:
+                self.close_connection=True
+                return
+        elif mode.startswith("media-") and op=="records/lookup":
             out=media_wire.lookup(data,mode,cdn.server_port,signature)
         elif mode in ("wire","partial-index","bad-count","duplicate-zone","missing-owner","revoked","repeat-asset","repeat-folder","stale-folder","orphan","no-master"):
             if op=="records/lookup":
@@ -201,6 +208,9 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
     run("--list-libraries", code=1)
     assert not calls
     serve("localhost")
+    mode="operations"
+    operations.exercise(root,owner,canary)
+    mode="ok"
     run("--list-libraries", ca="foreign", code=1)
     assert not calls
     assert run("--list-libraries") == "PrimarySync\nSharedSync\n"
@@ -229,6 +239,7 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         cdn.socket=ctx.wrap_socket(cdn.socket,server_side=True)
         threading.Thread(target=cdn.serve_forever,daemon=True).start()
         media_wire.compare(run,select_media,root,owner,signature,cdn.server_port)
+        operations.retention(run,select_media,root,cdn.server_port,owner,canary,media_wire.SMALL)
         cdn.shutdown()
     mode="ok"
     cache=root/"cache"

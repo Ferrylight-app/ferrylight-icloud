@@ -1,0 +1,297 @@
+"""Stateful loopback service. The database survives individual CLI processes."""
+import base64
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import threading
+
+db = {}
+feed = []
+slots = {}
+fault = ""
+commits = 0
+participants = ["guest"]
+blocked, resume = threading.Event(), threading.Event()
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def row(key, record_type="CPLAsset", tag="v1", **fields):
+    return dict(recordName=key, recordType=record_type, recordChangeTag=tag, fields=fields)
+
+
+def answer(op, data, zone):
+    global commits
+    assert data["zoneID"] == zone
+    reply = dict(zoneID=zone, owner="alice")
+    if fault=="foreign":
+        reply["owner"]="bob"
+    if op=="records/lookup":
+        reply["records"]=[db.get(k, row(k,"Absent","absent")) for k in data["keys"]]
+        reply["syncToken"]=str(len(feed))
+    elif op=="records/modify":
+        assert data["atomic"] is True
+        change, = data["operations"]
+        after=change["record"]
+        key=after["recordName"]
+        current=db.get(key,row(key,"Absent","absent"))
+        assert change["operationType"]==("create" if current["recordType"]=="Absent" else "update")
+        if fault=="race":
+            db[key]=row(key,"CPLAlbum","raced",name="A",members=["other"])
+            feed.append(db[key])
+            return dict(serverErrorCode="CONFLICT")
+        if fault=="deny" or current["recordChangeTag"]!=after["recordChangeTag"]:
+            return dict(serverErrorCode="DENIED")
+        if fault=="partial":
+            return dict(reply,records=[])
+        db[key]=dict(after,recordChangeTag=f"rev{len(feed)+1}")
+        feed.append(db[key])
+        if fault=="lost":
+            return None
+        reply["records"]=[db[key]]
+    elif op=="changes/zone":
+        start=int(data["syncToken"])
+        reply.update(records=feed[start:] if fault!="lag" else [],syncToken=str(len(feed)),moreComing=False)
+    elif op=="account/status":
+        reply.update(capacity=100,used=101 if fault=="quota" else 60,participants=participants)
+    elif op=="records/query":
+        if fault=="interrupt" and data.get("phase")=="committed":
+            blocked.set()
+            resume.wait(12)
+            return None
+        reply.update(records=list(db.values()),complete=fault!="incomplete",count=len(db),syncToken=str(len(feed)))
+    elif op=="artwork/read":
+        assert data["key"]=="crop"
+        if fault=="denied":
+            return dict(serverErrorCode="PERMISSION_DENIED")
+        if fault=="expired":
+            return dict(serverErrorCode="NOT_FOUND")
+        reply.update(key="crop",body=base64.b64encode(b"bad" if fault=="corrupt" else b"art").decode())
+    elif op.startswith("assets/"):
+        key=data["key"]
+        if op=="assets/reserve":
+            if fault=="quota":
+                return dict(serverErrorCode="QUOTA_EXCEEDED")
+            manifest=data["manifest"]
+            assert manifest["account"]=="alice" and manifest["zone"]=="PrimarySync"
+            slots.setdefault(key,(manifest,[bytearray() for _ in manifest["parts"]],False))
+        manifest,parts,done=slots[key]
+        reply.update(key=key,manifest=manifest,complete=done)
+        if op=="assets/reserve":
+            reply["offsets"]=[len(p) for p in parts] if fault!="range" else [99999999,0]
+        elif op=="assets/append":
+            index=data["index"]
+            assert not done and data["offset"]==len(parts[index])
+            if fault=="expired":
+                return dict(serverErrorCode="NOT_FOUND")
+            parts[index].extend(base64.b64decode(data["bytes"],validate=True))
+            if fault=="chunk":
+                return None
+            reply.update(index=index,offset=len(parts[index]))
+        elif op=="assets/commit":
+            assert not done
+            assert manifest["parts"]==[[len(p),list(hashlib.sha256(p).digest())] for p in parts]
+            slots[key]=(manifest,parts,True)
+            commits+=1
+            reply["complete"]=True
+            if fault=="lost":
+                return None
+        else:
+            assert op=="assets/lookup"
+        if fault=="bad-proof":
+            reply["manifest"]=dict(manifest,account="bob")
+    else:
+        raise AssertionError(op)
+    return reply
+
+
+def exercise(root, owner, canary):
+    global fault
+    cmd=[sys.argv[1],"-u",owner,"--test-ca",str(root/"ca"),"--test-operation"]
+    def run(op,code=0,problem="",directory=None,**kw):
+        global fault
+        fault=problem
+        args=cmd+([] if directory is None else ["--directory",str(directory)])
+        p=subprocess.run(args,input=json.dumps(dict(op=op,**kw)),text=True,timeout=20,capture_output=True)
+        assert p.returncode==code and canary not in p.stdout+p.stderr,(op,problem,p.returncode,p.stderr)
+        if code:
+            assert not p.stdout
+            return
+        return json.loads(p.stdout)
+    assert subprocess.run([sys.argv[1],"-u",owner,"--test-operation"],capture_output=True,timeout=5).returncode==2
+    assert run("account")==dict(used=60,capacity=100,available=40,participants=["guest"])
+    participants[:]=["new"]
+    assert run("account")["participants"]==["new"]
+    participants.append("new")
+    run("account",1)
+    participants.pop()
+    run("account",1,"foreign")
+    assert run("account",problem="quota")["available"]==0
+    print("PASS HTTPS owner, changing participants and storage quota")
+    db["a"]=row("a",hidden=False,deleted=False)
+    db["other"]=row("other",hidden=False,deleted=False)
+    def edit(key,action,problem="",code=0,**kw):
+        return run("edit",code,problem,key=key,action=action,tag=db[key]["recordChangeTag"] if key in db else "absent",confirm=key,**kw)
+    edit("f","folder",name="Folder")
+    edit("album","create",name="A",parent="f")
+    assert edit("album","create",name="A",parent="f")=="unchanged"
+    edit("album","add","",1,member="missing")
+    edit("f","drop","",1)
+    edit("invalid","create","",1,name="Missing",parent="missing")
+    edit("album","add","race",1,member="a")
+    assert db["album"]["fields"]["members"]==["other"]
+    edit("album","add","lost",member="a")
+    assert db["album"]["fields"]["members"]==["other","a"]
+    before=len(feed)
+    edit("album","add",member="a")
+    assert len(feed)==before
+    edit("album","remove",member="a")
+    edit("album","rename","partial",1,name="no")
+    assert db["album"]["fields"]["name"]=="A"
+    edit("album","rename",name="B")
+    edit("album","drop")
+    edit("f","drop")
+    print("PASS HTTPS album lifecycle, competing membership, partial acknowledgement and lost write")
+    for action in ("hide","unhide","trash","restore","trash","expunge"):
+        edit("a",action,"deny",1)
+        edit("a",action,"lost")
+        n=len(feed)
+        edit("a",action)
+        assert len(feed)==n
+    edit("a","restore","",1)
+    edit("other","hide","lag",1)
+    assert db["other"]["fields"]["hidden"]
+    run("edit",1,key="other",confirm="different",action="unhide",tag=db["other"]["recordChangeTag"])
+    run("edit",1,key="other",confirm="other",action="unhide",tag="old")
+    print("PASS HTTPS scoped visibility, trash, restore and expunge with lost acknowledgements")
+    db["visible"]=row("visible",hidden=False,deleted=False)
+    for k in ("person","pet","memory"):
+        db[k]=row(k,"CPLGroup",kind=k,members=["visible","other","a","missing"],cover="visible",
+                  crop="crop",sha256=digest(b"art"),title=k.title())
+    result=run("people")
+    assert len(result)==3 and {p["kind"] for p in result}=={"person","pet","memory"}
+    assert all(p["members"]==["visible"] and p["art"]=="YXJ0" for p in result)
+    db["pet"]["fields"]["cover"]="missing"
+    assert next(p for p in run("people") if p["kind"]=="pet")["art"] is None
+    for problem in ("denied","expired","corrupt","incomplete"):
+        run("people",1,problem)
+    print("PASS HTTPS people, pets, memories and missing, expired or forbidden artwork")
+    folder=root/"incoming"
+    folder.mkdir(mode=0o700)
+    original=os.urandom(135001)
+    (folder/"photo").write_bytes(original)
+    (folder/"video").write_bytes(b"movie")
+    (folder/"escape").symlink_to(root/"key")
+    for names in (["escape"],["../key"],["photo","photo"]):
+        run("upload",1,directory=folder,names=names)
+    def upload(problem="",code=0):
+        return run("upload",code,problem,folder,names=["photo","video"])
+    for problem in ("quota","expired","range","chunk"):
+        upload(problem,1)
+    assert 0<len(next(iter(slots.values()))[1][0])<len(original)
+    assert upload("lost")=="Reconciled"
+    assert upload()=="Duplicate"
+    upload("bad-proof",1)
+    assert commits==1 and next(iter(slots.values()))[1]==[original,b"movie"]
+    assert run("upload",directory=folder,names=["video"])=="Uploaded"
+    print("PASS HTTPS paired upload, resumed chunks, quota, lost commit and duplicate suppression")
+
+
+def retention(download, select, root, port, owner, canary, content):
+    global fault
+    folder=root/"backup"
+    folder.mkdir(mode=0o700)
+    def fetch(version):
+        select("media-ok")
+        download("--media-origin",f"https://localhost:{port}","--media-ip","127.0.0.1",
+                 "--directory",str(folder),"--download","pair","--size",version)
+        select("operations")
+    fetch("original")
+    cmd=[sys.argv[1],"-u",owner,"--test-ca",str(root/"ca"),"--test-operation","--directory",str(folder)]
+    def execute(body,problem="",code=0):
+        global fault
+        fault=problem
+        proc=subprocess.run(cmd,input=json.dumps(body),capture_output=True,timeout=12,text=True)
+        assert proc.returncode==code and canary not in proc.stdout+proc.stderr,(problem,proc.stderr)
+        if code:
+            assert not proc.stdout
+            return
+        return json.loads(proc.stdout)
+    files={"original":"pair.HEIC","live-original":"pair.MOV","thumb":"pair-thumb.HEIC"}
+    db.clear()
+    def photo(key,name,date):
+        return row(key,hidden=False,deleted=False,owners=1,date=date,name=name,live=True,
+                   files={k:dict(name=n,digest=digest(content),size=len(content)) for k,n in files.items()})
+    db.update(pair=photo("pair","pair.HEIC",100),near=photo("near","pair.HEIC.bak",100),
+              recent=photo("recent","recent",200),unknown=photo("unknown","unknown",None))
+    plan=dict(op="retention",before=200,names=["pair.HEIC","recent","unknown"],limit=1)
+    target=folder/"pair.HEIC"
+    assert execute(plan)["ids"]==[]
+    fetch("live-original")
+    assert execute(plan)["ids"]==[]
+    fetch("thumb")
+    assert execute(dict(plan,names=["PAIR.heic"]))["ids"]==[]
+    execute(dict(plan,names=["pair.HEIC"]*2),code=1)
+    execute(dict(plan,limit=0),code=1)
+    execute(plan,"incomplete",1)
+    db["near"]["fields"]["name"]="pair.HEIC"
+    execute(plan,code=1)
+    db["near"]["fields"]["name"]="pair.HEIC.bak"
+    review=execute(plan)
+    assert review["ids"]==["pair"] and not db["pair"]["fields"]["deleted"]
+    commit=dict(plan,confirm=review["confirm"])
+    db["pair"]["recordChangeTag"]="changed"
+    execute(commit,code=1)
+    db["pair"]["recordChangeTag"]="v1"
+    target.write_bytes(b"damage")
+    execute(commit,code=1)
+    target.write_bytes(content)
+    execute(commit,"deny",1)
+    assert execute(commit,"lost")==review
+    execute(commit,code=1)
+    assert [k for k,v in db.items() if v["fields"]["deleted"]]==review["ids"]
+    print("PASS HTTPS retention, exact delete list, complete copies and stale approval")
+    clean=dict(op="cleanup",key="pair",name="pair.HEIC",confirm="pair",restore=False)
+    execute(clean,"incomplete",1)
+    execute(clean,"foreign",1)
+    hard=root/"hard"
+    os.link(target,hard)
+    execute(clean,code=1)
+    hard.unlink()
+    target.unlink()
+    target.symlink_to(root/"key")
+    execute(clean,code=1)
+    target.unlink()
+    target.write_bytes(content)
+    assert not list(folder.glob("*.hold"))
+    fault="interrupt"
+    resume.clear()
+    blocked.clear()
+    proc=subprocess.Popen(cmd,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+    try:
+        proc.stdin.write(json.dumps(clean))
+        proc.stdin.close()
+        assert blocked.wait(10)
+    finally:
+        proc.kill()
+        proc.wait(timeout=5)
+        resume.set()
+    hold,=folder.glob("*.hold")
+    assert hold.read_bytes()==content and not target.exists()
+    assert execute(clean)=="quarantined"
+    restore=dict(clean,restore=True)
+    db["pair"]["fields"]["owners"]=2
+    execute(restore,code=1)
+    db["pair"]["fields"]["owners"]=1
+    target.write_bytes(b"unrelated")
+    execute(restore,code=1)
+    assert target.read_bytes()==b"unrelated" and hold.read_bytes()==content
+    target.unlink()
+    assert execute(restore)=="restored" and execute(restore)=="restored"
+    assert target.read_bytes()==content and not hold.exists()
+    assert (folder/"pair.MOV").read_bytes()==content
+    print("PASS HTTPS cleanup, interrupted quarantine, ownership changes and no-clobber recovery")
