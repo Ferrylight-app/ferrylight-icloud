@@ -54,3 +54,39 @@ with tempfile.TemporaryDirectory() as work:
                 assert parse([*args,flag]) is None,key
     assert len(seen)==66
     print("PASS 66 reference option effects, aliases and malformed inputs with no engine")
+
+# Compare malformed invocations in actual processes with no working vault.
+import os
+import subprocess
+import sys
+
+with tempfile.TemporaryDirectory() as work:
+    root=Path(work)
+    env=dict(PATH=work,HOME=work,DBUS_SESSION_BUS_ADDRESS="unix:path="+work+"/no-socket")
+    runs=0
+    for line in Path("docs/options.md").read_text().splitlines()[7:]:
+        key,aliases,contract,status=line.split(" | ")
+        for alias in aliases.split():
+            bad=[alias+"=bad" if "action='store_true'" in contract else alias]
+            initial=[] if key=="options_username" else ["-u","alice"]
+            assert parse(initial+bad) is None
+            commands=[[str(Path("target/debug/ferrylight-"+binary).resolve()),*initial]
+                      for binary in ("cloud","fetch")]
+            if status.startswith("fixture "):
+                adapter=status.split()[1]
+                args=["-u","fixture-user"]
+                if adapter=="mirror":
+                    args.extend(["-d",work,"--library","SharedSync-one","--folder-structure","none","--dry-run"])
+                    if alias!="--prune-orphans":
+                        args.append("--prune-orphans")
+                else:
+                    args=["--client",str(root/"absent"),"--test-ca",str(root/"no-ca"),"-u","fixture-login"]
+                    args.extend(["--auth-only"] if adapter=="automation" else ["-d",work,"--dry-run"])
+                commands.append([sys.executable,"-I",str(Path("clients/"+adapter+".py").resolve()),*args])
+            for cmd in commands:
+                p=subprocess.run(cmd+bad,env=env,cwd=work,capture_output=True,stdin=subprocess.DEVNULL,timeout=10)
+                assert p.returncode==2 and not p.stdout and p.stderr==b"Invalid arguments\n",alias
+                assert not list(root.iterdir())
+                runs+=1
+    assert runs==173,runs
+    print("PASS 173 malformed invocations across native clients and fixture adapters")

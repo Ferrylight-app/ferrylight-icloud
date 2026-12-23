@@ -72,6 +72,24 @@ def exercise(root,port):
     assert wire.history[-1]=="fixture/finish"
     invoke(["--password-provider","keyring"])
     assert wire.history and all(not x.startswith("fixture/") for x in wire.history)
+    first,second=root/"primary",root/"secondary"
+    for path in [first,second]:
+        path.mkdir(mode=0o700)
+    def profile(path):
+        return ["--cookie-directory",str(path),"--password-provider","keyring"]
+    invoke(["--cookie-directory",str(first),"-p","-"])
+    invoke(profile(first))
+    assert wire.history and not any(x.startswith("fixture/") for x in wire.history)
+    invoke(profile(second),1)
+    assert not wire.history
+    marker=second/".fixture-namespace"
+    marker.write_bytes((first/marker.name).read_bytes())
+    invoke(profile(second),1)
+    assert not wire.history
+    marker.unlink()
+    marker.symlink_to(first/marker.name)
+    invoke(profile(second),1)
+    assert not wire.history
     invoke(web,130,"cancel")
     assert not wire.history
     invoke(web+["--domain","cn"],0,"approve")
@@ -220,5 +238,14 @@ def watch(root,owner,canary,select):
     state=mirror/"ferrylight.state"
     old=state.read_bytes()
     assert not once(["--no-progress-bar"],0) and state.read_bytes()==old
+    select("expired")
+    script=root/"watch-hook"
+    receipt=root/"watch-result"
+    import shlex
+    script.write_text("#!/bin/sh\nprintf x >> "+shlex.quote(str(receipt))+"\n")
+    script.chmod(0o700)
+    assert b"expired" in once(["--watch-with-interval","1","--notification-script",str(script)],1)
+    assert receipt.read_bytes()==b"x" and state.read_bytes()==old
+    select("ok")
     assert not list(profiles.iterdir())
     print("PASS watch retry, cache restart, profile exclusion and dashboard cancellation")

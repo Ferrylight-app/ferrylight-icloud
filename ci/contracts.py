@@ -27,7 +27,9 @@ OPERATIONS = {
     "retention_https": "HTTPS retention, exact delete list, complete copies and stale approval",
     "cleanup_https": "HTTPS cleanup, interrupted quarantine, ownership changes and no-clobber recovery",
 }
+MIRROR = "flat mirror adoption, Unicode, receipt pruning, stale edits and repeat"
 PACKAGE = {
+    "mirror": MIRROR,
     "jpeg": "verified JPEG date derivative, conflicts and restart",
     "selection": "capture date routing, symlink rejection, Live naming and RAW selection",
     "mobile_shapes": "17 noninteractive mobile command exit and stream presence checks",
@@ -45,6 +47,8 @@ PACKAGE = {
     "installed": "installed archive CLI and SDK checks complete",
 }
 REFERENCE = {
+    "ref_mirror": MIRROR,
+    "malformed_options": "173 malformed invocations across native clients and fixture adapters",
     "reference_options": "66 reference option effects, aliases and malformed inputs with no engine",
     "ref_batch": "upstream user defaults and overrides against ordered gateway plans",
     **{"debug_"+k:v for k,v in OPERATIONS.items()},
@@ -95,7 +99,7 @@ REQUIRE = {
     "cleanup": "cleanup_https debug_cleanup_https no_cleanup_without_two_complete_scans_and_unchanged_unique_copy",
     "offline": "cache cache_reference transfer::directory::linux::tests::state_replacement_crashes paired_upload_resume_and_uncertain_commit",
     "mobile_cli": "mobile_shapes session_commands debug_session_commands cli_list_read_verify_and_reject",
-    "options": "jpeg selection reference_options retention_flags debug_retention_flags routing unsupported ref_batch batch watch flags parser predicates reference_tls tests::offset_boundaries",
+    "options": "mirror ref_mirror malformed_options jpeg selection reference_options retention_flags debug_retention_flags routing unsupported ref_batch batch watch flags parser predicates reference_tls tests::offset_boundaries",
     "automation": "dashboard debug_dashboard automation_wire debug_automation_wire batch watch cancellation_reaps_a_stalled_request_without_revoking_the_session",
     "isolation": ("guards network tls checkpoint_keys_partition_identical_resources_by_owner_and_origin "
                   "rejects_misbound_origins_and_sessions_before_io client::cloud::tests::reusing_a_profile_name_does_not_authorize_an_old_snapshot"),

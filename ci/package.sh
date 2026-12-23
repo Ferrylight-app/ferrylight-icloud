@@ -34,6 +34,7 @@ echo 'PASS installed metadata companions'
 python3 -B tests/mobile_contract.py "$bin/ferrylight-cloud"
 python3 tests/network.py "$bin/ferrylight-fetch"
 python3 -B tests/batch.py "$bin/ferrylight-fetch"
+python3 -B tests/mirror.py
 python3 -B tests/unsupported.py "$bin"
 bash ci/keyring.sh "$bin/ferrylight-cloud"
 echo 'PASS installed archive CLI and SDK checks complete'

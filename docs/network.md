@@ -256,3 +256,56 @@ tags share the normalized timestamp. The original bytes remain available to
 verify subsequent downloads. A malformed header, existing EXIF segment, edited
 copy or output above 16 MiB fails closed. Non-JPEG inputs are left alone.
 This subset does not edit existing tags or match upstream in-place replacement.
+
+### Disposable automation profiles and watch
+
+With `--auth-only`, `--cookie-directory` selects a private existing absolute directory.
+A random 32-byte marker bound to the directory's device and inode selects the
+fixture login entry in Secret Service. Copying that marker to a different
+directory leaves the two entries independent. No session is written there.
+The adapter accepts `-p -` only for a synthetic stdin proof. Repeated
+`--password-provider` entries are tried in order, with fallback on missing
+or expired keyring state. The adapter does not read an upstream cookie jar.
+
+With `--directory`, a preprovisioned test account reads into a cache. The
+cookie directory provides an exclusive lease only. Watch waits 1–86400 seconds
+between cycles, including after a retryable failure. Expiry sends a notification
+and terminates. Progress reports states and completed cycles on stderr.
+The local dashboard allows checking progress and cancelling a child. It exposes
+no cache or session contents. Cancellation returns 130. A subsequent invocation
+reopens the last committed cache. See [integration tests](../tests/automation_wire.py).
+
+### Disposable mirror
+
+Use an exclusive Linux directory with mode 0700, no concurrent writers and only
+synthetic media. Supply two complete, identically ordered inventory scans on
+stdin. The adapter can compare the scans and counts but cannot establish their
+authenticity or completeness independently. Never use a personal directory.
+
+```sh
+export FERRYLIGHT_TEST_MIRROR=disposable
+mirror=$(mktemp -d)
+printf demo > "$mirror/old.jpg"
+python3 -I clients/mirror.py -u fixture-user -d "$mirror" --library SharedSync-one \
+  --folder-structure none --prune-orphans --prune-orphans-adopt-existing --dry-run <<'JSON'
+{
+  "before":{"cursor":"v1","visible":{"count":1,"records":[{"record":"r","id":"a","names":["one.jpg"]}]},"hidden":{"count":0,"records":[]}},
+  "after":{"cursor":"v1","visible":{"count":1,"records":[{"record":"r","id":"a","names":["one.jpg"]}]},"hidden":{"count":0,"records":[]}}
+}
+JSON
+```
+
+For the first inventory only, adoption considers every supported media file
+and XMP companion. Otherwise add top-level `receipts` mapping present inventory
+filenames to SHA-256 hex of their downloaded bytes. A filename can contain
+Unicode with `--keep-unicode-in-filenames`. The default strips non-ASCII
+characters from supplied names. Keep the same policy for later passes.
+The scan permits 1 MiB JSON, 1024 records per section, eight filenames per
+record, 2048 directory entries, 16 MiB per checked file and 128 MiB total.
+
+Review the proposed names before replacing `--dry-run` with `--confirm-write`
+and the returned digest on identical input. Unchanged orphans move to a new
+private .ferrylight-orphans-* directory. Changed files stay in place.
+A crash can leave a partial batch. Inspect previous batches and repeat the
+preview to account for completed moves. Restoring is manual. This adapter does
+not traverse subfolders, purge quarantines or synchronize with a remote service.

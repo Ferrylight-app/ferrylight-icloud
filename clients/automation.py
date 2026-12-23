@@ -1,6 +1,7 @@
 """Noninteractive localhost fixture adapter. Requires the installed Rust client and a disposable vault."""
 import argparse
 import fcntl
+import hashlib
 import threading
 import contextlib
 from email.message import EmailMessage
@@ -257,8 +258,10 @@ def watch(a, cmd, mail_secret):
 
 @contextlib.contextmanager
 def profile_lock(a):
+    env=os.environ.copy()
+    env.pop("FERRYLIGHT_TEST_NAMESPACE",None)
     if not a.cookie_directory:
-        yield
+        yield env
         return
     # Keep state in the OS vault. Use only a private directory as the caller's profile lease.
     path=a.cookie_directory
@@ -270,7 +273,28 @@ def profile_lock(a):
         if st.st_uid!=os.geteuid() or st.st_mode & 0o077:
             raise ValueError()
         fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        yield
+        if a.auth_only:
+            name=".fixture-namespace"
+            try:
+                marker=os.open(name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=fd)
+            except FileExistsError:
+                marker=os.open(name,os.O_RDONLY|os.O_NONBLOCK|os.O_NOFOLLOW,dir_fd=fd)
+                with os.fdopen(marker,"rb") as stream:
+                    m=os.fstat(marker)
+                    if not stat.S_ISREG(m.st_mode) or m.st_uid!=os.geteuid() or m.st_nlink!=1 or m.st_mode&0o077:
+                        raise ValueError()
+                    salt=stream.read(33)
+                    if len(salt)!=32:
+                        raise ValueError()
+            else:
+                with os.fdopen(marker,"wb") as stream:
+                    salt=secrets.token_bytes(32)
+                    stream.write(salt)
+                    stream.flush()
+                    os.fsync(marker)
+                os.fsync(fd)
+            env["FERRYLIGHT_TEST_NAMESPACE"]=hashlib.sha256(f"{st.st_dev}:{st.st_ino}:".encode()+salt).hexdigest()
+        yield env
     finally:
         os.close(fd)
 
@@ -294,14 +318,14 @@ def run():
         return 2
     binary=str(a.client.resolve(strict=True))
     args=["-u",a.username,"--test-ca",a.test_ca]
-    with profile_lock(a):
+    with profile_lock(a) as env:
         if a.directory:
             if data:
                 return 2
             return watch(a,[binary,*args],mail_secret)
         for provider in a.providers:
             if provider=="keyring":
-                p=subprocess.run([binary,"session","status",*args],stdin=subprocess.DEVNULL,
+                p=subprocess.run([binary,"session","status",*args],env=env,stdin=subprocess.DEVNULL,
                                  capture_output=True,timeout=30)
                 if p.returncode and p.stderr.strip() in (b"Denied",b"Expired"):
                     continue
@@ -312,7 +336,7 @@ def run():
                 return 130
             data.update(region=a.domain,approve=a.adp_web_access,
                         trust=True,resend=False,code="fixture-code")
-            p=subprocess.run([binary,"session","login",*args],input=json.dumps(data).encode(),timeout=30,capture_output=True)
+            p=subprocess.run([binary,"session","login",*args],env=env,input=json.dumps(data).encode(),timeout=30,capture_output=True)
             break
     if p.returncode and p.stderr.strip()==b"Expired":
         notify(a,mail_secret)

@@ -27,8 +27,8 @@ options_xmp_sidecar | --xmp-sidecar | action='store_true' | gateway subset
 options_xmp_sidecar_only | --xmp-sidecar-only | action='store_true' | gateway subset
 options_force_size | --force-size | action='store_true' | subset
 options_auto_delete | --auto-delete | action='store_true' | fixture retention subset
-options_prune_orphans | --prune-orphans | action='store_true' | unsupported
-options_prune_orphans_adopt_existing | --prune-orphans-adopt-existing | action='store_true' | unsupported
+options_prune_orphans | --prune-orphans | action='store_true' | fixture mirror subset
+options_prune_orphans_adopt_existing | --prune-orphans-adopt-existing | action='store_true' | fixture mirror subset
 options_folder_structure | --folder-structure | default='{:%Y/%m/%d}' type=validate_folder_structure | gateway subset
 options_set_exif_datetime | --set-exif-datetime | action='store_true' | gateway subset
 options_smtp_username | --smtp-username | default=None | fixture automation subset
@@ -42,7 +42,7 @@ options_notification_script | --notification-script | type=pathlib.Path default=
 options_delete_after_download | --delete-after-download | action='store_true' | fixture retention subset
 options_keep_icloud_recent_days | --keep-icloud-recent-days | type=non_negative_int default=None | fixture retention subset
 options_dry_run | --dry-run | action='store_true' default=False | subset
-options_keep_unicode_in_filenames | --keep-unicode-in-filenames | action='store_true' default=False | unsupported
+options_keep_unicode_in_filenames | --keep-unicode-in-filenames | action='store_true' default=False | fixture mirror subset
 options_live_photo_mov_filename_policy | --live-photo-mov-filename-policy | choices=['suffix', 'original'] default='suffix' type=lower | gateway subset
 options_align_raw | --align-raw | choices=['as-is', 'original', 'alternative'] default='as-is' type=lower | gateway subset
 options_file_match_policy | --file-match-policy | choices=['name-size-dedup-with-suffix', 'name-id7'] default='name-size-dedup-with-suffix' type=lower | direct subset

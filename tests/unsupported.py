@@ -6,7 +6,7 @@ with tempfile.TemporaryDirectory() as root:
     home=Path(root)
     env=dict(PATH=str(home),HOME=root,DBUS_SESSION_BUS_ADDRESS='unix:path='+root+'/no-socket')
     cases=0
-    rows=[row for row in Path('docs/options.md').read_text().splitlines() if row.startswith('options_set_exif_datetime ') or row.endswith((' | unsupported', ' | fixture automation subset', ' | fixture retention subset'))]
+    rows=[row for row in Path('docs/options.md').read_text().splitlines() if row.startswith('options_set_exif_datetime ') or row.endswith((' | fixture mirror subset', ' | fixture automation subset', ' | fixture retention subset'))]
     for row in rows:
         key,aliases,contract,_=row.split(' | ')
         for alias in aliases.split():

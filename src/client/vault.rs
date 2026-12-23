@@ -29,6 +29,19 @@ impl Vault {
         }
     }
 
+    fn profile(&self, owner: &str) -> Result<String, Error> {
+        if self.application == "ferrylight-cloud-test" && owner == "fixture-login" {
+            if let Some(raw) = std::env::var_os("FERRYLIGHT_TEST_NAMESPACE") {
+                let key = raw.to_str().ok_or(Error::Invalid)?;
+                if key.len() != 64 || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return Err(Error::Invalid);
+                }
+                return Ok(format!("{owner}-{key}"));
+            }
+        }
+        Ok(owner.to_owned())
+    }
+
     pub(super) fn claim(&mut self, owner: &str) -> Result<(), Error> {
         #[cfg(target_os = "linux")]
         {
@@ -37,7 +50,11 @@ impl Vault {
                 linux::net::SocketAddrExt,
                 unix::net::{SocketAddr, UnixListener},
             };
-            let scope = format!("{}-{:x}", self.application, Sha256::digest(owner));
+            let scope = format!(
+                "{}-{:x}",
+                self.application,
+                Sha256::digest(self.profile(owner)?)
+            );
             let addr = SocketAddr::from_abstract_name(scope).map_err(|_| Error::Invalid)?;
             self.lease = Some(UnixListener::bind_addr(&addr).map_err(|_| Error::Conflict)?);
             self.owner = Some(owner.to_owned());
@@ -73,7 +90,7 @@ impl Vault {
                 "application",
                 self.application,
                 "profile",
-                &session.owner,
+                &self.profile(&session.owner)?,
             ])
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
@@ -103,7 +120,7 @@ impl Vault {
                 "application",
                 self.application,
                 "profile",
-                owner,
+                &self.profile(owner)?,
             ])
             .stdin(Stdio::null())
             .stderr(Stdio::null())

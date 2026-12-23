@@ -255,6 +255,7 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         cdn.shutdown()
     mode="ok"
     automation_wire.watch(root,owner,canary,select_media)
+    provision("alice","alice")
     calls.clear()
     cache=root/"cache"
     cache.mkdir(mode=0o700)
