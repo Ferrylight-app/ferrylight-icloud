@@ -102,3 +102,55 @@ fn publish_only_verified_bytes_without_clobbering() {
     fs::remove_file(root.join("item")).unwrap();
     fs::remove_dir(root).unwrap();
 }
+
+#[test]
+fn refusal_limits_and_cancellation_during_transfer() {
+    let r = resource();
+    let mut replies = 0;
+    let result = download(
+        &r,
+        vec![],
+        |_| {
+            replies += 1;
+            Ok(reply(200, 0, b"a"))
+        },
+        || false,
+    );
+    assert_eq!(result, Err(Error::Limit));
+    assert_eq!(replies, 64);
+    assert_eq!(
+        download(&r, vec![0; 4], |_| panic!(), || false),
+        Err(Error::Range)
+    );
+    let mut count = 0;
+    assert_eq!(
+        download(
+            &r,
+            vec![],
+            |_| Ok(reply(200, 0, b"abc")),
+            || {
+                count += 1;
+                count > 1
+            }
+        ),
+        Err(Error::Cancelled)
+    );
+    assert_eq!(
+        download(
+            &r,
+            vec![97],
+            |_| Ok(Reply {
+                status: 206,
+                offset: 1,
+                total: 4,
+                bytes: b"bc".to_vec()
+            }),
+            || false
+        ),
+        Err(Error::Range)
+    );
+    assert_eq!(
+        download(&r, vec![97], |_| Err(Error::Io), || false),
+        Err(Error::Io)
+    );
+}

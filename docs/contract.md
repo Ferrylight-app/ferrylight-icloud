@@ -62,7 +62,7 @@ binding-only echo and end-to-end parsing separately. Never test against live acc
 
 The following checks exercise normalized input only. These groups remain pending for full client parity.
 
-* zones, crawl, delta, isolation and variants use tests/library.rs and tests/replay.rs.
+* zones, albums, crawl, delta, isolation and variants use tests/library.rs and tests/replay.rs.
 * variants also use tests/reference.py against the pinned upstream, described in [replay](replay.md).
 * download, paths, integrity, resources and redirects use tests/transfer.rs and the installed CLI in ci/package.sh.
 * cancellation and redaction use tests/scan.rs and tests/replay.rs.

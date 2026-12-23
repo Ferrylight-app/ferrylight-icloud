@@ -55,3 +55,15 @@ install its pinned dependencies in an isolated Python environment. In this repos
 `PYTHONPATH=/path/to/icloudpd/src python tests/reference.py target/debug/ferrylight-replay`.
 The comparison covers 54 image, RAW and video version selections, including asset overrides and missing sizes.
 It does not check network traffic, actual media bytes, filename policies or full CLI compatibility.
+
+## Albums and media filters
+
+A page can also carry an `albums` array. Use `{"id":"year","name":"2026","kind":"folder"}`
+and `{"id":"trip","name":"Trip","kind":"album","parent":"year","members":["b","a"]}`.
+The optional parent points to a folder. A complete replacement changes the name, parent or order.
+An album tombstone has an id and deleted set to true. A removed asset leaves its albums.
+The final state rejects unknown members, duplicate memberships, missing parents, cycles and depth over 64.
+
+Use `--list-albums` to list both folders and albums. Select one ordered membership with
+`--album trip` using its ID. Use either `--skip-videos` or `--skip-photos` to filter by primary kind.
+The same selection restricts `--id` downloads. These commands do not change any remote album.

@@ -1,5 +1,8 @@
 //! Offline replay of normalized library listings and token-bound change pages.
-use crate::label;
+use crate::{
+    albums::{self, Album, Albums},
+    label,
+};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 
@@ -41,6 +44,7 @@ pub struct Catalog {
     zone: String,
     token: Option<String>,
     items: BTreeMap<String, Value>,
+    albums: Albums,
     tokens: HashSet<String>,
     bytes: usize,
 }
@@ -71,6 +75,7 @@ impl Catalog {
             zone: zone.into(),
             token: None,
             items: BTreeMap::new(),
+            albums: Albums::new(),
             tokens: HashSet::new(),
             bytes: 0,
         })
@@ -81,6 +86,19 @@ impl Catalog {
     }
     pub fn ids(&self) -> impl Iterator<Item = &str> {
         self.items.keys().map(String::as_str)
+    }
+
+    pub fn albums(&self) -> impl Iterator<Item = &Album> {
+        self.albums.values()
+    }
+    pub fn members(&self, id: &str) -> Result<&[String], Error> {
+        self.albums
+            .get(id)
+            .and_then(|a| a.members.as_deref())
+            .ok_or(Error::Missing)
+    }
+    pub fn kind(&self, id: &str) -> Option<&str> {
+        self.items.get(id)?["kind"].as_str()
     }
 
     /// Replay one or more complete transactions. A failure rolls back the whole call.
@@ -99,9 +117,10 @@ impl Catalog {
         if pages.len() > 4096 {
             return Err(Error::Limit);
         }
+        let mut albums = self.albums.clone();
         let mut bytes = self.bytes;
         let mut cursor = None;
-        let mut base = self.token();
+        let mut base = self.token.as_deref();
         let mut seen = HashSet::new();
         let mut tokens = HashSet::new();
         let mut staged = BTreeMap::new();
@@ -141,6 +160,9 @@ impl Catalog {
                 }
                 staged.insert(id, (!deleted).then_some(row));
             }
+            if let Some(rows) = p.get("albums") {
+                albums::apply(&mut albums, rows)?;
+            }
             cursor = optional(&p["next"])?;
             match (cursor, optional(&p["token"])?) {
                 (Some(next), None) if seen.insert(next) => (),
@@ -160,6 +182,11 @@ impl Catalog {
         if cancelled() {
             return Err(Error::Cancelled);
         }
+        albums::validate(&mut albums, &self.items, &staged)?;
+        if cancelled() {
+            return Err(Error::Cancelled);
+        }
+        self.albums = albums;
         self.token = base.map(str::to_owned);
         self.tokens.extend(tokens.into_iter().map(str::to_owned));
         self.bytes = bytes;

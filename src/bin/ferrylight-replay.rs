@@ -23,8 +23,9 @@ fn run() -> Result<Value, Error> {
     while let Some(key) = args.next() {
         let key = key.into_string().map_err(|_| Error::Invalid)?;
         let value = match key.as_str() {
-            "--list-libraries" | "--dry-run" => String::new(),
-            "--library" | "--size" | "--id" | "--directory" | "--name" => args
+            "--list-albums" | "--skip-photos" | "--skip-videos" | "--list-libraries"
+            | "--dry-run" => String::new(),
+            "--album" | "--library" | "--size" | "--id" | "--directory" | "--name" => args
                 .next()
                 .and_then(|s| s.into_string().ok())
                 .filter(|s| !s.is_empty() && !s.starts_with('-'))
@@ -37,6 +38,11 @@ fn run() -> Result<Value, Error> {
     }
     let get = |key: &str| flags.get(key).map(String::as_str);
     if (get("--list-libraries").is_some() && flags.len() != 1)
+        || (get("--list-albums").is_some()
+            && flags
+                .keys()
+                .any(|k| !matches!(k.as_str(), "--list-albums" | "--library")))
+        || (get("--skip-photos").is_some() && get("--skip-videos").is_some())
         || (get("--directory").is_some() != get("--name").is_some())
         || (get("--id").is_none()
             && ["--directory", "--dry-run", "--size"]
@@ -71,9 +77,24 @@ fn run() -> Result<Value, Error> {
         lib["pages"].as_array().ok_or(Error::Invalid)?,
         || false,
     )?;
-    let Some(id) = get("--id") else {
-        return Ok(json!(catalog.ids().collect::<Vec<_>>()));
+    if get("--list-albums").is_some() {
+        return Ok(json!(catalog.albums().collect::<Vec<_>>()));
+    }
+    let mut ids: Vec<&str> = match get("--album") {
+        Some(album) => catalog.members(album)?.iter().map(String::as_str).collect(),
+        None => catalog.ids().collect(),
     };
+    ids.retain(|id| match catalog.kind(id) {
+        Some("image") => get("--skip-photos").is_none(),
+        Some("video") => get("--skip-videos").is_none(),
+        _ => false,
+    });
+    let Some(id) = get("--id") else {
+        return Ok(json!(ids));
+    };
+    if !ids.contains(&id) {
+        return Err(Error::Missing);
+    }
     let resource = catalog.resource(id, get("--size").unwrap_or("original"))?;
     if get("--dry-run").is_some() {
         return Ok(json!({"planned":resource.size}));

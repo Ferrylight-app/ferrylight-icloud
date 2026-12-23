@@ -50,3 +50,31 @@ fn bad_page_never_commits() {
         assert_eq!(c.ids().count(), 0);
     }
 }
+
+#[test]
+fn album_hierarchy_and_tombstones_are_atomic() {
+    let source = fixture();
+    let mut pages = source["libraries"][1]["pages"].as_array().unwrap().clone();
+    pages[0]["albums"] = json!([
+      {"id":"trip","name":"Travel","kind":"album","parent":"year","members":["b","a"]},
+      {"id":"year","name":"2026","kind":"folder"}
+    ]);
+    let mut c = Catalog::new("one", "SharedSync-test").unwrap();
+    c.refresh("one", &pages[..2], || false).unwrap();
+    assert_eq!(c.members("trip").unwrap(), ["b", "a"]);
+    let mut delta = pages[2].clone();
+    for change in [
+        json!({"id":"year","name":"Bad","kind":"folder","parent":"year"}),
+        json!({"id":"year","deleted":true}),
+        json!({"id":"other","name":"Invalid","kind":"album","members":["a","a"]}),
+        json!({"id":"other","name":"Invalid","kind":"album","members":["missing"]}),
+    ] {
+        delta["albums"] = json!([change]);
+        assert!(c.refresh("one", &[delta.clone()], || false).is_err());
+        assert_eq!(c.token(), Some("t1"));
+        assert_eq!(c.members("trip").unwrap(), ["b", "a"]);
+    }
+    c.refresh("one", &pages[2..], || false).unwrap();
+    assert_eq!(c.members("trip").unwrap(), ["a"]);
+    assert_eq!(c.members("year"), Err(Error::Missing));
+}

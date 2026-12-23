@@ -52,3 +52,59 @@ fn cli_list_read_verify_and_reject() {
     assert_eq!(run(&args, "SENTINEL"), Err("Invalid".into()));
     assert_eq!(run(&["--library", "other"], DATA), Err("Missing".into()));
 }
+
+#[test]
+fn album_selection_filters_and_removals() {
+    let mut manifest: Value = serde_json::from_str(DATA).unwrap();
+    let pages = &mut manifest["libraries"][1]["pages"];
+    pages[0]["albums"] = json!([{"id":"trip","name":"Trip","kind":"album","members":["b","a"]}]);
+    pages.as_array_mut().unwrap().pop();
+    let data = manifest.to_string();
+    let query = ["--library", "SharedSync-test", "--album", "trip"];
+    assert_eq!(run(&query, &data).unwrap(), json!(["b", "a"]));
+    let filtered = [
+        "--library",
+        "SharedSync-test",
+        "--album",
+        "trip",
+        "--skip-videos",
+    ];
+    assert_eq!(run(&filtered, &data).unwrap(), json!(["a"]));
+    assert_eq!(
+        run(&["--library", "SharedSync-test", "--skip-photos"], &data).unwrap(),
+        json!(["b"])
+    );
+    assert_eq!(
+        run(&["--library", "SharedSync-test", "--list-albums"], &data).unwrap()[0]["name"],
+        "Trip"
+    );
+    assert_eq!(
+        run(
+            &["--library", "SharedSync-test", "--skip-photos", "--id", "a"],
+            &data
+        ),
+        Err("Missing".into())
+    );
+}
+
+#[test]
+fn malformed_and_ambiguous_manifests() {
+    let mut m: Value = serde_json::from_str(DATA).unwrap();
+    m["libraries"][0]["zone"] = json!("SharedSync-test");
+    assert_eq!(
+        run(&["--list-libraries"], &m.to_string()),
+        Err("Conflict".into())
+    );
+    assert_eq!(
+        run(&["--library", "x", "--library", "y"], DATA),
+        Err("Invalid".into())
+    );
+    assert_eq!(
+        run(&["--skip-photos", "--skip-videos"], DATA),
+        Err("Invalid".into())
+    );
+    assert_eq!(
+        run(&[], &" ".repeat(4 * 1024 * 1024 + 1)),
+        Err("Limit".into())
+    );
+}
