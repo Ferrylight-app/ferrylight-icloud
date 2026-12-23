@@ -230,9 +230,9 @@ Use `--restore` to reverse that operation. This is a separate manual confirmatio
 ### Disposable automation
 
 Run `clients/automation.py` with a disposable Secret Service in tests/vault.sh.
-Use `--auth-only` for one fixture login or `--directory PRIVATE_CACHE` for
+Use `--auth-only` for fixture login or `--directory PRIVATE_CACHE` for
 a snapshot refresh. A watch interval in seconds repeats the latter operation.
-Retryable reads wait for the next interval. Expiry ends the watch and triggers
+Retryable reads wait for the next interval. Expiry stops that profile and triggers
 the configured notification. Use `--webui-api` to print the loopback dashboard
 address with read-only progress and nonce-protected cancellation. SIGTERM exits
 130 and reaps an active child. No remote browser mode is supported.
@@ -243,3 +243,48 @@ from bounded JSON stdin. Console uses the same stream. Web UI requires explicit
 approval without receiving credentials. The cookie-directory option leases a
 private existing directory during the operation. Session data remains in the OS
 vault. This does not read or write icloudpd cookie files or accept passwords in argv.
+
+### Multiple disposable profiles
+
+For a single watch command, repeat `-u alice -d /private/a -u bob -d /private/b`.
+Use a separate absolute private cache per profile and, if requested, one
+`--cookie-directory` per profile. Paths must be disjoint. The CLI pairs the
+nth occurrence of each flag, runs in order, and acquires all profile leases
+before starting any child. An expired profile stops and notifies once.
+Other profiles continue. A transient failure retries on the next interval.
+The UI exposes ordered status and cycle counts only. Stop cancels the batch.
+
+For authentication repeat `-u fixture-login --cookie-directory PRIVATE_DIR`
+with distinct directories. Give stdin a JSON object with a `profiles` array
+in the same order. Each item holds the test server port, 40 hexadecimal digits
+of synthetic proof and a channel of device or sms. An empty object requests
+a cached keyring check. The provider chain is shared but resolved separately
+per vault namespace. Up to eight profiles and 4096 bytes of JSON are accepted.
+No user password, real token, mobile snapshot or browser cookie is accepted.
+An expired session may trigger both a private script and a loopback SMTP test.
+A script failure still attempts mail. Either failure returns a nonzero result.
+
+### Mobile fixture syntax
+
+After `ferrylight-cloud --mobile`, append `-u PROFILE --test-ca PATH` to
+one of these commands, only in the isolated test vault. The suffix selects
+localhost HTTPS and a synthetic profile. With no suffix the tool retains its
+offline diagnostic behavior.
+
+* `login PROFILE` and `session login` use the fixture challenge JSON on stdin.
+  Use `session status`, `session refresh` or `session logout` for lifecycle checks.
+  `live-check --relogin` exercises refresh. `contract-check --session PROFILE`
+  verifies the stored session by reading its zones.
+* `live-check` lists libraries. Add `--albums`, `--storage` or `--people`
+  to select a read.
+* `live-check --album-create FOLDER TITLE --confirm-write` derives a stable
+  synthetic ID from the owner, folder and title. `live-check --album-add ALBUM
+  ID... --confirm-write` validates at most 64 members before a single conditional
+  update. Repeating an acknowledged operation leaves membership unchanged.
+* `live-check --write DIR --confirm-write` and `contract-check --session PROFILE
+  --upload DIR --confirm-write` take a JSON object such as
+  `{"names":["photo","video"]}` on stdin. The transfer cap is 16 MiB per part.
+
+These fixture actions use a normalized protocol. Live login, legacy snapshot
+import, timestamp-based album probing, large video and live mutations remain
+unsupported. The help explicitly reports these boundaries.

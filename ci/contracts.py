@@ -10,6 +10,9 @@ MEDIA = "signed HTTPS batch refresh, scoped dedup, disk limit, killed resume and
 FUZZ = {"edge_corpus": "1000000 edge-guided page and transaction mutations",
         "cli_corpus": "512 CLI argument and metadata mutations"}
 OPERATIONS = {
+    "mobile_https":"mobile profile reads, atomic membership, lost album reply and upload replay",
+    "profiles":"isolated provider chain, two profile leases and malformed batch preflight",
+    "dual_watch":"per-profile retry, dashboard redaction, interruption and dual cache restart",
     "retention_flags": "bounded TSV date, size, limit, changed confirmation and local restoration",
     "dashboard": "watch retry, cache restart, profile exclusion and dashboard cancellation",
     "automation_wire": "local approval UI, HTTP origin, expiry hook, timeout, SMTP refusal and recovery",
@@ -29,6 +32,7 @@ OPERATIONS = {
 }
 MIRROR = "flat mirror adoption, Unicode, receipt pruning, stale edits and repeat"
 PACKAGE = {
+    "installed_options":"66 option groups exercised in installed fixture scenarios",
     "mirror": MIRROR,
     "jpeg": "verified JPEG date derivative, conflicts and restart",
     "selection": "capture date routing, symlink rejection, Live naming and RAW selection",
@@ -101,9 +105,9 @@ REQUIRE = {
     "retention": "retention_https debug_retention_https retention_only_plans_complete_old_items",
     "cleanup": "cleanup_https debug_cleanup_https no_cleanup_without_two_complete_scans_and_unchanged_unique_copy",
     "offline": "cache cache_reference transfer::directory::linux::tests::state_replacement_crashes paired_upload_resume_and_uncertain_commit",
-    "mobile_cli": "mobile_fixture mobile_shapes session_commands debug_session_commands cli_list_read_verify_and_reject",
-    "options": "mirror ref_mirror malformed_options jpeg selection reference_options retention_flags debug_retention_flags routing unsupported ref_batch batch watch flags parser predicates combos modes reference_tls tests::offset_boundaries",
-    "automation": "dashboard debug_dashboard automation_wire debug_automation_wire batch watch cancellation_reaps_a_stalled_request_without_revoking_the_session",
+    "mobile_cli": "mobile_https debug_mobile_https mobile_fixture mobile_shapes session_commands debug_session_commands cli_list_read_verify_and_reject",
+    "options": "installed_options mirror ref_mirror malformed_options jpeg selection reference_options retention_flags debug_retention_flags routing unsupported ref_batch batch watch flags parser predicates combos modes reference_tls tests::offset_boundaries",
+    "automation": "profiles debug_profiles dual_watch debug_dual_watch dashboard debug_dashboard automation_wire debug_automation_wire batch watch cancellation_reaps_a_stalled_request_without_revoking_the_session",
     "isolation": ("guards network tls checkpoint_keys_partition_identical_resources_by_owner_and_origin "
                   "rejects_misbound_origins_and_sessions_before_io client::cloud::tests::reusing_a_profile_name_does_not_authorize_an_old_snapshot"),
     "redaction": "package_scan reference_scan guards tls failures_never_contain_payload_and_do_not_advance",
@@ -116,6 +120,6 @@ REQUIRE = {
     "fuzz": "edge_corpus cli_corpus mutations_are_deterministic_and_fail_atomically truncated_and_mutated_inputs_are_total",
     "security": "android_vault jvm_scan security_reports guards tls package_scan reference_scan",
     "platform": "device_ffi jvm_ffi offline_apk chromium android webview replay_device",
-    "performance": "paired four_runtimes device_budget",
+    "performance": "paired four_runtimes stable_cross device_budget",
     "package": "archive installed network guards tls sdk mcp sync",
 }

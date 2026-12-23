@@ -74,6 +74,9 @@ runpy.run_path(sys.argv[0],run_name='__main__')
             if code:
                 assert not p.stdout
                 return
+            from option_runs import observed
+            assert not p.stderr
+            observed(cmd+flags)
             return json.loads(p.stdout)
         current=inventory([("snow","snow-雪.jpg")],[("movie","hidden.mov")])
         for bad in [inventory([]),inventory([("a","../bad.jpg")]),inventory([("a","x.jpg")],[("a","x.jpg")]),

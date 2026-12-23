@@ -74,6 +74,12 @@ if __name__=="__main__":
         result=run(sys.argv[1],["--mobile",*args])
         expected=(0,True,False) if args==["--help"] else (1 if args==["session","login"] else 2,False,True)
         assert shape(result)==expected
+        if args==["--help"]:
+            import re
+            assert set(re.findall(rb"--[a-z-]+",result[1])) >= {
+                b"--write",b"--write-big-video",b"--albums",b"--people",b"--storage",b"--relogin",
+                b"--album-create",b"--album-add",b"--session",b"--upload",b"--test-ca",b"--confirm-write"}
+            assert b"unavailable" in result[1]
         if len(sys.argv)==3:
             baseline=run(sys.argv[2],args)
             assert shape(baseline)==expected

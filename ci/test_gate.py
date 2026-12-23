@@ -301,6 +301,23 @@ class Evidence(unittest.TestCase):
         self.assertFalse(review.approved([{**accepted,"user":dict(id=review.AUTHOR_ID,type="User")}],
                                          data,review.AUTHOR_ID,32))
 
+    def test_cross_noise_and_trace(self):
+        runs=[[dict(name=name,metrics=[1]*5) for name in gate.compare.ORDER] for _ in range(6)]
+        self.assertEqual(gate.compare.instability(runs),[])
+        for i,key in enumerate(("p50","p95","p99","throughput","peak")):
+            runs[0][0]["metrics"][i]=2
+            self.assertEqual(gate.compare.instability(runs)[0][:2],("rust",key))
+            runs[0][0]["metrics"][i]=1
+        tail=gate.compare.rust_tail
+        rows=[dict(digest=tail.EXPECTED,samples=[1]*1000,trace=[[1,0,0,0]]*1000) for _ in range(6)]
+        tail.audit(rows)
+        for change in (lambda d:d.pop(),lambda d:d[0].update(digest="wrong"),
+                       lambda d:d[0]["trace"].pop(),lambda d:d[0]["trace"][0].__setitem__(1,-1)):
+            bad=copy.deepcopy(rows)
+            change(bad)
+            with self.assertRaises(ValueError):
+                tail.audit(bad)
+
     def test_incomplete_or_duplicate(self):
         with self.assertRaises(ValueError):
             gate.coverage(["one","one"],{"one","two"})

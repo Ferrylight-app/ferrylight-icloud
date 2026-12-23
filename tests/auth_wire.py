@@ -126,11 +126,17 @@ def exercise(root,port):
                ("status","--auth-only","",1), ("login",login,"",0),
                ("logout","--logout","",0), ("status","--auth-only","",1)]
     traces = []
-    for positional in (False, True):
+    for positional in (False, True, "mobile", "aliases"):
         trace = []
         for name, flag, fault, expected in actions:
             history.clear()
             args = [cli[0],"session",name,*cli[1:]] if positional else [*cli,flag]
+            if positional=="aliases":
+                alias={"login":["login",profile],"status":["contract-check","--session",profile],
+                       "refresh":["live-check","--relogin"],"logout":["session","logout"]}
+                args=[cli[0],"--mobile",*alias[name],*cli[1:]]
+            if positional=="mobile":
+                args.insert(1,"--mobile")
             body = dict(region="cn",channel="sms",proof=proof,code="fixture-code",
                         approve=True,trust=True,resend=False,port=port)
             result = subprocess.run(args,input=json.dumps(body).encode() if name=="login" else b"",
@@ -139,7 +145,7 @@ def exercise(root,port):
             assert all(not v or v.encode() not in result.stderr for v in (proof,current,frame,access,"fixture-code"))
             trace.append((result.returncode,result.stdout,result.stderr,tuple(history)))
         traces.append(trace)
-    assert traces[0]==traces[1]
+    assert traces[0]==traces[1]==traces[2]==traces[3]
     history.clear()
     for bad in [["login","--test-ca","missing"], ["status","-u",profile], ["other",*cli[1:]], ["login",*cli[1:],"--logout"],
                 ["logout","-u","other",*cli[3:]]]:

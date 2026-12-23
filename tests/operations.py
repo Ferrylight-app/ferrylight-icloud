@@ -124,6 +124,8 @@ def exercise(root, owner, canary):
             assert (alias.stdout,alias.stderr,alias.returncode)==(p.stdout,p.stderr,p.returncode)
             probe=subprocess.run([cmd[0],"live-check","--"+name,*cmd[1:-1]],stdin=subprocess.DEVNULL,text=True,timeout=20,capture_output=True)
             assert (probe.stdout,probe.stderr,probe.returncode)==(p.stdout,p.stderr,p.returncode)
+            probe=subprocess.run([cmd[0],"--mobile","live-check","--"+name,*cmd[1:-1]],stdin=subprocess.DEVNULL,text=True,timeout=20,capture_output=True)
+            assert (probe.stdout,probe.stderr,probe.returncode)==(p.stdout,p.stderr,p.returncode)
         if code:
             assert not p.stdout
             return
@@ -155,6 +157,33 @@ def exercise(root, owner, canary):
     def edit(key,action,problem="",code=0,**kw):
         return run("edit",code,problem,key=key,action=action,tag=db[key]["recordChangeTag"] if key in db else "absent",confirm=key,**kw)
     edit("f","folder",name="Folder")
+    def mobile(*args,code=0,body=b"",confirm=True):
+        prefix=[cmd[0],"--mobile",*args]
+        if confirm:
+            prefix.append("--confirm-write")
+        proc=subprocess.run(prefix+cmd[1:-1],input=body,capture_output=True,timeout=15)
+        assert proc.returncode==code and canary.encode() not in proc.stdout+proc.stderr,(code,proc.returncode,proc.stderr)
+        if code:
+            assert not proc.stdout and proc.stderr
+            return
+        assert not proc.stderr
+        return json.loads(proc.stdout)
+    create=["live-check","--album-create","f","new"]
+    mobile(*create,confirm=False,code=2)
+    fault="lost"
+    album=mobile(*create)
+    key=album["album"]
+    fault=""
+    assert album["changed"] and mobile(*create)==dict(album=key,changed=False)
+    add=["live-check","--album-add",key,"a"]
+    before=len(feed)
+    mobile(*add,"missing",code=1)
+    mobile(*add,"a",confirm=False,code=2)
+    assert len(feed)==before and db[key]["fields"]["members"]==[]
+    assert mobile(*add,"a","other")=="confirmed"
+    assert mobile(*add,"other")=="unchanged"
+    assert db[key]["fields"]["members"]==["a","other"] and len(feed)==before+1
+    edit(key,"drop")
     edit("album","create",name="A",parent="f")
     assert edit("album","create",name="A",parent="f")=="unchanged"
     edit("album","add","",1,member="missing")
@@ -219,6 +248,12 @@ def exercise(root, owner, canary):
     assert run("upload",directory=folder,names=["video"])=="Uploaded"
     assert positional("upload",dict(names=["video"]),0,folder)=="Duplicate"
     positional("upload",dict(op="edit",names=["video"]),1,folder)
+    body=json.dumps(dict(names=["video"])).encode()
+    assert mobile("live-check","--write",str(folder),body=body)=="Duplicate"
+    assert mobile("contract-check","--session",owner,"--upload",str(folder),body=body)=="Duplicate"
+    mobile("contract-check","--session","bob","--upload",str(folder),body=body,code=2)
+    assert (folder/"photo").read_bytes()==original and (folder/"video").read_bytes()==b"movie"
+    print("PASS mobile profile reads, atomic membership, lost album reply and upload replay")
     print("PASS HTTPS paired upload, resumed chunks, quota, lost commit and duplicate suppression")
 
 
@@ -263,6 +298,9 @@ def retention(download, select, root, port, owner, canary, content):
         if code:
             assert not result.stdout
             return
+        from option_runs import observed
+        assert not result.stderr
+        observed(flags)
         return json.loads(result.stdout)
     items=root/"list.tsv"
     flags=["--delete-list",str(items),"--delete-list-max","1"]

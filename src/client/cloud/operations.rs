@@ -18,6 +18,14 @@ struct Target {
 #[derive(serde::Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Request {
+    AlbumAdd {
+        album: String,
+        members: Vec<String>,
+    },
+    AlbumCreate {
+        folder: String,
+        title: String,
+    },
     Account,
     Retention {
         before: i64,
@@ -85,6 +93,42 @@ impl<S: Store> Cloud<S> {
             owner,
         };
         match (req, root) {
+            (Request::AlbumAdd { album, members }, None) => {
+                if !(1..=64).contains(&members.len()) {
+                    return Err(Error::Limit);
+                }
+                let (prior, cursor) = api.lookup(&album)?;
+                let mut target = prior.clone();
+                let mut seen = HashSet::new();
+                for id in members {
+                    if !seen.insert(id.clone()) {
+                        continue;
+                    }
+                    if !visible(&api.lookup(&id)?.0) {
+                        return Err(Error::Missing);
+                    }
+                    target = edit(&target, "add", None, None, Some(id))?;
+                }
+                if target == prior {
+                    return Ok(json!("unchanged"));
+                }
+                api.apply(target, &cursor)?;
+                Ok(json!("confirmed"))
+            }
+            (Request::AlbumCreate { folder, title }, None) => {
+                if api.lookup(&folder)?.0["recordType"] != "CPLFolder" {
+                    return Err(Error::Missing);
+                }
+                // Stable identity lets a caller retry a lost response without creating a second album.
+                let key = hash(json!([api.owner, folder, title]).to_string().as_bytes());
+                let (prior, cursor) = api.lookup(&key)?;
+                let target = edit(&prior, "create", Some(title), Some(folder), None)?;
+                let changed = prior != target;
+                if changed {
+                    api.apply(target, &cursor)?;
+                }
+                Ok(json!({"album":key,"changed":changed}))
+            }
             (
                 Request::Retention {
                     before,

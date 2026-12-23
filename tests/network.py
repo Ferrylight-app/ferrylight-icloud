@@ -85,6 +85,8 @@ class Handler(BaseHTTPRequestHandler):
             item = dict(id="asset", kind="image", asset={"assetDate": {"value": 500}},
                         master={"resOriginalRes": {"value": dict(size=len(blob), sha256=hashlib.sha256(blob).hexdigest())}})
             page = dict(zone="PrimarySync", status=200, changes=[] if more else [item])
+            if mode=="two" and not more:
+                page["changes"].append(dict(item,id="second"))
             if mode == "video":
                 item["kind"]="video"
             if mode=="screen":
@@ -159,12 +161,24 @@ def run(exercise=False):
                     expected = second if user == "bob" else secret
                     assert result.returncode == code, (mode, code, result.returncode, result.stderr)
                     assert all(t == (None if p.startswith("/public/") else "Bearer " + expected) for p,t,_ in calls)
+                    if not code:
+                        from option_runs import observed
+                        assert result.stderr in ("","Missing\n"),args
+                        if not set(args).intersection({"--list-libraries","--list-albums","-l","--only-print-filenames"}):
+                            assert not result.stdout
+                        observed(cmd[1:])
                     return result.stdout
 
                 provision()
                 if not exercise:
                     yield tmp
                     return
+                from option_runs import observed
+                for flag,prefix in [("--help","ferrylight-fetch -u OWNER"),("--version","ferrylight-fetch 0.1.0\n")]:
+                    p=subprocess.run([sys.argv[1],flag],stdin=subprocess.DEVNULL,capture_output=True,text=True,timeout=5)
+                    assert p.returncode==0 and not p.stderr and p.stdout.startswith(prefix)
+                    assert not calls and not target.exists()
+                    observed([flag])
                 assert secret not in session.read_text() and second not in session.read_text()
                 probe=json.loads(probes())[0]
                 cmd=[sys.argv[1],"--allow-loopback","-u","alice","--session",str(session),"--list-libraries"]
@@ -322,7 +336,12 @@ def run(exercise=False):
                 assert cli("-l") == "Albums:\nTrip\n"
                 assert cli(*args, "-a", "Trip", "--album", "Trip", "--only-print-filenames").splitlines() == [
                     str(target), str(root / "asset.live-original")]
+                assert cli(*args,"--live-photo-size","original","--threads-num","3","--no-progress-bar",
+                           "--only-print-filenames").splitlines()==[str(target),str(root/"asset.live-original")]
                 assert not cli(*args, "--skip-photos", "--only-print-filenames")
+                mode="video"
+                assert not cli(*args,"--skip-videos","--only-print-filenames")
+                mode="live"
                 assert not cli(*args, "--recent", "0", "--only-print-filenames")
                 assert not cli(*args, "--size", "thumb", "--force-size", "--skip-live-photos", "--only-print-filenames")
                 assert cli(*args, "--size=thumb", "--size", "ORIGINAL", "--skip-live-photos",
@@ -338,6 +357,11 @@ def run(exercise=False):
                 cli(*args)
                 assert len(calls) == 3
                 assert not cli(*args, "--only-print-filenames")
+                mode="two"
+                assert cli(*args,"--only-print-filenames")==str(root/"second.original")+"\n"
+                assert not cli(*args,"--until-found","1","--only-print-filenames")
+                assert not any(p.startswith("/media?") for p,*_ in calls)
+                mode="ok"
                 session.write_text(json.dumps(dict(owner="bob", origin=f"http://127.0.0.1:{server.server_port}",
                                                    expires=int(time.time())+600)))
                 cli(*args, user="bob", code=1)

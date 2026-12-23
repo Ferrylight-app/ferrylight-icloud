@@ -44,6 +44,18 @@ def metrics(row):
     return [ordered[499],ordered[949],ordered[989],1e12/sum(raw),row["peak_KiB"]]
 
 
+def instability(runs):
+    noisy=[]
+    for name in ORDER:
+        rows=[row["metrics"] for batch in runs for row in batch if row["name"]==name]
+        require(len(rows)==6)
+        for key,values in zip(("p50","p95","p99","throughput","peak"),zip(*rows,strict=True),strict=True):
+            cv=statistics.pstdev(values)/statistics.mean(values)
+            if cv>0.10+1e-12:
+                noisy.append((name,key,round(100*cv,3)))
+    return noisy
+
+
 def audit(data):
     require(data["reference"] == REFERENCE and data["template"] == TEMPLATE)
     require(set(data["files"])==set(FILES) and len(data["runs"])==6)
@@ -59,7 +71,11 @@ def audit(data):
         for row in batch:
             require(row["digest"]==digests.get(row["name"],EXPECTED))
             require(row["metrics"]==metrics(row))
-    return ["four_runtimes"]
+    noisy=instability(data["runs"])
+    if noisy:
+        print("Inconclusive cross-runtime CV (%)",noisy)
+        return ["four_runtimes"]
+    return ["four_runtimes","stable_cross"]
 
 
 def main():

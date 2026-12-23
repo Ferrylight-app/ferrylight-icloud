@@ -54,6 +54,10 @@ def exercise(root,port):
                 out,err=proc.communicate(data,timeout=12)
                 assert proc.returncode==code and not out,(code,proc.returncode)
                 assert all(not x or x.encode() not in err for x in (wire.proof,wire.frame,wire.current,mail_secret,"fixture-code"))
+                if not code or err==b"Session unavailable\n":
+                    from option_runs import observed
+                    assert err in (b"Session active\n",b"Session unavailable\n",b"")
+                    observed(cmd+extra)
                 return err
             finally:
                 if proc.poll() is None:
@@ -90,6 +94,27 @@ def exercise(root,port):
     marker.symlink_to(first/marker.name)
     invoke(profile(second),1)
     assert not wire.history
+    marker.unlink()
+    pair=cmd+["--cookie-directory",str(first),"-u","fixture-login","--cookie-directory",str(second),
+              "--password-provider","keyring","--password-provider","parameter","-p","-"]
+    def batch(args,items,status,err):
+        wire.history.clear()
+        result=subprocess.run(args,input=json.dumps(dict(profiles=items)).encode(),capture_output=True,timeout=20)
+        assert (result.returncode,result.stdout,result.stderr)==(status,b"",err)
+    payload=dict(port=port,proof=wire.proof,channel="device")
+    batch(pair,[payload],2,b"")
+    assert not wire.history
+    batch(pair,[payload,dict(payload,proof="bad")],2,b"")
+    assert not wire.history
+    batch(pair,[payload,dict(payload,port=1)],2,b"")
+    assert not wire.history
+    batch([str(first) if v==str(second) else v for v in pair],[payload,payload],2,b"Invalid arguments\n")
+    assert not wire.history
+    batch(pair,[{},payload],0,b"Session active\n"*2)
+    assert wire.history.count("fixture/finish")==1 and wire.history[-1]=="fixture/finish"
+    invoke(profile(second))
+    assert not any(x.startswith("fixture/") for x in wire.history)
+    print("PASS isolated provider chain, two profile leases and malformed batch preflight")
     invoke(web,130,"cancel")
     assert not wire.history
     invoke(web+["--domain","cn"],0,"approve")
@@ -172,6 +197,14 @@ def exercise(root,port):
             assert invoke(hook,1)==b"Automation failed\n"
             script.chmod(0o755)
             assert invoke(hook,1)==b"Automation failed\n"
+            assert invoke(secure+hook,1,smtp=True)==b"Automation failed\n"
+            assert auth==[True,True] and len(messages)==3
+            assert mail_secret.encode() not in messages[2]
+            script.chmod(0o700)
+            script.write_text("#!/bin/sh\nprintf once >> "+str(marker)+"\n")
+            enable_tls=False
+            assert invoke(secure+hook,1,smtp=True)==b"Automation failed\n"
+            assert marker.read_bytes()==b"okonce" and len(messages)==3
             wire.fault=""
             invoke([])
         finally:
@@ -198,6 +231,46 @@ def watch(root,owner,canary,select):
     once([],1)
     profiles.chmod(0o700)
     assert not list(mirror.iterdir())
+    other=root/"mirror2"
+    other.mkdir(mode=0o700)
+    lease=root/"lease2"
+    lease.mkdir(mode=0o700)
+    more=["-u","bob","-d",str(other),"--cookie-directory",str(lease)]
+    once(["-u","bob"],2)
+    once(["-u","bob","-d",str(mirror),"--cookie-directory",str(lease)],2)
+    once(["-u","alice","-d",str(other),"--cookie-directory",str(lease)],2)
+    select("pair-retry")
+    with subprocess.Popen(cmd+more+["--webui-api","--watch-with-interval","1"],stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE,stderr=subprocess.PIPE) as pair:
+        try:
+            url=pair.stdout.readline().decode().strip()
+            assert re.fullmatch("http://127[.]0[.]0[.]1:[0-9]+",url)
+            for phase in ("retry","idle"):
+                end=time.monotonic()+15
+                while True:
+                    conn=http.client.HTTPConnection(url[7:],timeout=3)
+                    conn.request("GET","/status")
+                    data=conn.getresponse().read()
+                    conn.close()
+                    assert all(x.encode() not in data for x in ("alice","bob",str(root),canary))
+                    rows=json.loads(data).get("profiles",[])
+                    if [x["status"] for x in rows]==[phase,"idle"]:
+                        break
+                    assert time.monotonic()<end,rows
+                    time.sleep(.04)
+                assert rows[0]["cycles"]==int(phase=="idle") and rows[1]["cycles"]>=1
+                select("pair-ok")
+            pair.terminate()
+            out,err=pair.communicate(timeout=6)
+            assert pair.returncode==130 and not out and canary.encode() not in err
+        finally:
+            if pair.poll() is None:
+                pair.kill()
+    before=[(d/"ferrylight.state").read_bytes() for d in (mirror,other)]
+    assert before[0]!=before[1]
+    once(more+["--no-progress-bar"],0)
+    assert before==[(d/"ferrylight.state").read_bytes() for d in (mirror,other)]
+    print("PASS per-profile retry, dashboard redaction, interruption and dual cache restart")
     select("watch-unavailable")
     with subprocess.Popen(cmd+["--webui-api","--watch-with-interval","1"],stdin=subprocess.DEVNULL,
                           stdout=subprocess.PIPE,stderr=subprocess.PIPE) as child:

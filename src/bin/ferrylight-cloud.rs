@@ -19,11 +19,11 @@ const HELP: &str =
 [--library NAME] [--refresh] [--ignore-indexing-state] [--recent N]
 [--exclude-filename PATTERN]... [--skip-screenshots] [--skip-photos | --skip-videos] [--skip-live-photos]
 [--skip-created-before ISO_DATE_OR_TIMESTAMP] [--skip-created-after ISO_DATE_OR_TIMESTAMP]
-Use --mobile before legacy commands for noninteractive diagnostics.
+Use --mobile for legacy diagnostics or disposable HTTPS fixtures.
 Fixture alias: session login|status|refresh|logout -u fixture-login --test-ca PATH
 Fixture read aliases: live-check --albums|--storage|--people -u PROFILE --test-ca PATH
 Fixture aliases: storage | people | upload --confirm-write | edit --confirm-write (require --test-ca)
-Reads a preprovisioned Secret Service profile. No sign-in. Test CA mode accepts localhost only.";
+Reads a preprovisioned Secret Service profile. Only synthetic sign-in. Test CA mode accepts localhost only.";
 
 fn midnight(s: &str) -> Result<i64, ()> {
     if s.len() != 10
@@ -122,6 +122,7 @@ fn timestamp(value: &str) -> Result<i64, ()> {
 }
 
 struct Options {
+    request: Option<Vec<u8>>,
     fixture: Option<&'static str>,
     values: BTreeMap<String, String>,
     recent: usize,
@@ -367,6 +368,7 @@ fn parse(args: Vec<String>) -> Result<Options, ()> {
         .unwrap_or(usize::MAX);
     Ok(Options {
         fixture: None,
+        request: None,
         excludes,
         albums,
         downloads,
@@ -427,7 +429,9 @@ fn run(o: Options) -> Result<(), Error> {
     if has("--test-operation") {
         use std::io::Read;
         let mut bytes = Vec::new();
-        if let Some(op @ ("account" | "people")) = o.fixture {
+        if let Some(request) = o.request {
+            bytes = request;
+        } else if let Some(op @ ("account" | "people")) = o.fixture {
             bytes =
                 serde_json::to_vec(&serde_json::json!({"op":op})).map_err(|_| Error::Invalid)?;
         } else {
@@ -660,6 +664,81 @@ fn command(mut args: Vec<String>) -> Result<Options, ()> {
     Ok(options)
 }
 
+// The explicit suffix selects a disposable loopback profile. Never forward a
+// mobile snapshot or an arbitrary option vector to the normal client.
+fn mobile_fixture(args: &[String]) -> Result<Options, ()> {
+    let words: Vec<_> = args.iter().map(String::as_str).collect();
+    let [prefix @ .., "-u" | "--username", user, "--test-ca", ca] = words.as_slice() else {
+        return Err(());
+    };
+    if !matches!(*user, "alice" | "bob" | "fixture-login")
+        || ca.is_empty()
+        || std::env::var("FERRYLIGHT_TEST_VAULT").as_deref() != Ok("disposable")
+    {
+        return Err(());
+    }
+    let mut suffix = args[args.len() - 4..].to_vec();
+    let payload = match prefix {
+        ["session", "login" | "status" | "refresh" | "logout"]
+        | ["live-check", "--storage" | "--albums" | "--people"] => return command(args.to_vec()),
+        ["login", profile] if profile == user => {
+            return command(
+                ["session".into(), "login".into()]
+                    .into_iter()
+                    .chain(suffix)
+                    .collect(),
+            )
+        }
+        ["live-check", "--relogin"] => {
+            return command(
+                ["session".into(), "refresh".into()]
+                    .into_iter()
+                    .chain(suffix)
+                    .collect(),
+            )
+        }
+        ["live-check"] => {
+            suffix.push("--list-libraries".into());
+            return parse(suffix);
+        }
+        ["contract-check", "--session", profile] if profile == user => {
+            suffix.push("--auth-only".into());
+            return parse(suffix);
+        }
+        ["live-check", "--album-create", folder, title, "--confirm-write"] => {
+            serde_json::json!({"op":"album_create","folder":folder,"title":title})
+        }
+        ["live-check", "--album-add", album, members @ .., "--confirm-write"]
+            if !members.is_empty() && members.len() <= 64 =>
+        {
+            serde_json::json!({"op":"album_add","album":album,"members":members})
+        }
+        ["live-check", "--write", dir, "--confirm-write"]
+        | ["contract-check", "--session", _, "--upload", dir, "--confirm-write"]
+            if prefix[0] == "live-check" || prefix[2] == *user =>
+        {
+            let mut cmd = vec![
+                "upload".to_string(),
+                "--confirm-write".into(),
+                "--directory".into(),
+                dir.to_string(),
+            ];
+            cmd.extend(suffix);
+            return command(cmd);
+        }
+        _ => return Err(()),
+    };
+    if prefix.iter().skip(2).take(prefix.len() - 3).any(|s| {
+        s.starts_with('-') || s.is_empty() || s.len() > 255 || s.chars().any(char::is_control)
+    }) {
+        return Err(());
+    }
+    suffix.push("--test-operation".into());
+    let mut options = parse(suffix)?;
+    options.request = Some(serde_json::to_vec(&payload).map_err(|_| ())?);
+    Ok(options)
+}
+
 /// Noninteractive compatibility boundary. Never ask for secrets or import a mobile keychain.
 fn mobile(args: &[String]) -> ExitCode {
     let words: Vec<_> = args.iter().map(String::as_str).collect();
@@ -683,7 +762,7 @@ fn mobile(args: &[String]) -> ExitCode {
     };
     match words.as_slice() {
         ["--help"] => {
-            println!("{usage}\nNoninteractive compatibility mode. Interactive login and changes to live libraries are unavailable.\n{HELP}");
+            println!("{usage}\nLegacy --write-big-video requires a live terminal and is unavailable.\nFor local HTTPS append -u PROFILE --test-ca PATH. Use a disposable vault.\nSession actions: login, status, refresh, logout. contract-check uses the profile name.\nAppend --confirm-write before the profile for album creation, album membership or uploads.\nUpload names are supplied as a JSON names array on stdin.\nNoninteractive compatibility mode. Interactive login and changes to live libraries are unavailable.\n{HELP}");
             ExitCode::SUCCESS
         }
         ["session","login"] => failure(1,"Session login failed; previous stored snapshot retained. Stop sources before recovery."),
@@ -716,7 +795,8 @@ fn main() -> ExitCode {
     else {
         return ExitCode::from(2);
     };
-    if args.first().is_some_and(|s| s == "--mobile") {
+    let legacy = args.first().is_some_and(|s| s == "--mobile");
+    if legacy && !args.iter().any(|a| a == "--test-ca") {
         return mobile(&args[1..]);
     }
     if args.len() == 1 {
@@ -736,7 +816,11 @@ fn main() -> ExitCode {
         eprintln!("Interactive sign-in unavailable");
         return ExitCode::FAILURE;
     }
-    match command(args) {
+    match if legacy {
+        mobile_fixture(&args[1..])
+    } else {
+        command(args)
+    } {
         Err(()) => {
             eprintln!("Invalid arguments");
             ExitCode::from(2)

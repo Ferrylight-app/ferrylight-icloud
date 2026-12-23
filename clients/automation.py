@@ -30,13 +30,13 @@ def parse():
     parser = Arguments(allow_abbrev=False)
     parser.add_argument("--client", required=True, type=Path)
     parser.add_argument("--test-ca", required=True)
-    parser.add_argument("-u", "--username", required=True, choices=["fixture-login","alice","bob"])
+    parser.add_argument("-u", "--username", required=True, action="append", choices=["fixture-login","alice","bob"])
     mode=parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--auth-only",action="store_true")
-    mode.add_argument("-d","--directory")
+    mode.add_argument("-d","--directory",action="append")
     parser.add_argument("--watch-with-interval",type=int,default=0)
     parser.add_argument("--no-progress-bar",action="store_true")
-    parser.add_argument("--cookie-directory",type=Path)
+    parser.add_argument("--cookie-directory",action="append",type=Path)
     parser.add_argument("-p","--password",choices=["-"],help="Read synthetic proof from stdin only")
     parser.add_argument("--domain", choices=["com","cn"], default="com")
     parser.add_argument("--log-level", choices=["debug","info","error"], default="debug")
@@ -59,8 +59,23 @@ def parse():
     a.providers=a.password_provider or (["keyring"] if a.directory else ["parameter"] if a.password else ["console"])
     if (len(set(a.providers))!=len(a.providers) or ("parameter" in a.providers)!=bool(a.password)
             or not 0<=a.watch_with_interval<=86400 or a.watch_with_interval and a.auth_only
-            or a.auth_only and a.username!="fixture-login" or a.directory and a.providers!=["keyring"]):
+            or a.auth_only and set(a.username)!={"fixture-login"} or a.directory and a.providers!=["keyring"]):
         parser.error("")
+    count=len(a.username)
+    if (count>8 or a.directory and (len(a.directory)!=count or len(set(a.username))!=count)
+            or a.cookie_directory and len(a.cookie_directory)!=count
+            or count>1 and a.auth_only and not a.cookie_directory):
+        parser.error("")
+    roots=[Path(d) for d in (a.directory or [])]+(a.cookie_directory or [])
+    if count>1:
+        for i,d in enumerate(roots):
+            if (not d.is_absolute() or d.resolve()!=d or d in roots[:i]
+                    or any(d in x.parents or x in d.parents for x in roots[:i])):
+                parser.error("")
+    a.profiles=[argparse.Namespace(**dict(vars(a),username=user,
+                   directory=a.directory[i] if a.directory else None,
+                   cookie_directory=a.cookie_directory[i] if a.cookie_directory else None))
+                for i,user in enumerate(a.username)]
     a.web = "webui" in a.providers or a.mfa_provider=="webui" or bool(a.directory)
     if a.mfa_no_auto_push and a.mfa_provider=="webui" or a.webui_api and not a.web:
         parser.error("")
@@ -113,8 +128,10 @@ def approval(a,feed=None):
                 return self.respond(404)
             if feed:
                 state=feed.snapshot
+                details="".join("<li>Profile "+str(i+1)+" "+item["status"]+" "+str(item["cycles"])+"</li>"
+                                for i,item in enumerate(state.get("profiles",[])))
                 return self.respond(200,('<!doctype html><title>Offline sync</title><p>'+
-                        state["status"]+' '+str(state["cycles"])+'</p><form method="post">'+
+                        state["status"]+' '+str(state["cycles"])+'</p><ol>'+details+'</ol><form method="post">'+
                         '<button name="cancel" value="'+token+'">Stop</button></form>').encode(),"text/html")
             self.respond(200,('<!doctype html><title>Offline fixture</title><form method="post">'
                         '<button name="approve" value="'+token+'">Run synthetic check</button>'
@@ -167,7 +184,7 @@ def hook(path):
             try:
                 if child.wait(timeout=2):
                     raise ValueError()
-            except subprocess.TimeoutExpired:
+            except (subprocess.TimeoutExpired,KeyboardInterrupt):
                 os.killpg(child.pid,signal.SIGKILL)
                 raise
     finally:
@@ -175,8 +192,14 @@ def hook(path):
 
 
 def notify(a,mail_secret):
+    # A failing channel must not suppress the other notification or cause
+    # a retry of an already delivered message.
+    failed=False
     if a.notification_script:
-        hook(a.notification_script)
+        try:
+            hook(a.notification_script)
+        except (OSError,ValueError,subprocess.TimeoutExpired):
+            failed=True
     if a.notification_email:
         msg=EmailMessage()
         msg["From"]=a.notification_email_from or a.notification_email
@@ -191,6 +214,8 @@ def notify(a,mail_secret):
             if a.smtp_username:
                 client.login(a.smtp_username,mail_secret)
             client.send_message(msg)
+    if failed:
+        raise ValueError()
 
 
 class Feed:
@@ -200,12 +225,34 @@ class Feed:
         self.snapshot={"status":"starting","cycles":0}
 
 
-def watch(a, cmd, mail_secret):
+def sync_once(cmd,env,stop):
+    with subprocess.Popen(cmd,env=env,stdin=subprocess.DEVNULL,stderr=subprocess.PIPE,
+                          stdout=subprocess.DEVNULL,start_new_session=True) as child:
+        end=time.monotonic()+60
+        try:
+            while not stop.is_set() and time.monotonic()<end:
+                try:
+                    _,errors=child.communicate(timeout=.1)
+                    if not child.returncode:
+                        return "idle"
+                    return {b"Expired":"expired",b"Retry":"retry"}.get(errors.strip(),"failed")
+                except subprocess.TimeoutExpired:
+                    continue
+            return "failed"
+        finally:
+            if child.poll() is None:
+                os.killpg(child.pid,signal.SIGKILL)
+                child.wait()
+
+
+def watch(a, jobs, mail_secret):
     feed=Feed()
     worker=None
-    cycles=0
-    def progress(status):
-        feed.snapshot=dict(status=status,cycles=cycles)
+    states=[dict(status="starting",cycles=0) for _ in jobs]
+    def progress(i,status):
+        cycles=states[i]["cycles"]+int(status=="idle")
+        states[i]=dict(status=status,cycles=cycles)
+        feed.snapshot=dict(states[i],profiles=states.copy())
         if not a.no_progress_bar and a.log_level!="error":
             print(status,cycles,file=sys.stderr,flush=True)
     try:
@@ -215,39 +262,23 @@ def watch(a, cmd, mail_secret):
             if not feed.ready.wait(3):
                 return 1
         while not feed.stop.is_set():
-            progress("reading")
-            with subprocess.Popen([*cmd,"--cache",a.directory,"--refresh"],stdin=subprocess.DEVNULL,
-                                  stderr=subprocess.PIPE,stdout=subprocess.DEVNULL,start_new_session=True) as child:
-                end=time.monotonic()+60
-                try:
-                    while True:
-                        if feed.stop.is_set():
-                            return 130
-                        if time.monotonic()>=end:
-                            return 1
-                        try:
-                            _,errors=child.communicate(timeout=.1)
-                            break
-                        except subprocess.TimeoutExpired:
-                            continue
-                finally:
-                    if child.poll() is None:
-                        os.killpg(child.pid,signal.SIGKILL)
-                        child.wait()
-            if child.returncode:
-                if errors.strip()==b"Expired":
-                    progress("expired")
-                    notify(a,mail_secret)
-                    return 1
-                if not a.watch_with_interval or errors.strip()!=b"Retry":
-                    progress("failed")
-                    return 1
-                progress("retry")
-            else:
-                cycles+=1
-                progress("idle")
-                if not a.watch_with_interval:
-                    return 0
+            for i,(profile,env,cmd) in enumerate(jobs):
+                if states[i]["status"] in ("expired","failed"):
+                    continue
+                progress(i,"reading")
+                status=sync_once([*cmd,"--cache",profile.directory,"--refresh"],env,feed.stop)
+                if feed.stop.is_set():
+                    return 130
+                progress(i,status)
+                if status=="expired":
+                    try:
+                        notify(a,mail_secret)
+                    except (ValueError,OSError,subprocess.TimeoutExpired):
+                        progress(i,"failed")
+            if not a.watch_with_interval:
+                return int(any(s["status"]!="idle" for s in states))
+            if all(s["status"] in ("expired","failed") for s in states):
+                return 1
             feed.stop.wait(a.watch_with_interval)
         return 130
     finally:
@@ -299,6 +330,13 @@ def profile_lock(a):
         os.close(fd)
 
 
+def unique(items):
+    result=dict(items)
+    if len(result)!=len(items):
+        raise ValueError()
+    return result
+
+
 def run():
     a=parse()
     if os.environ.get("FERRYLIGHT_TEST_VAULT")!="disposable":
@@ -306,7 +344,7 @@ def run():
     raw=sys.stdin.buffer.read(4097)
     if len(raw)>4096:
         return 2
-    data=json.loads(raw or b"{}")
+    data=json.loads(raw or b"{}",object_pairs_hook=unique)
     if not isinstance(data,dict):
         return 2
     mail_secret=None
@@ -314,30 +352,56 @@ def run():
         mail_secret=data.pop("smtp_fixture",None)
         if not isinstance(mail_secret,str) or not re.fullmatch("[0-9a-f]{32}",mail_secret):
             return 2
-    if a.mfa_no_auto_push and data.get("channel")=="device":
+    profiles=a.profiles
+    if a.directory and data:
         return 2
+    inputs=([{} for _ in profiles] if not data else
+            data["profiles"] if set(data)=={"profiles"} else [data])
+    if not isinstance(inputs,list) or len(inputs)!=len(profiles):
+        return 2
+    for item in inputs:
+        if not isinstance(item,dict) or (not item and a.providers[0]!="keyring"):
+            return 2
+        if item and (set(item)!={"port","proof","channel"} or item["channel"] not in ("device","sms")
+                     or type(item["port"]) is not int or not 1024<=item["port"]<=65535
+                     or not isinstance(item["proof"],str) or not re.fullmatch("[a-fA-F0-9]{40}",item["proof"])
+                     or a.mfa_no_auto_push and item["channel"]=="device"):
+            return 2
     binary=str(a.client.resolve(strict=True))
-    args=["-u",a.username,"--test-ca",a.test_ca]
-    with profile_lock(a) as env:
+    with contextlib.ExitStack() as stack:
+        jobs=[(p,stack.enter_context(profile_lock(p)),[binary,"-u",p.username,"--test-ca",a.test_ca])
+              for p in profiles]
         if a.directory:
-            if data:
-                return 2
-            return watch(a,[binary,*args],mail_secret)
-        for provider in a.providers:
-            if provider=="keyring":
-                p=subprocess.run([binary,"session","status",*args],env=env,stdin=subprocess.DEVNULL,
-                                 capture_output=True,timeout=30)
-                if p.returncode and p.stderr.strip() in (b"Denied",b"Expired"):
-                    continue
-                break
-            if set(data)!={"port","proof","channel"} or data["channel"] not in ("device","sms"):
-                return 2
-            if (provider=="webui" or a.mfa_provider=="webui") and not approval(a):
-                return 130
-            data.update(region=a.domain,approve=a.adp_web_access,
-                        trust=True,resend=False,code="fixture-code")
-            p=subprocess.run([binary,"session","login",*args],env=env,input=json.dumps(data).encode(),timeout=30,capture_output=True)
+            return watch(a,jobs,mail_secret)
+        status=0
+        for (_,env,cmd),item in zip(jobs,inputs):
+            try:
+                result=authenticate(a,env,cmd[0],cmd[1:],item,mail_secret)
+            except (OSError,ValueError,subprocess.TimeoutExpired):
+                print("Automation failed",file=sys.stderr)
+                result=1
+            if result==130:
+                return result
+            status=max(status,result)
+        return status
+
+
+def authenticate(a,env,binary,args,data,mail_secret):
+    for provider in a.providers:
+        if provider=="keyring":
+            p=subprocess.run([binary,"session","status",*args],env=env,stdin=subprocess.DEVNULL,
+                             capture_output=True,timeout=30)
+            if p.returncode and p.stderr.strip() in (b"Denied",b"Expired"):
+                continue
             break
+        if set(data)!={"port","proof","channel"} or data["channel"] not in ("device","sms"):
+            return 2
+        if (provider=="webui" or a.mfa_provider=="webui") and not approval(a):
+            return 130
+        data.update(region=a.domain,approve=a.adp_web_access,
+                    trust=True,resend=False,code="fixture-code")
+        p=subprocess.run([binary,"session","login",*args],env=env,input=json.dumps(data).encode(),timeout=30,capture_output=True)
+        break
     if p.returncode and p.stderr.strip()==b"Expired":
         notify(a,mail_secret)
     if a.log_level!="error" or p.returncode:

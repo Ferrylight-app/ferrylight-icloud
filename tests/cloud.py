@@ -47,7 +47,14 @@ class Handler(BaseHTTPRequestHandler):
         if mode=="auth-wire":
             return auth_wire.handle(self,self.path.strip("/"),data)
         assert not self.headers.get("Authorization")
-        assert self.headers["Cookie"] == f"X-APPLE-WEBAUTH-TOKEN={canary}-{owner}"
+        if mode.startswith("pair-"):
+            assert self.headers["Cookie"] in [f"X-APPLE-WEBAUTH-TOKEN={canary}-{name}" for name in ("alice","bob")]
+            if mode=="pair-retry" and self.headers["Cookie"].endswith("-alice"):
+                self.send_response(503)
+                self.end_headers()
+                return
+        else:
+            assert self.headers["Cookie"] == f"X-APPLE-WEBAUTH-TOKEN={canary}-{owner}"
         assert self.path.startswith("/database/1/com.apple.photos.cloud/production/")
         action = self.path.split("/production/")[1]
         calls.append((action, data))
@@ -186,6 +193,10 @@ def run(*args, code=0, ca="ca"):
     assert not any(v in result.stderr + result.stdout for v in (signature,canary, "opaque", "t0", "t1", "t2"))
     if code:
         assert not result.stdout
+    else:
+        from option_runs import observed
+        assert not result.stderr
+        observed(args)
     return result.stdout
 
 
@@ -225,13 +236,29 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
     mode="ok"
     run("--list-libraries", ca="foreign", code=1)
     assert not calls
-    assert run("--list-libraries") == "PrimarySync\nSharedSync\n"
+    def mobile(*args,code=0):
+        calls.clear()
+        cmd=[sys.argv[1],"--mobile",*args,"-u",owner,"--test-ca",str(root/"ca")]
+        p=subprocess.run(cmd,capture_output=True,stdin=subprocess.DEVNULL,text=True,timeout=10)
+        assert p.returncode==code and canary not in p.stdout+p.stderr
+        if code:
+            assert not calls and not p.stdout and p.stderr=="Invalid arguments\n"
+        else:
+            assert not p.stderr and calls
+        return p.stdout
+    assert mobile("live-check")==run("--list-libraries")=="PrimarySync\nSharedSync\n"
+    assert not mobile("contract-check","--session",owner)
+    mobile("contract-check","--session","bob",code=2)
+    mobile("live-check","--album-add","album","a",code=2)
+    mobile("live-check","--album-add","album","a","--logout","--confirm-write",code=2)
     rows = json.loads(run("--library", "SharedSync", "--refresh"))
     assert [a["id"] for a in rows] == ["b", "new"] and all(a["live"] for a in rows)
     assert json.loads(run("--recent", "1"))[0]["id"] == "a"
     assert json.loads(run("--skip-photos")) == []
     assert [r["id"] for r in json.loads(run("--skip-screenshots"))] == ["b"]
     assert not json.loads(run("--exclude-filename", "*.jpg"))
+    assert [r["id"] for r in json.loads(run("--skip-created-before","1970-01-01T00:00:00.001Z"))]==["a"]
+    assert [r["id"] for r in json.loads(run("--skip-created-after","1970-01-01T00:00:00.001Z"))]==["b"]
     run("--skip-created-before", "2024-02-31", code=2)
     assert not calls
     if os.environ.get("COMPARE_REFERENCE") == "1":
@@ -306,6 +333,7 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
     print("PASS scoped offline queue, killed delta recovery and exact cursor replay")
     mode="wire"
     wire.compare(run)
+    assert mobile("live-check","--albums")==run("--list-albums")
     run("--library","not-here","--crawl",code=1)
     mode="zone-timeout"
     run("--inspect-libraries",code=1)

@@ -19,6 +19,8 @@ cd "$temp/$name"
 python3 -c 'import json,sys; assert json.load(open(".cargo_vcs_info.json"))["git"]["sha1"] == sys.argv[1]' "$sha"
 cargo install --locked --offline --path . --root "$temp/root"
 bin="$temp/root/bin"
+export FL_OPTION_LOG="$temp/option-groups"
+: >"$FL_OPTION_LOG"
 python3 tests/mcp.py "$bin/ferrylight-mcp"
 python3 -I tests/sdk.py "$bin/ferrylight-mcp"
 echo '{"status":200,"zone":"mine","records":[]}' | "$bin/ferrylight-page" | grep -Fx '{"items":[],"next":null}'
@@ -37,4 +39,5 @@ python3 -B tests/batch.py "$bin/ferrylight-fetch"
 python3 -B tests/mirror.py
 python3 -B tests/unsupported.py "$bin"
 bash ci/keyring.sh "$bin/ferrylight-cloud"
+python3 -B tests/option_runs.py
 echo 'PASS installed archive CLI and SDK checks complete'
