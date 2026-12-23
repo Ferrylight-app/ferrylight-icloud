@@ -57,6 +57,8 @@ def exercise(keep,compare):
             if adopt:
                 flags.append("--prune-orphans-adopt-existing")
             argv=cmd
+            if not interrupt and os.getenv("FL_OPTION_LOG"):
+                argv=cmd[:2]+["clients/downloader.py",str(Path.cwd()),"mirror"]+cmd[3:]
             if interrupt:
                 injection="""import os,runpy,sys
 rename=os.rename

@@ -230,6 +230,11 @@ impl Options {
                         o.sizes.push(value)
                     }
                 }
+                "--auth-only" | "--list-albums" | "--list-libraries" | "--skip-photos"
+                | "--skip-videos" | "--skip-live-photos" | "--skip-screenshots" | "--dry-run" => {
+                    // Repeating a read filter in the same profile is idempotent.
+                    o.values.entry(key.to_owned()).or_insert(value);
+                }
                 _ => {
                     if o.values.insert(key.to_owned(), value).is_some() {
                         return Err(None);

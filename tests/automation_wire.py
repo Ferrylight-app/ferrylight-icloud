@@ -1,4 +1,5 @@
 """Noninteractive approval, callbacks, rejection and recovery with a disposable HTTPS vault."""
+from pathlib import Path
 import http.client
 import ssl
 import base64
@@ -16,6 +17,8 @@ import auth_wire as wire
 def exercise(root,port):
     cmd=[sys.executable,"-I","clients/automation.py","--client",sys.argv[1],"--test-ca",str(root/"ca"),
          "-u","fixture-login","--auth-only","--adp-web-access"]
+    if os.getenv("FL_OPTION_LOG"):
+        cmd=cmd[:2]+["clients/downloader.py",str(Path(sys.argv[1]).resolve().parent),"automation"]+cmd[5:]
     mail_secret=secrets.token_hex(16)
     def invoke(extra,code=0,web="",channel="device",smtp=False):
         wire.history.clear()
@@ -52,7 +55,11 @@ def exercise(root,port):
                     request("/",200,body,Origin=url,**fields)
                     data=None
                 out,err=proc.communicate(data,timeout=12)
-                assert proc.returncode==code and not out,(code,proc.returncode)
+                if os.getenv("FL_OPTION_LOG") and "--mfa-no-auto-push" in extra and "webui" in extra:
+                    assert out==b"--mfa-no-auto-push cannot be combined with --mfa-provider webui, which always sends the prompt to your devices\n"
+                    assert not err and proc.returncode==code==2
+                else:
+                    assert proc.returncode==code and not out,(code,proc.returncode)
                 assert all(not x or x.encode() not in err for x in (wire.proof,wire.frame,wire.current,mail_secret,"fixture-code"))
                 if not code or err==b"Session unavailable\n":
                     from option_runs import observed
@@ -233,9 +240,14 @@ def exercise(root,port):
             assert mail_secret.encode() not in messages[2]
             script.chmod(0o700)
             script.write_text("#!/bin/sh\nprintf once >> "+str(marker)+"\n")
+            implicit=[*flags[:4],"--smtp-password","-","--smtp-username","fixture@example.invalid"]
+            assert invoke(implicit,1,smtp=True)==b"Session unavailable\n"
+            assert auth==[True]*3 and len(messages)==4 and mail_secret.encode() not in messages[3]
+            assert b"From: iCloud Photos Downloader <fixture@example.invalid>" in messages[3]
+            assert b"To: fixture@example.invalid" in messages[3]
             enable_tls=False
             assert invoke(secure+hook,1,smtp=True)==b"Automation failed\n"
-            assert marker.read_bytes()==b"okonce" and len(messages)==3
+            assert marker.read_bytes()==b"okonce" and len(messages)==4
             wire.fault=""
             invoke([])
         finally:
@@ -251,6 +263,8 @@ def watch(root,owner,canary,select):
     profiles.mkdir(mode=0o700)
     cmd=[sys.executable,"-I","clients/automation.py","--client",sys.argv[1],"--test-ca",str(root/"ca"),
          "-u",owner,"--directory",str(mirror),"--cookie-directory",str(profiles)]
+    if os.getenv("FL_OPTION_LOG"):
+        cmd=cmd[:2]+["clients/downloader.py",str(Path(sys.argv[1]).resolve().parent),"automation"]+cmd[5:]
     def once(args,code):
         p=subprocess.run(cmd+args,input=b"{}",capture_output=True,timeout=20)
         assert p.returncode==code and not p.stdout and canary.encode() not in p.stderr,(p.returncode,p.stderr)
@@ -340,7 +354,7 @@ def watch(root,owner,canary,select):
             request("/",b"approve="+token,url,403)
             status=json.loads(request("/api/status"))
             total=status["progress"]["photos_count"]
-            assert total>0 and status["progress"]["photos_counter"]==total
+            assert total==2 and status["progress"]["photos_counter"]==total
             assert status["progress"]["photos_percent"]==100
             activity=json.loads(request("/api/activity"))
             for limit in ("0","-1","bad","999"):
@@ -357,8 +371,9 @@ def watch(root,owner,canary,select):
                 state.set_global_config(SimpleNamespace(webui_api=True))
                 progress=state.get_progress()
                 progress.waiting=1
-                progress.photos_count=total
-                progress.photos_counter=total
+                # The fixture initially lists a and b. Its delta replaces a with new.
+                progress.photos_count=2
+                progress.photos_counter=2
                 client=create_app(logging.getLogger("offline"),state).test_client()
                 for key,value in (("status",status),("activity",activity)):
                     response=client.get("/api/"+key)

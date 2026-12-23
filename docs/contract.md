@@ -367,3 +367,11 @@ The paired job collects six instrumented baseline traces after all three primary
 series on the same core. Control and candidate process counters cover the whole
 invocation. The cross job reports thread CPU and wall p99 variation separately.
 Neither diagnostic replaces primary samples or changes the 10% limit.
+
+[The explicit transport launcher](../clients/downloader.py) and synthetic
+preflight tests extend the seal inputs. They do not change SessionProbe,
+the JVM trust path or the Android application. The original CLI safety checks
+remain mandatory. The frontend compares missing values to the pinned parser,
+redacts rejected operands and preserves backend exit status. Repeated read
+filters are idempotent within a profile. Duplicate owners and nested output
+roots remain prohibited even if the reference would continue.

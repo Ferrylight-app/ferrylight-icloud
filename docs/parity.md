@@ -59,3 +59,33 @@ change this result. Any replacement must preserve all existing required cases,
 reject incomplete or mismatched observations, and distinguish CI execution from
 actual parity. No screen captures, reference source, credentials or private logs
 belong in this repository.
+
+## Replaying with a single entry point
+
+From the unpacked source preview after local installation, run
+`python3 -I clients/downloader.py /absolute/trusted/bin gateway --help`.
+The first argument selects the trusted directory containing the installed
+executables. Never use a location supplied by an untrusted profile. The second
+argument explicitly selects one of the following transports.
+
+* `gateway` runs ferrylight-fetch with the provisioned gateway session.
+* `cloud` selects ferrylight-cloud for the direct read and download subset.
+* `automation` and `retention` run the disposable HTTPS profile adapters.
+  These require a test CA, disposable vault and synthetic input.
+* `mirror` reads a synthetic inventory on stdin for a private flat directory.
+  The mirror guard and confirmation protocol still apply.
+
+The launcher handles the downloader option vocabulary, then replaces itself
+with the selected backend so signals, stdin, exit codes and both output streams
+are preserved. The backend validates supported combinations. The launcher
+neither attempts a login on parse failure nor retries with another backend.
+Missing values use the upstream option labels. Invalid switch operands remain
+redacted, even though upstream quotes them. Password flags accept a dash only.
+Subcommands and backend-specific extensions outside the downloader vocabulary
+remain available through the original commands.
+
+The reference engine now exercises this path for reads, transfers and conflicts.
+The native and adapter rejection suites still run independently. The package
+job exercises the launcher against the installed watch, notification, mirror
+and retention scenarios, except direct interruption injection in the mirror.
+The original reference job also tests the underlying adapters directly.

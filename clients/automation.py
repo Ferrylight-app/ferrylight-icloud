@@ -74,6 +74,8 @@ def parse():
             if (not d.is_absolute() or d.resolve()!=d or d in roots[:i]
                     or any(d in x.parents or x in d.parents for x in roots[:i])):
                 parser.error("")
+    if a.notification_email is None:
+        a.notification_email=a.smtp_username
     a.profiles=[argparse.Namespace(**dict(vars(a),username=user,
                    directory=a.directory[i] if a.directory else None,
                    cookie_directory=a.cookie_directory[i] if a.cookie_directory else None))

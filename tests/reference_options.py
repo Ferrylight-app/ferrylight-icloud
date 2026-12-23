@@ -98,7 +98,28 @@ with tempfile.TemporaryDirectory() as work:
                 assert p.returncode==2 and not p.stdout and p.stderr==b"Invalid arguments\n",alias
                 assert not list(root.iterdir())
                 runs+=1
+            mode=status.split()[1] if status.startswith("fixture ") else "cloud" if status.startswith("direct") else "gateway"
+            cmd=[sys.executable,"-I",str(Path("clients/downloader.py").resolve()),
+                 str(Path("target/debug").resolve()),mode,*initial]
+            p=subprocess.run(cmd+bad,env=env,cwd=work,capture_output=True,stdin=subprocess.DEVNULL,timeout=10)
+            assert p.returncode==code==2 and not list(root.iterdir())
+            if "action='store_true'" not in contract:
+                assert (p.stdout,p.stderr)==(output.getvalue().encode(),errors.getvalue().encode()),alias
+            else:
+                assert not p.stdout and p.stderr==b"Invalid arguments\n"
             compare("options",alias+".error",(code,output.getvalue(),errors.getvalue(),[]),
                     (p.returncode,p.stdout,p.stderr,sorted(v.name for v in root.iterdir())))
     assert runs==173,runs
     print("PASS 173 malformed invocations across native clients and fixture adapters")
+    # Rejected operands must never appear in diagnostics. Check every
+    # switch and the three sensitive value flags before any process starts.
+    canary=os.urandom(24).hex()
+    for line in Path("docs/options.md").read_text().splitlines()[7:]:
+        key,aliases,contract,status=line.split(" | ")
+        if "action='store_true'" not in contract and key not in ("options_password","options_smtp_password"):
+            continue
+        for alias in aliases.split():
+            cmd=[sys.executable,"-I",str(Path("clients/downloader.py").resolve()),work,"gateway","-u","alice"]
+            p=subprocess.run(cmd+[alias+"="+canary],env=env,cwd=work,capture_output=True,stdin=subprocess.DEVNULL,timeout=10)
+            assert (p.returncode,p.stdout,p.stderr)==(2,b"",b"Invalid arguments\n")
+            assert not list(root.iterdir())

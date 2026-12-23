@@ -57,6 +57,7 @@ def oracle(flags):
     return code,out.getvalue(),err.getvalue(),seen
 
 
+gateway=[sys.executable,"-I","clients/downloader.py",str(Path(sys.argv[1]).resolve().parent),"gateway"]
 with net.run() as host:
     root=Path(host)
     original={x.name:x.read_bytes() for x in root.iterdir()}
@@ -79,7 +80,7 @@ with net.run() as host:
     covered=set()
     for i,flags in enumerate(cases+grid):
         net.calls.clear()
-        cmd=[sys.argv[1],"--allow-loopback","--session",str(root/"session"),"-u","alice",*flags]
+        cmd=[*gateway,"--allow-loopback","--session",str(root/"session"),"-u","alice",*flags]
         p=subprocess.run(cmd,input=net.probes(),text=True,capture_output=True,timeout=10)
         status,out,err,seen=oracle(flags)
         assert (status,out,err)==(p.returncode,p.stdout,p.stderr)==(0,out,""),(flags,status,out,err,seen)
@@ -109,7 +110,7 @@ with net.run() as host:
         def download(folder):
             return ["-d",str(root/folder),"--folder-structure","none","--skip-live-photos","--temp-suffix",".tmp"]
         net.calls.clear()
-        cmd=[sys.argv[1],"--allow-loopback","--session",str(root/"session"),"-u","alice",*download("rust")]
+        cmd=[*gateway,"--allow-loopback","--session",str(root/"session"),"-u","alice",*download("rust")]
         p=subprocess.run(cmd,input=net.probes(),text=True,capture_output=True,timeout=10)
         status,out,err,seen=oracle(download("reference"))
         assert (status,out,err)==(p.returncode,p.stdout,p.stderr)==(0,"","")
@@ -138,7 +139,7 @@ with net.run() as host:
             "skip":["-d",host,"--skip-videos","--skip-photos"]}.items():
         net.calls.clear()
         before={str(p.relative_to(root)):p.read_bytes() for p in root.rglob("*") if p.is_file()}
-        cmd=[sys.argv[1],"--allow-loopback","--session",str(root/"session"),"-u","alice",*flags]
+        cmd=[*gateway,"--allow-loopback","--session",str(root/"session"),"-u","alice",*flags]
         p=subprocess.run(cmd,input=net.probes(),text=True,capture_output=True,timeout=10)
         status,out,err,seen=oracle(flags)
         assert not net.calls and not seen
@@ -162,7 +163,7 @@ with net.run() as host:
     for key,options in extra.items():
         flags=["-d",host,"--folder-structure","none","--only-print-filenames",*options]
         net.calls.clear()
-        cmd=[sys.argv[1],"--allow-loopback","--session",str(root/"session"),"--username","alice",*flags]
+        cmd=[*gateway,"--allow-loopback","--session",str(root/"session"),"--username","alice",*flags]
         p=subprocess.run(cmd,input=net.probes(),text=True,capture_output=True,timeout=10)
         status,out,err,seen=oracle(flags)
         assert before=={str(p.relative_to(root)):p.read_bytes() for p in root.rglob("*") if p.is_file()}
@@ -171,7 +172,7 @@ with net.run() as host:
                 result(p.returncode,p.stdout,p.stderr,0))
     for flag in ("--version","-h","--help"):
         net.calls.clear()
-        p=subprocess.run([sys.argv[1],flag],stdin=subprocess.DEVNULL,text=True,capture_output=True,timeout=10)
+        p=subprocess.run([*gateway,flag],stdin=subprocess.DEVNULL,text=True,capture_output=True,timeout=10)
         status,out,err,seen=oracle([flag])
         assert not seen and not net.calls
         compare("options",flag+".success",(status,out,err,seen),(p.returncode,p.stdout,p.stderr,net.calls))
@@ -186,10 +187,18 @@ with net.run() as host:
             "duplicate-owner":["--auth-only","-u","alice","--auth-only"],
             "nested":["-d",host,"--only-print-filenames","-u","bob","-d",host+"/rust"]}.items():
         net.calls.clear()
-        cmd=[sys.argv[1],"--allow-loopback","--session",str(root/"session"),"-u","alice",*flags]
+        cmd=[*gateway,"--allow-loopback","--session",str(root/"session"),"-u","alice",*flags]
         p=subprocess.run(cmd,input=net.probes(),text=True,capture_output=True,timeout=10)
         status,out,err,seen=oracle(flags)
         assert before=={str(p.relative_to(root)):p.read_bytes() for p in root.rglob("*") if p.is_file()}
-        assert p.returncode==2 and not net.calls
+        effects=[]
+        if name=="repeat":
+            assert (p.returncode,p.stdout,p.stderr)==(status,out,err)==(0,"","")
+            assert len(net.calls)==1 and net.calls[0][1]=="Bearer "+net.secret
+            effects.append("alice")
+        else:
+            assert p.returncode==2 and not net.calls
+            if name in ("delete-list","adoption","profile"):
+                assert (p.returncode,p.stdout,p.stderr)==(status,out,err)
         compare("options","conflict."+name,(status,out.replace(host,"$DIR"),err,seen),
-                (p.returncode,p.stdout,p.stderr,net.calls))
+                (p.returncode,p.stdout,p.stderr,effects))

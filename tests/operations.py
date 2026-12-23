@@ -1,4 +1,5 @@
 """Stateful loopback service. The database survives individual CLI processes."""
+from pathlib import Path
 import base64
 import hashlib
 import json
@@ -291,8 +292,10 @@ def retention(download, select, root, port, owner, canary, content):
     assert execute(plan)["ids"]==[]
     fetch("thumb")
     def cli(*flags,code=0):
-        result=subprocess.run([sys.executable,"-I","clients/retention.py","--client",sys.argv[1],
-                              *cmd[1:5], "--directory",str(folder),*flags],
+        backend=["clients/retention.py","--client",sys.argv[1]]
+        if os.getenv("FL_OPTION_LOG"):
+            backend=["clients/downloader.py",str(Path(sys.argv[1]).resolve().parent),"retention"]
+        result=subprocess.run([sys.executable,"-I",*backend,*cmd[1:5], "--directory",str(folder),*flags],
                               capture_output=True,timeout=12,stdin=subprocess.DEVNULL)
         assert result.returncode==code and canary.encode() not in result.stdout+result.stderr,(flags,result.returncode)
         if code:

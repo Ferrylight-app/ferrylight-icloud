@@ -1,0 +1,97 @@
+"""One CLI for installed backends. Choose the transport explicitly before any user options."""
+from pathlib import Path
+import os
+import sys
+
+
+SWITCHES=set("""
+--auth-only --adp-web-access -l --list-albums --list-libraries --skip-videos
+--skip-screenshots --skip-live-photos --xmp-sidecar --xmp-sidecar-only --force-size
+--auto-delete --prune-orphans --prune-orphans-adopt-existing --set-exif-datetime
+--smtp-no-tls --delete-after-download --dry-run --keep-unicode-in-filenames
+--skip-photos --delete-list-allow-undated --ignore-indexing-state --help -h --version
+--use-os-locale --only-print-filenames --no-progress-bar --webui-api --mfa-no-auto-push
+--allow-loopback --resume --restore
+""".split())
+VALUES=set("""
+-d --directory --cookie-directory --size --live-photo-size --recent --until-found
+-a --album --library --live-photo-directory --screenshot-directory --video-directory
+--folder-structure --smtp-username --smtp-password --smtp-host --smtp-port
+--notification-email --notification-email-from --notification-script --keep-icloud-recent-days
+--live-photo-mov-filename-policy --align-raw --file-match-policy --skip-created-before
+--skip-created-after --delete-list --delete-list-max --exclude-filename --temp-suffix
+-u --username -p --password --log-level --threads-num --domain --watch-with-interval
+--password-provider --mfa-provider --webui-host --test-ca --session --timeout-ms
+--download --downloaded-name --asset-id --confirm-write
+""".split())
+LABEL={alias:"/".join(group) for group in [
+    ("-d","--directory"),("-a","--album"),("-u","--username"),("-p","--password"),
+    ("-l","--list-albums"),("--help","-h")] for alias in group}
+
+
+def validate(args):
+    options={}
+    cursor=iter(args)
+    for arg in cursor:
+        flag,sep,value=arg.partition("=")
+        if flag in SWITCHES:
+            if sep:
+                # The reference echoes the rejected value. It may be a secret.
+                raise ValueError()
+        elif flag in VALUES:
+            if not sep:
+                value=next(cursor,None)
+                if value is None or value.startswith("-") and value!="-" and not value[1:].isdigit():
+                    return "argument "+LABEL.get(flag,flag)+": expected one argument"
+            if flag in ("-p","--password","--smtp-password") and value!="-":
+                raise ValueError()
+        else:
+            raise ValueError()
+        options[flag]=value
+    interval=options.get("--watch-with-interval","0")
+    if "--delete-list" in options and interval.isdigit() and int(interval):
+        return "--delete-list cannot be used with --watch-with-interval (the list would run again every interval)"
+    if "--mfa-no-auto-push" in options and options.get("--mfa-provider")=="webui":
+        return ("--mfa-no-auto-push cannot be combined with --mfa-provider webui, "
+                "which always sends the prompt to your devices")
+    if "--prune-orphans-adopt-existing" in options and "--prune-orphans" not in options:
+        return ("--prune-orphans-adopt-existing requires --prune-orphans, --folder-structure none, "
+                "original photo/video sizes, live photos enabled, --align-raw as-is, "
+                "--file-match-policy name-size-dedup-with-suffix and --live-photo-mov-filename-policy suffix")
+    return None
+
+
+def main(args):
+    if args in (["--help"],["-h"]):
+        print("downloader.py BIN_DIRECTORY gateway|cloud|automation|retention|mirror [OPTIONS]")
+        print("Use a trusted absolute installation directory. See docs/options.md for supported combinations.")
+        return 0
+    if len(args)<3 or len(args)>1024:
+        raise ValueError()
+    directory,mode,*flags=args
+    root=Path(directory)
+    if not root.is_absolute() or mode not in ("gateway","cloud","automation","retention","mirror"):
+        raise ValueError()
+    reason=validate(flags)
+    if reason:
+        print(reason)
+        return 2
+    cloud=str(root/"ferrylight-cloud")
+    if mode=="gateway":
+        cmd=[str(root/"ferrylight-fetch")]
+    elif mode=="cloud":
+        cmd=[cloud]
+    else:
+        script=Path(__file__).resolve().with_name(mode+".py")
+        cmd=[sys.executable,"-I",str(script)]
+        if mode!="mirror":
+            cmd.extend(["--client",cloud])
+    os.execv(cmd[0],[*cmd,*flags])
+
+
+if __name__=="__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except (OSError,ValueError):
+        print("Invalid arguments",file=sys.stderr)
+        sys.exit(2)
