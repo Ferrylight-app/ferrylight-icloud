@@ -80,3 +80,4 @@ The following checks exercise normalized input only. These groups remain pending
 * people uses tests/collections.rs for visible, preclassified person, pet and memory groups.
   Face crop retrieval and service-provided covers remain pending.
 * account uses tests/account.rs for normalized usage, scope checks, participant IDs, quota and overflow.
+* album_writes uses tests/mutation.rs for detached edits. No remote write adapter is present.

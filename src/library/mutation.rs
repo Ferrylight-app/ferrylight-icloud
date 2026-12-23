@@ -125,3 +125,81 @@ impl Catalog {
         Ok(true)
     }
 }
+
+/// Changes to one user collection in a detached catalog.
+#[derive(Clone, Copy)]
+pub enum AlbumEdit<'a> {
+    Folder(&'a str),
+    Create(&'a str, Option<&'a str>),
+    Rename(&'a str),
+    Add(&'a [&'a str]),
+    Remove(&'a [&'a str]),
+    Delete,
+}
+
+impl Catalog {
+    /// Stage a local album change and validate all references through the normal delta path.
+    pub fn edit_album(
+        &mut self,
+        account: &str,
+        base: &str,
+        token: &str,
+        id: &str,
+        edit: AlbumEdit<'_>,
+    ) -> Result<(), Error> {
+        if self.account != account {
+            return Err(Error::Scope);
+        }
+        if self.token() != Some(base) {
+            return Err(Error::Stale);
+        }
+        let current = self.albums.get(id);
+        let row = match edit {
+            AlbumEdit::Create(..) | AlbumEdit::Folder(_) if current.is_some() => {
+                return Err(Error::Conflict)
+            }
+            AlbumEdit::Create(name, parent) => {
+                json!({"id":id,"kind":"album","name":name,"parent":parent,"members":[]})
+            }
+            AlbumEdit::Folder(name) => json!({"id":id,"kind":"folder","name":name}),
+            _ if current.is_none() => return Err(Error::Missing),
+            AlbumEdit::Delete => json!({"id":id,"deleted":true}),
+            _ => {
+                let mut album = current.ok_or(Error::Missing)?.clone();
+                match edit {
+                    AlbumEdit::Rename(name) => album.name = name.into(),
+                    AlbumEdit::Add(ids) | AlbumEdit::Remove(ids) => {
+                        let members = album.members.as_mut().ok_or(Error::Conflict)?;
+                        if ids.is_empty() || ids.len() > 100 {
+                            return Err(Error::Limit);
+                        }
+                        if matches!(edit, AlbumEdit::Add(_)) {
+                            members.extend(ids.iter().map(|s| s.to_string()));
+                        } else {
+                            let remove: HashSet<_> = ids.iter().copied().collect();
+                            if remove.len() != ids.len() {
+                                return Err(Error::Conflict);
+                            }
+                            let count = members.len();
+                            members.retain(|member| !remove.contains(member.as_str()));
+                            if count - members.len() != ids.len() {
+                                return Err(Error::Missing);
+                            }
+                        }
+                    }
+                    _ => return Err(Error::Invalid),
+                }
+                let kind = if album.members.is_some() {
+                    "album"
+                } else {
+                    "folder"
+                };
+                let mut value = json!(album);
+                value["kind"] = json!(kind);
+                value
+            }
+        };
+        let page = json!({"status":200,"zone":self.zone,"base":base,"token":token,"changes":[],"albums":[row]});
+        self.refresh(account, &[page], || false)
+    }
+}

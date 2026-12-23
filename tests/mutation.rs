@@ -121,3 +121,37 @@ fn retention_only_plans_complete_old_items() {
     );
     assert_eq!(c.ids().count(), 2);
 }
+
+#[test]
+fn album_edit_conflicts_leave_members_and_token_unchanged() {
+    use ferrylight_icloud::mutation::AlbumEdit::*;
+    let mut c = catalog();
+    c.edit_album("one", "t1", "t2", "year", Folder("2026"))
+        .unwrap();
+    c.edit_album("one", "t2", "t3", "trip", Create("Trip", Some("year")))
+        .unwrap();
+    c.edit_album("one", "t3", "t4", "trip", Add(&["b", "a"]))
+        .unwrap();
+    assert_eq!(
+        c.edit_album("one", "t4", "t5", "trip", Add(&["b"])),
+        Err(Error::Conflict)
+    );
+    assert_eq!(
+        c.edit_album("one", "t4", "t5", "year", Delete),
+        Err(Error::Missing)
+    );
+    assert_eq!(
+        c.edit_album("one", "t4", "t5", "trip", Remove(&["b", "unknown"])),
+        Err(Error::Missing)
+    );
+    assert_eq!(c.members("trip").unwrap(), ["b", "a"]);
+    c.edit_album("one", "t4", "t5", "trip", Remove(&["b"]))
+        .unwrap();
+    c.edit_album("one", "t5", "t6", "trip", Rename("Edited"))
+        .unwrap();
+    assert_eq!(c.members("trip").unwrap(), ["a"]);
+    c.edit_album("one", "t6", "t7", "trip", Delete).unwrap();
+    c.edit_album("one", "t7", "t8", "year", Delete).unwrap();
+    assert_eq!(c.albums().count(), 0);
+    assert_eq!(c.ids().count(), 2);
+}

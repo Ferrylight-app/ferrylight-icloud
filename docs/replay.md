@@ -110,3 +110,7 @@ The tool consumes existing classifications. It performs no face detection or net
 Use an opaque local scope for owner. The summary contains only counts in bytes.
 Excess usage yields zero available bytes. The library can check an original and optional companion
 against the snapshot with checked arithmetic. The service remains authoritative for actual reservations.
+
+Use `Catalog::edit_album` on a detached catalog to create a folder or album, rename, add or remove
+up to 100 members, or delete an empty folder or any user album. Operations require an exact account
+and token. Deleting a collection preserves all media. Tests in tests/mutation.rs show rejected batches.
