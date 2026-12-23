@@ -1,10 +1,11 @@
 # Ferrylight iCloud
 
-An offline Rust library and CLI for normalized photo records.
+A Rust library and CLI for normalized photo records.
 Use [library replay](docs/replay.md) for change tokens, media variants, metadata, scoped album edits
 and verified exports. Use [MCP over stdio](docs/mcp.md) for read-only projection of a single page.
 The replay CLI writes only to an explicit private destination. No command reads files from paths embedded in input.
-There is no sign-in, session storage, network transport or access to a photo library.
+The separate [gateway client](docs/network.md) reads libraries and downloads verified media with a host-provisioned session.
+It requires a compatible gateway. Direct Apple sign-in and iCloud service adapters are unavailable.
 This unofficial experiment is independent of Apple.
 
 ## Try it
@@ -70,7 +71,7 @@ Unknown properties are ignored. Duplicate object keys resolve to the last value.
 Only send data you intend to return to the caller, including IDs, zone and continuation markers.
 
 This preview implements a subset of the [release contract](docs/contract.md).
-Authentication and transfers to or from a live service are unavailable.
+Only the gateway client has network access.
 No release is approved while any acceptance evidence is missing.
 
 ## Incremental consumption of an initial listing
@@ -99,4 +100,4 @@ The MCP server exposes neither replay nor filesystem operations.
 The Rust `upload::send` API accepts a caller-provided transport and one or two in-memory byte slices.
 [The mock transport](tests/upload.rs) illustrates the reservation, resume, commit and reconciliation contract.
 A production transport must bind the reservation to the account, zone and ordered content evidence,
-authenticate the destination and verify all received bytes before committing. No network adapter is included.
+authenticate the destination and verify all received bytes before committing. No upload network adapter is included.

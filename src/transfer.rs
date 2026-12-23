@@ -80,7 +80,7 @@ pub fn resume(
     Err(Error::Limit)
 }
 
-fn safe(name: &str) -> bool {
+pub fn safe(name: &str) -> bool {
     let stem = name
         .split('.')
         .next()

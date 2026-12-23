@@ -1,0 +1,126 @@
+# Read a host-provisioned gateway
+
+This experimental client reads a normalized HTTP API. The host supplies the gateway, credentials and account mapping.
+An Apple service URL, iCloud cookie or Apple password cannot be used with this API. There is no direct Apple
+authentication, challenge, CloudKit adapter, remote logout, upload or delete operation. MCP cannot invoke this client.
+
+## Run locally
+
+Use Linux with Rust 1.91.1, Python 3.12 and a patched system curl at /usr/bin/curl (tested with 8.5.0).
+The smoke test creates a short-lived session and local server, launches the CLI repeatedly and checks the files.
+
+~~~sh
+cargo build --locked
+python3 tests/network.py target/debug/ferrylight-fetch
+cargo test --locked --test client
+~~~
+
+For an existing gateway, use its host-provided session in a stable private directory. The CLI requires a regular file
+of at most 4096 bytes with no group or world permissions and a single hard link. It obtains an exclusive advisory
+lock. Keep it separate from downloads. The file adapter holds plaintext and is for development. Use a private,
+dedicated account and library directory with trusted ancestors. Keep the host store and directory stable during use.
+The CLI reads the JSON file below. This example is for a synthetic local server only. Replace the port and expiry.
+
+~~~json
+{"owner":"alice","origin":"http://127.0.0.1:8080","token":"synthetic-session-only","expires":1900000000}
+~~~
+
+~~~sh
+bin=target/debug/ferrylight-fetch
+"$bin" --allow-loopback --session ./private/session -u alice --list-libraries
+"$bin" --allow-loopback --session ./private/session -u alice --list-albums
+"$bin" --allow-loopback --session ./private/session -u alice -d ./private/photos --recent 5 --dry-run
+"$bin" --allow-loopback --session ./private/session -u alice -d ./private/photos --recent 5
+"$bin" --allow-loopback --session ./private/session -u alice --logout
+~~~
+
+Never send real credentials to loopback. This explicit mode accepts only literal 127.0.0.1 ports 1024–65535.
+Otherwise the host must supply an HTTPS origin with a DNS name only and a separate address field containing the
+trusted public IPv4 address. The system curl resolves that name to the supplied address and verifies the certificate
+against system roots. Only port 443 is supported. HTTPS has no live acceptance evidence. The gateway must authenticate
+every private request and scope all data to the session owner.
+
+## Session ownership
+
+Implement [Store](../src/client.rs) with a host vault that leases one authenticated session for one unique account.
+Use a distinct owner key for every account and origin. A token contains 16–2048 ASCII letters, digits or ._~-+/=.
+Expiry is Unix time in seconds. Client::open checks the binding. Client::check detects local expiry, cancellation and
+the client deadline. Local expiry and authenticated responses 401 or 421 invalidate the handle and call Store::clear.
+Logout also clears the host entry. If removal fails, discard the handle and resolve the vault error before reopening.
+The host owns renewal and revocation. Drop the client and any catalogs before reprovisioning. The CLI removes the
+leased session file on invalidation. It never writes a replacement or logs its contents. Clone Cancellation before
+opening the client and call cancel from another thread to interrupt a request without clearing the session.
+See [host and cancellation tests](../tests/client.rs).
+
+## Wire contract
+
+* GET /libraries returns an object with owner and libraries, each containing zone and indexed as in [replay](replay.md).
+* GET /pages?zone=Z returns a normalized replay page with an extra owner field. Subsequent requests append
+  &cursor=C. Client::refresh appends &base=T before the cursor for the last committed token. Query values are
+  percent-encoded. The terminal response sets token. A failed transaction preserves the previous catalog.
+* GET /media?zone=Z&id=I&size=V carries a Range beginning at byte zero or the last completed chunk.
+  Return 206 with an exact Content-Range and total, or 200 with the entire object. A restart from zero is allowed
+  once. A failed connection retries the same range. One same-origin redirect to /public/KEY is permitted for media.
+  KEY contains 1–256 ASCII letters, digits, underscores or hyphens. The new request carries no Authorization header.
+  Absolute destinations, additional redirects and redirects on metadata requests fail.
+* Each private GET sends a Bearer token through curl configuration on stdin. The child environment is empty.
+  Redirects, proxies, cookie jars and user curl configuration are disabled in curl. HTTP/1.x and identity encoding only.
+  The client accepts at most 16 KiB of headers, 1 MiB per JSON response, 8 MiB of normalized pages per refresh,
+  1024 pages, 16 MiB per resource, 64 chunks, 4096 attempts per client and a five-minute client lifetime.
+  Default per-attempt timeout is 5000 ms, configurable from 50 through 30000 with --timeout-ms.
+  GET retries selected connection failures, 429 and 5xx up to three total attempts with 25 and 50 ms delays.
+  Redirects count toward the same budget. This preview does not implement Retry-After.
+
+## Interrupted downloads
+
+Pass --resume on both invocations to save the first successful ranges when a retriable failure exhausts the budget.
+The private destination reserves ferrylight-<digest>.part for these checkpoints. The digest covers origin, owner, zone,
+asset ID, rendition, length and manifest digest. Each checkpoint contains a 32-byte SHA-256 followed by the partial
+bytes. The prefix detects accidental corruption. A complete file must still match the authenticated manifest.
+The next invocation continues at the cached offset. It only removes a loaded checkpoint after verified publication.
+A further interruption retains the older checkpoint. Corrupt checkpoints require manual inspection. Concurrent writers,
+crash durability, automatic cleanup after logout and restart while a chunk is in flight are outside this preview.
+
+## CLI behavior
+
+Use --help for the supported flags. Status 0 indicates success, 1 a runtime failure, 2 invalid arguments.
+Diagnostics are fixed categories. Use an opaque owner alias for -u or --username. ASCII letters are lowercased.
+--auth-only checks gateway access through discovery. Libraries print one name per line. Album titles follow an Albums header.
+Choose --library (default PrimarySync) and optionally repeated -a or --album titles. Ambiguous names fail.
+Album selection preserves membership order and removes duplicates. Otherwise visible records are sorted by descending
+assetDate with undated items last. --recent limits this sequence before media filtering.
+--skip-photos and --skip-videos are exclusive. --size accepts original, alternative, medium, thumb and adjusted.
+Repeat for multiple versions. Missing sizes fall back to original unless --force-size requests skipping that rendition. Missing originals and
+skipped forced sizes print Missing and continue. A successful command can therefore have skipped files.
+An available Live companion is included unless --skip-live-photos is supplied. --live-photo-size defaults to original.
+--dry-run plans without writing. --only-print-filenames checks existing files and prints missing paths without writing.
+--ignore-indexing-state explicitly allows incomplete discovery. --threads-num accepts an integer and always uses one worker. --no-progress-bar
+is accepted since there is no progress display. The CLI uses flat safe ID.version filenames. It verifies existing files
+by length and SHA-256, skips matches and refuses conflicts. --until-found stops after N consecutive complete items
+when N is positive. Successful files remain if a later item fails. There is no cross-file atomic commit.
+The output layout, fallback semantics, unsupported flags, authentication and multiple-user behavior differ from icloudpd.
+See [local evidence](contract.md) and [the target inventory](options.md).
+
+## Reference comparison
+
+Use an isolated Python environment and the upstream checkout at 7c6eb78437be996e15adb8716e23d187387dc518.
+Install the test dependencies from tests/reference.lock. Set PYTHONPATH to that checkout's src directory.
+The CLI comparison replaces the upstream engine before invoking its parser. It checks status codes only.
+The Linux benchmark compares JSON projection with an adapter using PhotoAsset.versions on the same template.
+Run from the root with the default Cargo target directory.
+
+~~~sh
+python3 -B tests/cli_reference.py target/debug/ferrylight-fetch
+python3 tests/reference.py target/debug/ferrylight-replay
+CARGO_PROFILE_RELEASE_OPT_LEVEL=s cargo build --locked --release --example measure
+python3 tests/performance.py > target/baseline.json
+~~~
+
+Record the baseline before changing code. Rebuild and run twice more on the same isolated host and toolchain,
+saving target/candidate.json and target/repeat.json. Compare with
+`python3 tests/performance.py target/baseline.json target/candidate.json target/repeat.json`.
+Each batch alternates five fresh process pairs. Each process warms up on 100 pages and measures 1000 pages of 128 assets.
+The full ordered JSON output digest must match across processes. Digest computation is outside timing.
+Reports include per-process p50/p95/p99 in ns, pages per second and peak resident memory in KiB.
+The check rejects a median regression over 10% in both runs. The shared-host smoke test cannot qualify a release budget.
+This measures parser projection only. TLS, storage, FFI and device timings require separate evidence.

@@ -1,7 +1,7 @@
-//! Offline projection and replay of normalized photo records.
-//! No network client or credential store. Only transfer::publish writes to a caller-selected directory.
+//! Photo projection, offline replay and optional host-authorized gateway access.
 pub mod albums;
 pub mod cleanup;
+pub mod client;
 pub mod library;
 pub mod session;
 pub use library::mutation;

@@ -25,3 +25,4 @@ echo '{"status":200,"zone":"mine","records":[]}' | "$bin/ferrylight-page" | grep
 if echo '{' | "$bin/ferrylight-page"; then exit 1; fi
 "$bin/ferrylight-replay" --library SharedSync-test --id a --directory "$temp" --name sample.bin < fixtures/library.json
 printf abc | cmp - "$temp/sample.bin"
+python3 tests/network.py "$bin/ferrylight-fetch"

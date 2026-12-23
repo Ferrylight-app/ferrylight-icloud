@@ -1,0 +1,198 @@
+"""Real sockets and subprocesses. No external service or credentials."""
+import contextlib
+import hashlib
+import json
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+secret = "SYNTHETIC-PRIVATE-SESSION"
+blob = bytes(range(256)) * 65
+calls = []
+mode = "ok"
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def send(self, code, body=b"", **headers):
+        if isinstance(body, dict):
+            body = json.dumps(dict(owner="alice", **body)).encode()
+        self.send_response(code)
+        for key, value in headers.items():
+            self.send_header(key.replace("_", "-"), value)
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except OSError:
+            pass
+
+    def do_GET(self):
+        token = self.headers.get("Authorization")
+        calls.append((self.path, token, self.headers.get("Range")))
+        if mode == "timeout":
+            time.sleep(0.6)
+            return
+        if mode == "expire":
+            return self.send(421, secret.encode())
+        if mode == "busy" or (mode == "retry" and len(calls) == 1):
+            return self.send(503, secret.encode())
+        if mode == "big":
+            return self.send(200, b"x" * 1100000)
+        if mode == "reflection":
+            return self.send(200, {"libraries": [{"zone": secret, "indexed": True}]})
+        if mode == "wrong":
+            return self.send(200, b'{"owner":"bob","libraries":[]}')
+        if self.path == "/libraries":
+            return self.send(200, {"libraries": [{"zone": "PrimarySync", "indexed": mode != "indexing"}]})
+        if self.path.startswith("/pages?zone=PrimarySync"):
+            more = self.path.endswith("&cursor=second")
+            item = dict(id="asset", kind="image", asset={"assetDate": {"value": 500}},
+                        master={"resOriginalRes": {"value": dict(size=len(blob), sha256=hashlib.sha256(blob).hexdigest())}})
+            page = dict(zone="PrimarySync", status=200, changes=[] if more else [item])
+            if mode == "live" and not more:
+                item["master"]["resOriginalVidComplRes"] = item["master"]["resOriginalRes"]
+                page["albums"] = [dict(id="album", kind="album", name="Trip", members=["asset"])]
+            if more:
+                page.update(cursor="second", token="t1")
+            else:
+                page.update(next="second")
+            return self.send(200, page)
+        if self.path.startswith("/media?"):
+            if mode == "unsafe":
+                return self.send(302, Location=f"http://127.0.0.1:{server.server_port}/steal")
+            if mode == "redirect":
+                return self.send(307, Location="/public/data")
+            if mode == "cut" and sum(p.startswith("/media?") for p, *_ in calls) == 1:
+                return self.send(200, blob[:5], Content_Length=str(len(blob)))
+            start = int(self.headers["Range"][6:-1])
+            if mode == "interrupt" and start:
+                return self.send(503)
+            end = min(len(blob), start + 9000)
+            value = f"bytes {start}-{end-1}/{len(blob)}"
+            if mode == "range":
+                value = "bytes 5-9/10"
+            body = b"x" * (end-start) if mode == "bad" else blob[start:end]
+            return self.send(206, body, Content_Range=value)
+        if self.path == "/public/data":
+            return self.send(200, blob)
+        self.send(403)
+
+
+@contextlib.contextmanager
+def run(exercise=False):
+    global server, mode
+    mode = "ok"
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        try:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                session = root / "session"
+                target = root / "asset.original"
+
+                def provision(ttl=600):
+                    session.write_text(json.dumps(dict(owner="alice", origin=f"http://127.0.0.1:{server.server_port}",
+                                                       token=secret, expires=int(time.time()) + ttl)))
+                    session.chmod(0o600)
+
+                def cli(*args, user="alice", code=0):
+                    calls.clear()
+                    cmd = [sys.argv[1], "--session", str(session), "-u", user, "--allow-loopback", *args]
+                    result = subprocess.run(cmd, capture_output=True, text=True, timeout=6)
+                    assert secret not in result.stderr + result.stdout
+                    assert result.returncode == code, (mode, code, result.returncode, result.stderr)
+                    assert all(t == (None if p.startswith("/public/") else "Bearer " + secret) for p,t,_ in calls)
+                    return result.stdout
+
+                provision()
+                if not exercise:
+                    yield tmp
+                    return
+                args = ["-d", tmp]
+                mode = "indexing"
+                cli(*args, code=1)
+                cli(*args, "--ignore-indexing-state", "--dry-run")
+                mode = "live"
+                assert cli("-l") == "Albums:\nTrip\n"
+                assert cli(*args, "-a", "Trip", "--album", "Trip", "--only-print-filenames").splitlines() == [
+                    str(target), str(root / "asset.live-original")]
+                assert not cli(*args, "--skip-photos", "--only-print-filenames")
+                assert not cli(*args, "--recent", "0", "--only-print-filenames")
+                assert not cli(*args, "--size", "thumb", "--force-size", "--skip-live-photos", "--only-print-filenames")
+                assert cli(*args, "--size=thumb", "--size", "ORIGINAL", "--skip-live-photos",
+                           "--only-print-filenames") == str(target) + "\n"
+                assert not target.exists()
+                mode = "ok"
+                assert cli("--list-libraries") == "PrimarySync\n"
+                assert cli("-l") == "Albums:\n\n"
+                cli(*args, "--dry-run")
+                assert not target.exists() and len(calls) == 3
+                cli(*args)
+                assert target.read_bytes() == blob and [r for p,t,r in calls if r] == ["bytes=0-", "bytes=9000-"]
+                cli(*args)
+                assert len(calls) == 3
+                assert not cli(*args, "--only-print-filenames")
+                target.write_bytes(b"occupied")
+                cli(*args, code=1)
+                assert target.read_bytes() == b"occupied"
+                target.unlink()
+                mode = "interrupt"
+                cli(*args, "--resume", code=1)
+                saved, = root.glob("ferrylight-*.part")
+                assert not target.exists() and saved.read_bytes().endswith(blob[:9000])
+                mode = "ok"
+                cli(*args, "--resume")
+                assert [r for p,t,r in calls if r] == ["bytes=9000-"]
+                assert target.read_bytes() == blob and not saved.exists()
+                target.unlink()
+                saved.symlink_to(session)
+                cli(*args, "--resume", code=1)
+                assert session.exists() and not target.exists()
+                saved.unlink()
+                saved.write_bytes(b"corrupt")
+                cli(*args, "--resume", code=1)
+                assert not target.exists() and saved.read_bytes() == b"corrupt"
+                saved.unlink()
+                for mode in ("redirect", "cut", "retry"):
+                    cli(*args)
+                    assert target.read_bytes() == blob
+                    target.unlink()
+                for mode in ("bad", "range", "unsafe", "big", "wrong", "busy", "timeout"):
+                    cli(*args, "--timeout-ms", "150" if mode == "timeout" else "2000", code=1)
+                    assert not target.exists() and all(p != "/steal" for p, *_ in calls)
+                    if mode == "busy":
+                        assert len(calls) == 3
+                mode = "ok"
+                cli(*args, user="bob", code=1)
+                assert not calls and session.exists()
+                cli(*args, "--size", "unknown", code=2)
+                assert not calls
+                mode = "reflection"
+                cli("--list-libraries", code=1)
+                mode = "ok"
+                session.chmod(0o644)
+                cli("--auth-only", code=1)
+                assert not calls
+                session.chmod(0o600)
+                mode = "expire"
+                cli("--auth-only", code=1)
+                assert not session.exists()
+                provision(-1)
+                cli("--auth-only", code=1)
+                assert not calls and not session.exists()
+                provision()
+                cli("--logout")
+                assert not calls and not session.exists()
+                yield tmp
+        finally:
+            server.shutdown()
+
+if __name__ == "__main__":
+    with run(True):
+        print("PASS network CLI, restart, ranges, integrity, isolation, redaction, expiry, logout and limits")

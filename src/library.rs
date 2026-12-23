@@ -44,8 +44,8 @@ pub(crate) fn status(code: u64) -> Result<(), Error> {
 
 /// Account-scoped snapshot of one zone. Do not retain it after logout.
 pub struct Catalog {
-    account: String,
-    zone: String,
+    pub(crate) account: String,
+    pub(crate) zone: String,
     token: Option<String>,
     items: BTreeMap<String, Value>,
     albums: Albums,
