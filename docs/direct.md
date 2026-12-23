@@ -52,7 +52,8 @@ cannot tell synthetic secrets from real ones.
   without names. Add --shared SharedSync-ID OWNER_RECORD to count unique
   user identities from the zone-wide share. Use synthetic identifiers.
 * logout removes the local profile first and attempts revocation.
-  It probes validate with the original cookie and reports only rejection
+  It requires explicit success, then probes validate with the original cookie
+  and reports only rejection
   of that cookie on 401. A live cookie after HTTP 200, transport failure
   or ambiguous result gives revocation-uncertain. This cannot establish
   revocation of any other token. local-logout clears storage with no network
@@ -90,9 +91,16 @@ cannot tell synthetic secrets from real ones.
   cannot guarantee atomicity across a power loss. Clear stale private
   partials manually if abandoning the operation.
 * upload PrimarySync JOB_UUID INPUT SHA256 sends one JPEG, MOV or MP4 up
-  to 16 MiB. Use a regular private basename. It reserves via createUploadUrl,
+  to a 16 GiB input bound. Use an exclusively controlled regular file. It
+  validates before and after transmission, reserves via createUploadUrl,
   posts raw bytes without cookies, registers the receipt via putAsset and
-  rereads the linked master and asset. A repeated completed job verifies
+  rereads the linked master and asset. A transport I/O failure before
+  registration allows one automatic restart from byte zero with a fresh
+  reservation. The protected queue retains the UUID, name, digest and
+  phase across restarts. Rerun the same command after a process exit.
+  The synthetic tests cover a JPEG and a 17 MiB MP4-shaped byte stream,
+  including a disconnect after 32768 bytes. The per-request timeout is
+  12 seconds. No 2 GiB completion claim is made. A completed job verifies
   instead of registering again. Pending jobs block automatic re-registration
   after a lost response. No resumable upstream write or Live pair creation
   protocol has been verified. Upload and download are separate contracts.

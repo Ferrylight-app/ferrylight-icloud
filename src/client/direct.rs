@@ -211,7 +211,14 @@ impl<'a> Direct<'a> {
         };
         let mut b = self
             .request(method, host, &format!("{prefix}{path}"))
-            .header("Content-Type", "application/json")
+            .header(
+                "Content-Type",
+                if stage == "revocation-uncertain" {
+                    "text/plain;charset=UTF-8"
+                } else {
+                    "application/json"
+                },
+            )
             .header("Accept", "application/json")
             .header("Origin", HOME)
             .header("Referer", format!("{HOME}/"))
@@ -417,12 +424,12 @@ impl<'a> Direct<'a> {
                     let (_, v) = self.call(
                         "revocation-uncertain",
                         SETUP,
-                        "/logout",
+                        &format!("/logout?dsid={}", self.owner),
                         "POST",
                         json!({"trustBrowser":false,"allBrowsers":false}),
                         &[200, 204],
                     )?;
-                    check(v.get("success").is_none() || v["success"] == true)?;
+                    check(v["success"] == true)?;
                     // Test the *original* credential independently, even if logout rotated it.
                     let req = self
                         .request("POST", SETUP, "/setup/ws/1/validate")
@@ -466,6 +473,59 @@ impl<'a> Direct<'a> {
             1
         } else {
             0
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    struct Locked {
+        clears: Cell<u8>,
+        cancel: bool,
+    }
+
+    impl Host for Locked {
+        fn load(&self) -> Result<Option<String>> {
+            Ok(Some(
+                json!({"owner":"42","binding":hash("icloud:probe")}).to_string(),
+            ))
+        }
+        fn store(&self, _: &str) -> Result<()> {
+            panic!("no session write expected")
+        }
+        fn clear(&self) -> Result<()> {
+            self.clears.set(self.clears.get() + 1);
+            // Simulate a backend that reports success without deleting.
+            Ok(())
+        }
+        fn cancelled(&self) -> bool {
+            self.cancel
+        }
+    }
+
+    #[test]
+    fn cancellation_and_failed_erasure_never_confirm_logout() {
+        for cancel in [true, false] {
+            let host = Locked {
+                clears: Cell::new(0),
+                cancel,
+            };
+            let mut outcome = V::Null;
+            let status = Direct::new(&host, "probe", None).unwrap().execute(
+                &["local-logout".into()],
+                &mut |_| panic!("unexpected prompt"),
+                &mut |raw| {
+                    outcome = serde_json::from_str(raw).unwrap();
+                    true
+                },
+            );
+            assert_eq!(status, if cancel { 130 } else { 1 });
+            assert_eq!(host.clears.get(), u8::from(!cancel));
+            assert_eq!(outcome["ok"], false);
+            assert!(outcome.get("localCleared").is_none());
         }
     }
 }

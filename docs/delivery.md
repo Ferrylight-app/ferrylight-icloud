@@ -25,7 +25,7 @@ the entire mobile and automation contract. No production service was contacted.
 | variants | Selected normalized variants and paired resources | All upstream fallback combinations |
 | metadata | Selected sidecars and metadata projection | Complete metadata round trip |
 | download | Real pinned transfer, SHA-256, range restart | Production CDN shapes and redirects |
-| upload | Gateway chunk transfer, duplicate detection and reconciliation | Single direct file tested, large files, upstream resume and Live registration open |
+| upload | Gateway chunk transfer, duplicate detection and reconciliation | Direct streaming restart tested. Large video timing, quota, unknown commits and Live registration open |
 | dedup | Gateway manifest identity and local ownership checks | Cross-provider identity reconciliation |
 | mutations | Gateway delta and direct conditional favorite readback | Direct delta confirmation and restore tested, trash and hard deletion open |
 | retention | Offline planning and disposable protocol | Product deletion approvals and remote confirmation |
@@ -72,7 +72,7 @@ account, delta, mutation and restore_deleted. Ferrylight direct logout
 requires local removal, including a restart with no credential and zero
 outbound requests. Remote rejection of the old cookie is tested separately,
 including a successful HTTP response with an unchanged session. The gateway
-still requires revocation and byte resume. Direct transfer checks a full
+still requires revocation and byte resume. Direct upload retries from zero before registration. Direct download checks a full
 restart on a complete response and exact range continuation on partial
 responses. Partial upload, catalog and rename coverage remains open.
 The 35 regression groups above and the delivery keys have different scopes.

@@ -43,7 +43,7 @@ impl SecretService {
         unsafe {
             let handle = libc::dlopen(
                 c"libsecret-1.so.0".as_ptr(),
-                libc::RTLD_NOW | libc::RTLD_LOCAL,
+                libc::RTLD_NOW | libc::RTLD_LOCAL | libc::RTLD_NODELETE,
             );
             if handle.is_null() {
                 return Err(Failure);

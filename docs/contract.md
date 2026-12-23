@@ -8,7 +8,11 @@ installed-client observations from [a fresh HTTPS provider](../tests/delivery.py
 It checks the package hash, process outcomes, endpoint order, resume offsets,
 source and received bytes, album membership, change revision and revocation.
 [Gateway operations](gateway-account.md) cannot supply evidence for direct Apple
-operations. The latter lack an installed end-to-end account and write path.
+operations. The [direct client](direct.md) has a separate synthetic account,
+readback and conditional write exercise. Its local-only logout must leave the
+profile unusable without sending a request. Remote revocation remains a
+gateway requirement. Direct upload restarts from zero before registration,
+while the gateway must also prove byte-offset continuation.
 Full installed mobile, options and automation coverage also remains outstanding.
 A failed or skipped delivery job blocks release even with all 532 comparisons.
 Adding a capability requires an installed exercise and a validator for its

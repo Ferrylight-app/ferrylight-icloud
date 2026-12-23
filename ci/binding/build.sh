@@ -87,5 +87,6 @@ done
 adb reverse --remove "tcp:$port"
 touch done
 wait "$peer"
+echo "PASS Android direct HTTPS and Keystore restart with UniFFI"
 trap - EXIT
 echo 'PASS Android Kotlin and direct UniFFI on x86_64 with default-off and fallback'

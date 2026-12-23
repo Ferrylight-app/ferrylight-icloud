@@ -88,6 +88,15 @@ class Peer(BaseHTTPRequestHandler):
         global token, cookie, trust, flow, verifier, trusted, favorite, restored
         host = self.headers["Host"]
         path = self.path.split("?")[0]
+        if host==cdn and self.command=="POST" and mode=="interrupted-upload" and not interrupted:
+            assert self.path=="/upload?sig="+flow and not self.headers.get("Cookie")
+            assert int(self.headers["Content-Length"])==len(jpeg)
+            prefix=self.rfile.read(32768)
+            assert prefix==jpeg[:32768]
+            interrupted.append([case,len(prefix),sha(prefix)])
+            events.append([case,"POST",cdn,path,None])
+            self.close_connection=True
+            return
         body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
         confidential(body+bytes(self.headers))
         assert password.encode() not in body
@@ -173,7 +182,7 @@ class Peer(BaseHTTPRequestHandler):
                 return self.send(200,{"uploadUrls":{new:"https://"+cdn+"/upload?sig="+flow}})
             assert path.endswith("/putAsset") and data["importGroup"]==new and not committed
             file, = data["files"]
-            assert file["fileName"]=="new.jpg" and file["singleFileUploadRequest"]["receipt"]==flow
+            assert file["fileName"]==source_name and file["singleFileUploadRequest"]["receipt"]==flow
             committed.update({master:entry(master,"CPLMaster",resOriginalRes={"size":len(jpeg)}),
                               asset:entry(asset,"CPLAsset",masterRef={"recordName":master})})
             return self.send(200,[dict(cplMaster=master,cplAsset=asset,response={"status":200})])
@@ -235,7 +244,7 @@ class Peer(BaseHTTPRequestHandler):
                 row=entry(album,"CPLAlbum",albumType=0,albumNameEnc=base64.b64encode(album_state["name"].encode()).decode())
                 row["recordChangeTag"]=album_state["tag"]
                 return self.send(200,dict(records=[row]))
-            if mode=="upload":
+            if mode in ("upload","interrupted-upload"):
                 assert path.endswith("/lookup") and [r["recordName"] for r in data["records"]]==[master,asset]
                 return self.send(200,{"records":list(committed.values())})
             if path.endswith("/modify"):
@@ -300,14 +309,21 @@ class Peer(BaseHTTPRequestHandler):
                 return self.send(401)
             assert good
             if path.endswith("/logout"):
+                assert self.path.endswith("?dsid="+owner) and self.headers["Content-Type"]=="text/plain;charset=UTF-8"
                 assert data == {"trustBrowser":False,"allBrowsers":False}
                 if mode == "timeout":
                     return self.send(503)
+                if mode=="explicit-no":
+                    return self.send(200,dict(success=False))
+                if mode=="empty-204":
+                    return self.send(204,b"")
+                if mode=="lying":
+                    return self.send(200,dict(success=True))
                 if mode=="no-op":
                     return self.send(200)
                 revoked[:]=[cookie]
                 cookie = token = None
-                return self.send(200)
+                return self.send(200,dict(success=True))
             if path.endswith("/storageUsageInfo"):
                 assert not body and self.path.endswith("?dsid="+owner)
                 if mode=="invalid-quota":
@@ -345,6 +361,8 @@ with tempfile.TemporaryDirectory() as tmp:
     profile, favorite = rnd(), False
     revoked=[]
     outcomes=[]
+    interrupted=[]
+    source_name="new.jpg"
     new, received, committed = str(uuid.uuid4()), [], {}
     if android:
         import time
@@ -365,7 +383,6 @@ with tempfile.TemporaryDirectory() as tmp:
             "validate","validate","storageUsageInfo","validate","zone","zone","lookup"]
         assert [e[-1] for e in events if e[3].endswith("/trust")]==[403,200]
         assert [x[1] for x in observed]==[None,None,sha(tokens[0].encode()),sha(tokens[1].encode())]
-        print("PASS Android direct HTTPS and Keystore restart with UniFFI")
         sys.exit(0)
     fixture = subprocess.run([exe,"--mobile","fixtures","sample"],cwd=root,capture_output=True,check=True)
     photo = (root/"sample"/fixture.stdout.decode().strip()).read_bytes()
@@ -466,6 +483,20 @@ with tempfile.TemporaryDirectory() as tmp:
         answer=run(step,["upload",zone,new,"new.jpg",sha(jpeg)],0,"readback",behavior="upload")
         assert answer["master"]==master and answer["asset"]==asset
     assert received == [sha(jpeg)] and len(committed)==2
+    original=sha(jpeg)
+    first_upload=received.copy()
+    new,received,committed=str(uuid.uuid4()),[],{}
+    master,asset=rnd(),rnd()
+    source_name="clip.mp4"
+    jpeg=b"\x00\x00\x00\x14ftypmp42"+secrets.token_bytes(17*1024*1024)
+    (root/source_name).write_bytes(jpeg)
+    for step in ("auto-upload","linked-upload"):
+        answer=run(step,["upload",zone,new,source_name,sha(jpeg)],0,"readback",behavior="interrupted-upload")
+        assert answer["master"]==master and answer["asset"]==asset
+    assert received==[sha(jpeg)] and len(committed)==2 and len(interrupted)==1
+    clip=sha(jpeg)
+    clip_prefix=sha(jpeg[:32768])
+    (root/source_name).unlink()
     sync=["delta",zone]
     run("closed-output",sync,1,None)
     assert run("initial",sync,0,"delta")["changes"][record]["tag"]==tag
@@ -510,6 +541,11 @@ with tempfile.TemporaryDirectory() as tmp:
     run("noop",["logout"],1,"revocation-uncertain",behavior="no-op")
     assert cookie and token
     run("noop-cleared",["restore"],1,"vault")
+    for response in ("lying","explicit-no","empty-204"):
+        run("session-"+response,["login"],0,"login",credentials,"trusted")
+        run(response,["logout"],1,"revocation-uncertain",behavior=response)
+        assert cookie and token
+        run("cleared-"+response,["restore"],1,"vault")
     run("local-start",["login"],0,"login",credentials,"trusted")
     run("local-only",["local-logout"],0,"local-logout")
     assert cookie and token
@@ -531,7 +567,7 @@ with tempfile.TemporaryDirectory() as tmp:
     if "FL_DIRECT" in os.environ:
         report = dict(revision=os.environ["EXPECTED_SHA"],run=os.environ["GITHUB_RUN_ID"],
             attempt=os.environ["GITHUB_RUN_ATTEMPT"], archive=sha(Path(os.environ["FL_ARCHIVE"]).read_bytes()),
-            program=sha(exe.read_bytes()), cases=cases, server=events, files=files, source=sha(payload), uploaded=received, original=sha(jpeg),
+            program=sha(exe.read_bytes()), cases=cases, server=events, files=files, source=sha(payload), uploaded=first_upload+received, original=original, clip=clip,clipPrefix=clip_prefix,interrupted=interrupted,
             outcomes=outcomes,vectors=vectors,writes=writes,ranges=ranges,motion=sha(video),prefix=sha(video[:65536]),cursors=observed,chain=[sha(x.encode()) for x in tokens])
         Path(os.environ["FL_DIRECT"]).write_text(json.dumps(report))
 print("PASS installed direct SRP, device and SMS challenges, session rotation, download and conditional favorite")

@@ -43,14 +43,14 @@ def gateway(row, revision, archive):
 def direct(row, revision, archive):
     """Check each observed operation against the installed product, never a gateway trace."""
     import os
-    require(set(row) == set("revision run attempt archive program cases server files source original uploaded writes ranges motion prefix cursors chain vectors outcomes".split()))
+    require(set(row) == set("revision run attempt archive program cases server files source original uploaded writes ranges motion prefix cursors chain vectors outcomes clip clipPrefix interrupted".split()))
     require(row["revision"] == revision and row["run"] == os.environ["GITHUB_RUN_ID"]
             and row["attempt"] == os.environ["GITHUB_RUN_ATTEMPT"])
     require(row["archive"] == hashlib.sha256(archive.read_bytes()).hexdigest())
     program = (archive.parent/"cloud.bin").read_bytes()
     require(program.startswith(b"\x7fELF") and row["program"] == hashlib.sha256(program).hexdigest())
     require(all(re.fullmatch("[0-9a-f]{64}",row[k]) for k in ("source","original")))
-    require(row["uploaded"] == [row["original"]] and row["source"] != row["original"])
+    require(row["uploaded"] == [row["original"],row["clip"]] and row["source"] != row["original"])
     records, network, snapshots = [], [], []
     ids = set()
     outcomes=[]
@@ -139,6 +139,13 @@ def direct(row, revision, archive):
         expect("upload",0,"readback",[validate,["POST",upload,"/photosupload/createUploadUrl",200],
             ["POST",cdn,"/upload",200],["POST",upload,"/photosupload/putAsset",200],lookup],authenticated=True)
         expect("repeat-upload",0,"readback",read,authenticated=True)
+        expected_files.append(row["clip"])
+        reserve=["POST",upload,"/photosupload/createUploadUrl",200]
+        expect("auto-upload",0,"readback",[validate,reserve,["POST",cdn,"/upload",None],reserve,
+               ["POST",cdn,"/upload",200],["POST",upload,"/photosupload/putAsset",200],lookup],authenticated=True)
+        require(row["interrupted"]==[[records[-1],32768,row["clipPrefix"]]])
+        expect("linked-upload",0,"readback",read,authenticated=True)
+        expected_files.pop()
         expect("closed-output",1,None,[validate,delta,lookup],None,None)
         expect("initial",0,"delta",[validate,delta,lookup],authenticated=True)
         expect("cut-page",1,"changes/zone",[validate,delta,delta[:-1]+[503]],authenticated=True)
@@ -165,8 +172,8 @@ def direct(row, revision, archive):
         require(row["writes"]==[[by_name["rename"],"CPLAlbum","albumNameEnc"],
                                 [by_name["favorite"],"CPLAsset","isFavorite",1],
                                 [by_name["recover"],"CPLAsset","isDeleted",0]])
-        hashes = [row[k] for k in ("motion","prefix","original","source")]+row["chain"]
-        require(len(hashes)==len(set(hashes))==10 and all(re.fullmatch("[a-f0-9]{64}",v) for v in hashes))
+        hashes = [row[k] for k in ("motion","prefix","original","source","clip","clipPrefix")]+row["chain"]
+        require(len(hashes)==len(set(hashes))==12 and all(re.fullmatch("[a-f0-9]{64}",v) for v in hashes))
         before, partial, checkpoint, rebuilt, changed, restored = row["chain"]
         require(row["cursors"]==[[by_name[k],token] for k,sequence in (
             ("closed-output",[None]),("initial",[None]),("cut-page",[before,partial]),("restart",[before,partial]),
@@ -185,8 +192,13 @@ def direct(row, revision, archive):
 
     def failed_persistence():
         expect("noop-start",0,"login",[init,a("signin/complete"),account],authenticated=True)
-        expect("noop",1,"revocation-uncertain",[s("logout"),validate])
+        expect("noop",1,"revocation-uncertain",[s("logout")])
         expect("noop-cleared",1,"vault")
+        for response in ("lying","explicit-no","empty-204"):
+            expect("session-"+response,0,"login",[init,a("signin/complete"),account],authenticated=True)
+            steps=[s("logout",204 if response=="empty-204" else 200)]
+            expect(response,1,"revocation-uncertain",steps+([validate] if response=="lying" else []))
+            expect("cleared-"+response,1,"vault")
         expect("local-start",0,"login",[init,a("signin/complete"),account],authenticated=True)
         expect("local-only",0,"local-logout")
         expect("local-missing",1,"vault")

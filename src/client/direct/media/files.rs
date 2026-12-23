@@ -1,6 +1,6 @@
 use super::*;
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
+use std::io::{Seek, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 fn signed(v: &V) -> Result<(&str, &str)> {
     let url = text(v)?.strip_prefix("https://").ok_or(Failure)?;
@@ -46,37 +46,83 @@ impl Library<'_, '_> {
                 }),
         )?;
         filename(name)?;
-        let f = options().open(name)?;
+        let mut f = options().open(name)?;
         let m = f.metadata()?;
-        check(m.is_file() && m.nlink() == 1 && (1..=16 * LIMIT as u64).contains(&m.len()))?;
-        let mut data = Vec::new();
-        f.take(m.len() + 1).read_to_end(&mut data)?;
-        check(data.len() as u64 == m.len() && hash(&data) == digest)?;
+        let size = m.len();
+        check(m.is_file() && m.nlink() == 1 && (8..=(1 << 34)).contains(&size))?;
+        let mut head = [0; 8];
+        f.read_exact(&mut head)?;
         match name.to_ascii_lowercase().rsplit('.').next() {
             Some("jpg" | "jpeg") => {
-                check(data.starts_with(&[255, 216]) && data.ends_with(&[255, 217]))?
+                let mut end = [0; 2];
+                f.seek(std::io::SeekFrom::End(-2))?;
+                f.read_exact(&mut end)?;
+                check(head.starts_with(&[255, 216]) && end == [255, 217])?
             }
-            Some("mov" | "mp4") => check(data.get(4..8) == Some(b"ftyp"))?,
+            Some("mov" | "mp4") => check(&head[4..8] == b"ftyp")?,
             _ => return Err(Failure),
         }
+        let verify = |s: &mut Direct<'_>, file: &mut File| -> Result<()> {
+            file.rewind()?;
+            let mut h = Sha256::new();
+            let mut buffer = [0; 65536];
+            let mut left = size;
+            while left > 0 {
+                s.active()?;
+                let n = file.read(&mut buffer)?;
+                check(n > 0 && n as u64 <= left)?;
+                h.update(&buffer[..n]);
+                left -= n as u64;
+            }
+            check(file.metadata()?.len() == size && crate::hex(&h.finalize()) == digest)?;
+            file.rewind()?;
+            Ok(())
+        };
+        verify(s, &mut f)?;
         let host = service(&s.upload, &["photosupload", "uploadphotos"])?;
-        if s.state["imports"].get(group).is_none() {
-            let (_, reservation) = s.call(
-                "reserve",
-                &host,
-                &format!("/photosupload/createUploadUrl?dsid={}", s.owner),
-                "POST",
-                json!({"zoneName":"PrimarySync","assets":{(group):data.len()}}),
-                &[200],
-            )?;
-            let (cdn, path) = signed(&reservation["uploadUrls"][group])?;
-            s.stage("transfer");
-            let r = s.send(s.request("POST", cdn, path), &data)?;
-            check(matches!(r.status().as_u16(), 200 | 201))?;
+        if let Some(job) = s.state["imports"].get(group) {
+            check(job["name"] == name && job["digest"] == digest)?;
+        } else {
+            s.state["imports"][group] =
+                json!({"digest":digest,"name":name,"phase":"transfer","pending":true});
+            s.save()?;
+        }
+        if s.state["imports"][group]["phase"] == "transfer" {
+            // A transfer receipt alone does not register a library item.
+            // Only a failed body transfer may be retried. Never repeat putAsset.
+            let mut retry = true;
+            let r = loop {
+                let (_, reservation) = s.call(
+                    "reserve",
+                    &host,
+                    &format!("/photosupload/createUploadUrl?dsid={}", s.owner),
+                    "POST",
+                    json!({"zoneName":"PrimarySync","assets":{(group):size}}),
+                    &[200],
+                )?;
+                let (cdn, path) = signed(&reservation["uploadUrls"][group])?;
+                s.stage("transfer");
+                s.active()?;
+                let req = s.request("POST", cdn, path).body(&f).map_err(|_| Failure)?;
+                let response = s.agent.run(req);
+                s.active()?;
+                match response {
+                    Ok(r) => {
+                        check(matches!(r.status().as_u16(), 200 | 201))?;
+                        break r;
+                    }
+                    Err(ureq::Error::Io(_)) if retry => {
+                        retry = false;
+                        verify(s, &mut f)?;
+                    }
+                    Err(_) => return Err(Failure),
+                }
+            };
+            verify(s, &mut f)?;
             let receipt = &Direct::parse(r)?["singleFile"];
             check(
                 receipt.as_object().is_some_and(|o| !o.is_empty())
-                    && (receipt.get("size").is_none() || receipt["size"] == data.len()),
+                    && (receipt.get("size").is_none() || receipt["size"] == size),
             )?;
             s.state["imports"][group] = json!({"digest":digest,"name":name,"pending":true});
             s.save()?;
@@ -105,13 +151,13 @@ impl Library<'_, '_> {
             rows[0]["recordType"] == "CPLMaster"
                 && rows[1]["recordType"] == "CPLAsset"
                 && field(&rows[1], "masterRef")["recordName"] == job["master"]
-                && field(&rows[0], "resOriginalRes")["size"] == data.len(),
+                && field(&rows[0], "resOriginalRes")["size"] == size,
         )?;
         self.session.stage("readback");
         for k in ["master", "asset"] {
             self.session.result[k] = job[k].clone()
         }
-        self.session.result["bytes"] = json!(data.len());
+        self.session.result["bytes"] = json!(size);
         Ok(())
     }
     pub(super) fn download(
@@ -205,7 +251,6 @@ impl Library<'_, '_> {
                         .is_some_and(|x| x == size.to_string().as_str())
                     && !r.headers().contains_key("content-range")
                 {
-                    use std::io::Seek;
                     f.set_len(0)?;
                     f.rewind()?;
                     h = Sha256::new();
