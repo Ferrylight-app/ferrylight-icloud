@@ -63,6 +63,7 @@ impl<S: Store> Client<S> {
         offset: Option<usize>,
         limit: usize,
         auth: bool,
+        post: Option<(&str, Option<&std::path::Path>)>,
     ) -> Result<Response, Error> {
         self.check()?;
         let mut cmd = Command::new("/usr/bin/curl");
@@ -82,6 +83,9 @@ impl<S: Store> Client<S> {
             .arg(limit.to_string())
             .arg("--max-time")
             .arg(self.timeout.as_secs_f64().to_string());
+        if let Some((_, Some(ca))) = post {
+            cmd.arg("--cacert").arg(ca);
+        }
         if let Some(i) = offset {
             cmd.arg("--range").arg(format!("{i}-"));
         }
@@ -98,7 +102,11 @@ impl<S: Store> Client<S> {
         let mut input = child.stdin.take().ok_or(Error::Io)?;
         let session = self.session.as_ref().ok_or(Error::Expired)?;
         // Origin and token are strictly validated, all query components are escaped.
-        let write = if auth {
+        let write = if let Some((body,_))=post {
+            // JSON escapes control characters. Quote the resulting bytes for curl config syntax.
+            let escaped=body.replace('\\',"\\\\").replace('"',"\\\"");
+            writeln!(input,"header = \"Content-Type: text/plain\"\nheader = \"Cookie: X-APPLE-WEBAUTH-TOKEN={}\"\ndata-binary = \"{}\"",session.token,escaped)
+        } else if auth {
             writeln!(
                 input,
                 "header = \"Authorization: Bearer {}\"",

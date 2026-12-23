@@ -1,0 +1,70 @@
+# Direct CloudKit Photos listing
+
+This read-only subset speaks CloudKit-shaped HTTPS directly. The integration suite uses a disposable loopback server
+and synthetic accounts. Live service compatibility is unverified. There is no Apple login, credential acquisition,
+2FA, token refresh, remote logout, write operation or direct CDN download. The separate [fetch](network.md) command
+still requires its own gateway. MCP has no access to either client or its sessions.
+
+## Run the synthetic test
+
+Use Ubuntu 24.04 x86_64 with Rust 1.91.1, Python 3.12, curl, timeout, OpenSSL and dbus-run-session.
+The helper downloads checksum-pinned GNOME Keyring and libsecret packages to a temporary directory.
+It requires no administrator privileges. With the dependencies already installed use tests/vault.sh instead.
+Only use the test namespace with synthetic secrets and a temporary isolated D-Bus.
+
+~~~sh
+cargo build --locked
+bash ci/keyring.sh target/debug/ferrylight-cloud
+bash ci/reference.sh
+~~~
+
+The last command checks a pinned icloudpd checkout. The parser suite compares 19 exit codes with the upstream engine
+stubbed. Separately, tests/behavior.py runs the real where_builder predicate in 11 cases and compares the selected IDs
+to CLI output from the HTTPS server. This covers inclusive UTC dates, filename patterns, screenshots and media filters.
+It does not establish parity for the complete CLI or storage effects.
+
+## Host contract and trust boundaries
+
+The Rust entry point is client::cloud::Cloud. The host provisions an existing session via the Store trait.
+The Linux CLI looks up a Secret Service item with attributes application=ferrylight-cloud and profile=lowercase-alias.
+The secret payload is a JSON object with owner (same alias), origin, token, expires (Unix seconds) and address.
+Use opaque aliases. Never supply passwords, session values or cookies on the command line.
+The current request model carries one X-APPLE-WEBAUTH-TOKEN cookie. Production origins must be HTTPS
+ckdatabasews.icloud.com or a pNN or pNNN shard followed by -ckdatabasews.icloud.com.
+The host supplies an approved public IPv4 address. The client pins it for resolution and verifies system TLS roots
+and the host name. Other auth headers, region variants and service discovery are outside this model.
+
+The separate --test-ca mode requires application=ferrylight-cloud-test, an HTTPS localhost origin with an explicit
+nonprivileged port and no address field. It pins 127.0.0.1 and trusts only the supplied test CA for that request.
+It uses secret-tool from the isolated test PATH. Normal mode requires /usr/bin/secret-tool. Both require
+/usr/bin/timeout and a functioning Secret Service. Missing, inaccessible or malformed sessions fail closed.
+No credential file, environment token, password prompt or plaintext fallback exists in ferrylight-cloud.
+The CLI takes a per-application, per-profile Linux abstract socket lease. The host must provide a unique item,
+protect its collection and avoid replacing it while in use. Logout, expiry and authenticated 401 or 421 clear
+the corresponding entry. A failed clear invalidates the handle and must be reconciled by the host.
+A second session cannot reuse the previous session's zone or snapshot, even with the same alias.
+The caller must discard cached data on logout. The client never follows redirects.
+
+## Reads
+
+Run ferrylight-cloud --help to inspect options. With a provisioned synthetic profile the test harness runs
+`ferrylight-cloud -u alice --test-ca CA --list-libraries` and
+`ferrylight-cloud -u alice --test-ca CA --library SharedSync --refresh`.
+
+* Discover private and shared databases separately via zones/list. Preserve the owner of invited zones.
+  Skip deleted and failed entries. A duplicate display name makes CLI selection ambiguous.
+* Check indexing unless explicitly bypassed. records/query requests up to 200 rows per page.
+  Advance startRank by asset count even with shared masters or duplicate IDs. Carry continuation markers.
+  An empty asset page without a marker ends the scan. Duplicate markers fail. Look up absent masters in batches of 50.
+* With --refresh apply changes/zone from the snapshot token. Follow moreComing, reject cycles, and look up full
+  assets and masters through records/lookup. Honor tombstones, expunged records and explicit missing asset replies.
+  Missing rows, expired checkpoints and foreign zones fail before committing staged data.
+* A client allows 1024 requests, 1 MiB per reply, 32 MiB aggregate replies, eight seconds per attempt and a
+  five-minute lifetime. There is no persistent index. This preview queries visible assets and returns a JSON array
+  of IDs and selected metadata. Hidden and deleted entries stay out of CLI output. Treat the output as sensitive.
+* --recent selects newest items before filtering. --skip-created-before and --skip-created-after accept YYYY-MM-DD
+  at UTC midnight. Undated records fail active date filters. --skip-screenshots uses assetSubtypeV2 equal to 3.
+  Repeated --exclude-filename patterns support ASCII case-insensitive literals, * and ? on STRING filenameEnc.
+  Reject bracket patterns, unsupported encodings and missing names when required. Names are never printed.
+  --skip-live-photos drops the companion indication. No media bytes are fetched.
+* Status 0 indicates success, 1 a runtime error, 2 invalid arguments. Unexpected diagnostics are reduced to fixed categories.

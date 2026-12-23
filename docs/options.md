@@ -1,9 +1,9 @@
 # icloudpd 1.36.2 option inventory
 
-All rows pending full parity. [Gateway CLI](network.md) marks a local subset. Each option requires success and failure tests.
+All rows pending full parity. See [gateway](network.md) and [direct](cloud.md) subsets. Each option requires success and failure tests.
 See [contract](contract.md) for effects and errors. Values are parser defaults before configuration resolution.
 
-Test ID | Flags | Constraints and defaults | Local fetch CLI
+Test ID | Flags | Constraints and defaults | Local CLI
 ---|---|---|---
 options_directory | -d --directory | string | subset
 options_auth_only | --auth-only | action='store_true' | subset
@@ -18,7 +18,7 @@ options_list_albums | -l --list-albums | action='store_true' | subset
 options_library | --library | default='PrimarySync' | subset
 options_list_libraries | --list-libraries | action='store_true' | subset
 options_skip_videos | --skip-videos | action='store_true' | subset
-options_skip_screenshots | --skip-screenshots | action='store_true' | unsupported
+options_skip_screenshots | --skip-screenshots | action='store_true' | direct subset
 options_skip_live_photos | --skip-live-photos | action='store_true' | subset
 options_live_photo_directory | --live-photo-directory | default=None | unsupported
 options_screenshot_directory | --screenshot-directory | default=None | unsupported
@@ -46,13 +46,13 @@ options_keep_unicode_in_filenames | --keep-unicode-in-filenames | action='store_
 options_live_photo_mov_filename_policy | --live-photo-mov-filename-policy | choices=['suffix', 'original'] default='suffix' type=lower | unsupported
 options_align_raw | --align-raw | choices=['as-is', 'original', 'alternative'] default='as-is' type=lower | unsupported
 options_file_match_policy | --file-match-policy | choices=['name-size-dedup-with-suffix', 'name-id7'] default='name-size-dedup-with-suffix' type=lower | unsupported
-options_skip_created_before | --skip-created-before | default=None type=parse_timestamp_or_timedelta_tz_error | unsupported
-options_skip_created_after | --skip-created-after | default=None type=parse_timestamp_or_timedelta_tz_error | unsupported
+options_skip_created_before | --skip-created-before | default=None type=parse_timestamp_or_timedelta_tz_error | direct subset
+options_skip_created_after | --skip-created-after | default=None type=parse_timestamp_or_timedelta_tz_error | direct subset
 options_skip_photos | --skip-photos | action='store_true' | subset
 options_delete_list | --delete-list | default=None type=pathlib.Path | unsupported
 options_delete_list_allow_undated | --delete-list-allow-undated | action='store_true' | unsupported
 options_delete_list_max | --delete-list-max | default=50 type=non_negative_int | unsupported
-options_exclude_filename | --exclude-filename | action='append' | unsupported
+options_exclude_filename | --exclude-filename | action='append' | direct subset
 options_temp_suffix | --temp-suffix | type=validate_temp_suffix default='.part' | unsupported
 options_ignore_indexing_state | --ignore-indexing-state | action='store_true' | subset
 options_username | -u --username | type=lower | subset

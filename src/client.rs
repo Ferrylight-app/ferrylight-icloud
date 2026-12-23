@@ -1,5 +1,16 @@
 //! Read a normalized HTTP gateway using a session provisioned by a trusted host.
+pub mod cloud;
 mod http;
+mod vault;
+pub use vault::Vault;
+impl Store for Box<dyn Store> {
+    fn load(&mut self, owner: &str) -> Result<Session, Error> {
+        self.as_mut().load(owner)
+    }
+    fn clear(&mut self, owner: &str) -> Result<(), Error> {
+        self.as_mut().clear(owner)
+    }
+}
 use crate::{
     label,
     library::{self, Catalog, Error, Resource},
@@ -115,11 +126,20 @@ fn encoded(s: &str) -> Result<String, Error> {
 
 impl<S: Store> Client<S> {
     pub fn open(
-        mut store: S,
+        store: S,
         owner: &str,
         local: bool,
         timeout: Duration,
         cancel: Cancellation,
+    ) -> Result<Self, Error> {
+        Self::open_with(store, owner, timeout, cancel, |s| endpoint(s, local))
+    }
+    fn open_with(
+        mut store: S,
+        owner: &str,
+        timeout: Duration,
+        cancel: Cancellation,
+        validate: impl FnOnce(&Session) -> Result<Option<String>, Error>,
     ) -> Result<Self, Error> {
         encoded(owner)?;
         if timeout < Duration::from_millis(50) || timeout > Duration::from_secs(30) {
@@ -138,7 +158,7 @@ impl<S: Store> Client<S> {
         {
             return Err(Error::Invalid);
         }
-        let pin = endpoint(&s, local)?;
+        let pin = validate(&s)?;
         let mut client = Self {
             owner: owner.into(),
             store,
@@ -194,7 +214,7 @@ impl<S: Store> Client<S> {
             if self.requests > 4096 {
                 return Err(Error::Limit);
             }
-            let result = self.exchange(&path, offset, limit, auth);
+            let result = self.exchange(&path, offset, limit, auth, None);
             match result {
                 Err(Error::Retry)
                 | Ok(http::Response {

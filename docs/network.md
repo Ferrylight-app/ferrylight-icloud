@@ -15,7 +15,9 @@ python3 tests/network.py target/debug/ferrylight-fetch
 cargo test --locked --test client
 ~~~
 
-For an existing gateway, use its host-provided session in a stable private directory. The CLI requires a regular file
+For HTTPS the CLI requires a preprovisioned Linux Secret Service item with application=ferrylight-fetch and profile
+equal to the lowercase owner alias. It uses /usr/bin/secret-tool with no file fallback. See [session isolation](cloud.md).
+Only the explicit --allow-loopback test mode accepts --session. It requires a regular file
 of at most 4096 bytes with no group or world permissions and a single hard link. It obtains an exclusive advisory
 lock. Keep it separate from downloads. The file adapter holds plaintext and is for development. Use a private,
 dedicated account and library directory with trusted ancestors. Keep the host store and directory stable during use.
@@ -47,8 +49,7 @@ Use a distinct owner key for every account and origin. A token contains 16–204
 Expiry is Unix time in seconds. Client::open checks the binding. Client::check detects local expiry, cancellation and
 the client deadline. Local expiry and authenticated responses 401 or 421 invalidate the handle and call Store::clear.
 Logout also clears the host entry. If removal fails, discard the handle and resolve the vault error before reopening.
-The host owns renewal and revocation. Drop the client and any catalogs before reprovisioning. The CLI removes the
-leased session file on invalidation. It never writes a replacement or logs its contents. Clone Cancellation before
+The host owns renewal and revocation. Drop the client and any catalogs before reprovisioning. Invalidation clears the vault entry or removes the explicit loopback fixture. It never writes a replacement or logs its contents. Clone Cancellation before
 opening the client and call cancel from another thread to interrupt a request without clearing the session.
 See [host and cancellation tests](../tests/client.rs).
 
@@ -116,11 +117,15 @@ CARGO_PROFILE_RELEASE_OPT_LEVEL=s cargo build --locked --release --example measu
 python3 tests/performance.py > target/baseline.json
 ~~~
 
-Record the baseline before changing code. Rebuild and run twice more on the same isolated host and toolchain,
-saving target/candidate.json and target/repeat.json. Compare with
-`python3 tests/performance.py target/baseline.json target/candidate.json target/repeat.json`.
-Each batch alternates five fresh process pairs. Each process warms up on 100 pages and measures 1000 pages of 128 assets.
-The full ordered JSON output digest must match across processes. Digest computation is outside timing.
-Reports include per-process p50/p95/p99 in ns, pages per second and peak resident memory in KiB.
-The check rejects a median regression over 10% in both runs. The shared-host smoke test cannot qualify a release budget.
-This measures parser projection only. TLS, storage, FFI and device timings require separate evidence.
+The upstream comparison is diagnostic. Use `bash ci/paired.sh` from a checkout containing baseline
+781d0d9e6de5c9c14fc67b740839247524f35e2a for regression checks. It builds baseline and candidate with the same
+driver and opt-level=s. Each process warms up on 100 pages and measures 1000 pages of 128 assets.
+The full ordered JSON output digest must match the pinned expectation. Digest computation is outside timing.
+The script interleaves six A/A pairs and two batches of six A/B pairs, reversing process order every pair.
+target/paired.json includes raw ns samples, process order, executable hashes and p50/p95/p99, pages per second
+and peak resident memory in KiB. target/revisions.txt records revisions and the common driver digest.
+Pairwise relative changes are summarized by median and median absolute deviation. Spread is the larger coefficient
+of variation of the two groups. A/A drift, deviation or spread over 10%, high A/B variation or inconsistent
+threshold crossings produce status 2 (inconclusive). A stable slowdown over 10% in both A/B batches yields
+status 1. Either blocks release. This measures native JSON projection only. TLS, disk, FFI and device timings
+require separate evidence.

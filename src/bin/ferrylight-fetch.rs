@@ -1,6 +1,6 @@
 //! Unix client for a host-provisioned gateway. See docs/network.md.
 use ferrylight_icloud::{
-    client::{Cancellation, Client, Session, Store},
+    client::{Cancellation, Client, Session, Store, Vault},
     library::{Error, Resource},
     transfer::{publish, safe},
 };
@@ -65,7 +65,7 @@ impl Store for FileStore {
 }
 
 const HELP: &str =
-    "ferrylight-fetch -u OWNER --session PRIVATE_FILE [--allow-loopback] [--timeout-ms 5000]
+    "ferrylight-fetch -u OWNER [--allow-loopback --session TEST_FILE] [--timeout-ms 5000]
 Choose --auth-only, --logout, --list-libraries, -l/--list-albums or -d/--directory DIR
 [--library ZONE] [-a/--album NAME]... [--size VERSION]... [--recent N] [--until-found N]
 [--skip-videos] [--skip-photos] [--skip-live-photos] [--live-photo-size VERSION]
@@ -164,7 +164,7 @@ impl Options {
             "--logout",
         ];
         if modes.iter().filter(|k| o.has(k)).count() != 1
-            || !o.has("--session")
+            || (o.has("--session") != o.has("--allow-loopback"))
             || !o.has("--username")
             || o.albums.len() > 100
             || (o.has("--skip-photos") && o.has("--skip-videos"))
@@ -270,9 +270,13 @@ fn save(root: &Path, name: &str, bytes: &[u8]) -> Result<(), Error> {
 }
 
 fn run(o: Options) -> Result<(), Error> {
-    let store = FileStore {
-        path: o.get("--session").ok_or(Error::Invalid)?.into(),
-        lease: None,
+    let store: Box<dyn Store> = match o.get("--session") {
+        Some(path) if o.has("--allow-loopback") => Box::new(FileStore {
+            path: path.into(),
+            lease: None,
+        }),
+        None => Box::new(Vault::gateway()),
+        _ => return Err(Error::Denied),
     };
     let owner = o.get("--username").ok_or(Error::Invalid)?;
     let mut client = Client::open(

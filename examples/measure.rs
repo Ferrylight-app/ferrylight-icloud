@@ -18,6 +18,7 @@ fn main() {
             samples.push(ns)
         }
     }
+    let raw = samples.clone();
     samples.sort_unstable();
     let status = std::fs::read_to_string("/proc/self/status").unwrap();
     let peak = status
@@ -31,6 +32,6 @@ fn main() {
         .unwrap();
     println!(
         "{}",
-        json!({"digest":format!("{:x}",digest.finalize()),"metrics":[samples[499],samples[949],samples[989],1e12/samples.iter().sum::<u64>() as f64,peak]})
+        json!({"samples":raw,"digest":format!("{:x}",digest.finalize()),"metrics":[samples[499],samples[949],samples[989],1e12/samples.iter().sum::<u64>() as f64,peak]})
     );
 }

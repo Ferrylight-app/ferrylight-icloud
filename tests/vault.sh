@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Never connect to a logged-in user's session.
+set -euo pipefail
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export HOME=$tmp XDG_RUNTIME_DIR=$tmp XDG_DATA_HOME=$tmp/data XDG_CONFIG_HOME=$tmp/config
+unset DBUS_SESSION_BUS_ADDRESS GNOME_KEYRING_CONTROL DISPLAY
+dbus-run-session -- bash -ec '
+    openssl rand -hex 32 | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+    gnome-keyring-daemon --start --components=secrets >/dev/null
+    export FERRYLIGHT_TEST_VAULT=disposable
+    python3 tests/cloud.py "$1"
+' -- "$1"

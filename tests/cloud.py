@@ -1,0 +1,183 @@
+"""Loopback CloudKit fixtures. Requires a disposable D-Bus and keyring from tests/vault.sh."""
+import json
+import os
+from pathlib import Path
+import ssl
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+if os.environ.get("FERRYLIGHT_TEST_VAULT") != "disposable":
+    sys.exit("run with tests/vault.sh")
+calls = []
+mode = "ok"
+owner = "alice"
+
+
+def asset(key):
+    return dict(recordName=key, recordType="CPLAsset", fields={"masterRef": {"value": {"recordName": "m"}},
+        "assetDate": {"value": 86400000 if key=="a" else 0}, "assetSubtypeV2": {"value": 3 if key=="a" else 0}})
+
+
+def master():
+    return dict(recordName="m", recordType="CPLMaster", fields={"itemType": {"value": "public.jpeg"}, "filenameEnc": {"type":"STRING","value":"IMG_42.JPG"},
+                                                              "resOriginalVidComplRes": {"value": {"size": 6}}})
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_POST(self):
+        data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        assert self.headers["Content-Type"] == "text/plain"
+        assert not self.headers.get("Authorization")
+        assert self.headers["Cookie"] == f"X-APPLE-WEBAUTH-TOKEN=synthetic-secret-{owner}"
+        assert self.path.startswith("/database/1/com.apple.photos.cloud/production/")
+        action = self.path.split("/production/")[1]
+        calls.append((action, data))
+        db, op = action.split("/", 1)
+        zone = dict(zoneName="PrimarySync" if db == "private" else "SharedSync", zoneType="REGULAR_CUSTOM_ZONE")
+        if db == "shared":
+            zone["ownerRecordName"] = "friend"
+        if mode in ("redirect", "expired"):
+            self.send_response(302 if mode == "redirect" else 401)
+            self.send_header("Location", "/leak")
+            self.end_headers()
+            return
+        if op == "zones/list":
+            assert data == {}
+            out = {"zones": [{"zoneID": zone}, {"deleted": True}, {"serverErrorCode": "NOT_FOUND"}]}
+        elif op == "changes/zone":
+            request, = data["zones"]
+            assert request["zoneID"] == zone and request["reverse"] is False
+            token = request["syncToken"]
+            first = token == "t0"
+            assert token in ("t0", "t1")
+            changes = [dict(recordType="CPLAsset", recordName="new")] if first else [dict(recordName="a", deleted=True)]
+            answer = dict(zoneID=zone, records=changes, moreComing=first, syncToken="t1" if first else "t2")
+            if mode == "stale" and not first:
+                answer = dict(serverErrorCode="CHANGE_TOKEN_EXPIRED")
+            if mode == "cycle":
+                answer["syncToken"] = token
+            if mode == "wrong-zone":
+                answer["zoneID"] = {"zoneName": "foreign"}
+            out = {"zones": [answer]}
+        elif op == "records/lookup":
+            assert data["zoneID"] == zone
+            key, = data["records"]
+            key = key["recordName"]
+            assert key in ("new", "m")
+            row = asset("new") if key == "new" else master()
+            out = {"records": [] if mode == "missing" else [row]}
+        else:
+            assert op == "records/query" and data["zoneID"] == zone
+            query = data["query"]
+            if query["recordType"] == "CheckIndexingState":
+                out = {"records": [{"fields": {"state": {"value": "RUNNING" if mode == "busy" else "FINISHED"}}}]}
+            else:
+                assert query["recordType"] == "CPLAssetAndMasterByAssetDateWithoutHiddenOrDeleted"
+                fields = {r["fieldName"]: r["fieldValue"]["value"] for r in query["filterBy"]}
+                assert fields["direction"] == "ASCENDING" and data["resultsLimit"] == 200
+                rank = fields["startRank"]
+                if rank == 0:
+                    out = dict(records=[master(), asset("a"), asset("b")], continuationMarker="opaque")
+                elif rank == 2:
+                    assert data["continuationMarker"] == "opaque"
+                    out = dict(records=[master(), asset("b")])
+                    if mode == "marker":
+                        out["continuationMarker"] = "opaque"
+                else:
+                    assert rank == 3 and "continuationMarker" not in data
+                    out = dict(records=[], syncToken="t0")
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(json.dumps(out).encode())
+
+
+def openssl(*args):
+    subprocess.run(["openssl", *args], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+
+
+def provision(name, profile):
+    session = dict(owner=profile, origin=f"https://localhost:{server.server_port}",
+                   expires=int(time.time()) + 600, token="synthetic-secret-" + profile)
+    subprocess.run(["secret-tool", "store", "--label=fixture", "application", "ferrylight-cloud-test", "profile", name],
+                   check=True, input=json.dumps(session), text=True)
+
+
+def run(*args, code=0, ca="ca"):
+    calls.clear()
+    result = subprocess.run([sys.argv[1], "-u", owner, "--test-ca", str(root / ca), *args],
+                            timeout=12, capture_output=True, text=True)
+    assert result.returncode == code, (mode, code, result.stderr)
+    assert not any(v in result.stderr + result.stdout for v in ("synthetic-secret", "opaque", "t0", "t1", "t2"))
+    if code:
+        assert not result.stdout
+    return result.stdout
+
+
+with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+    root = Path(tmp)
+    for name in ("ca", "foreign"):
+        openssl("req", "-new", "-x509", "-nodes", "-newkey", "rsa:2048", "-keyout", root / (name + ".key"),
+                "-out", root / name, "-days", "1", "-subj", "/CN=Temporary CA")
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server.socket = ctx.wrap_socket(server.socket, server_side=True)
+
+    def serve(name, days="1"):
+        openssl("req", "-new", "-nodes", "-newkey", "rsa:2048", "-subj", "/CN=" + name,
+                "-keyout", root / "key", "-out", root / "csr")
+        (root / "ext").write_text("subjectAltName=DNS:" + name)
+        openssl("x509", "-req", "-in", root / "csr", "-CA", root / "ca", "-CAkey", root / "ca.key",
+                "-CAcreateserial", "-out", root / "cert", "-days", days, "-extfile", root / "ext")
+        ctx.load_cert_chain(root / "cert", root / "key")
+
+    serve("wrong.invalid")
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    provision("alice", "alice")
+    provision("bob", "bob")
+    run("--list-libraries", code=1)
+    assert not calls
+    serve("localhost", "-1")
+    run("--list-libraries", code=1)
+    assert not calls
+    serve("localhost")
+    run("--list-libraries", ca="foreign", code=1)
+    assert not calls
+    assert run("--list-libraries") == "PrimarySync\nSharedSync\n"
+    rows = json.loads(run("--library", "SharedSync", "--refresh"))
+    assert [a["id"] for a in rows] == ["b", "new"] and all(a["live"] for a in rows)
+    assert json.loads(run("--recent", "1"))[0]["id"] == "a"
+    assert json.loads(run("--skip-photos")) == []
+    assert [r["id"] for r in json.loads(run("--skip-screenshots"))] == ["b"]
+    assert not json.loads(run("--exclude-filename", "*.jpg"))
+    run("--skip-created-before", "2024-02-31", code=2)
+    assert not calls
+    if os.environ.get("COMPARE_REFERENCE") == "1":
+        from behavior import compare
+        compare(run, asset, master)
+    for mode in ("busy", "marker", "wrong-zone", "cycle", "stale", "missing", "redirect"):
+        run("--refresh", code=1)
+        if mode == "redirect":
+            assert len(calls) == 1
+    mode = "expired"
+    run("--list-libraries", code=1)
+    mode = "ok"
+    run("--list-libraries", code=1)
+    assert not calls
+    owner = "bob"
+    assert run("--list-libraries")
+    run("--logout")
+    run("--list-libraries", code=1)
+    assert not calls
+    run("--list-libraries", "--session", "ignored", code=2)
+    assert not calls
+    provision("bob", "alice")
+    run("--list-libraries", code=1)
+    assert not calls
+    server.shutdown()
+print("PASS direct queries, lookup, deltas, TLS trust and hostname rejection, redirects, Secret Service isolation")

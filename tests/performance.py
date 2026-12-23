@@ -84,31 +84,10 @@ def medians(rows):
     return {key: list(map(statistics.median, zip(*runs))) for key, runs in rows.items()}
 
 
-def gate(paths):
-    reports = [json.loads(Path(path).read_text()) for path in paths]
-    if len(set(Path(path).resolve() for path in paths)) != 3 or reports[1]["runs"] == reports[2]["runs"]:
-        sys.exit("independent repeat required")
-    for report in reports:
-        if report["digest"] != EXPECTED or report["template"] != TEMPLATE or report["reference"] != REFERENCE or report["medians"] != medians(report["runs"]):
-            sys.exit("invalid report")
-        if any(report[k] != reports[0][k] for k in ("digest", "arch", "python", "rust", "metrics")):
-            sys.exit("incompatible reports")
-    failures = []
-    for name in ("rust", "icloudpd"):
-        for i, baseline in enumerate(reports[0]["medians"][name]):
-            ratios = [r["medians"][name][i] / baseline for r in reports[1:]]
-            if all(x < 0.9 if i == 3 else x > 1.1 for x in ratios):
-                failures.append(f"{name} {METRICS[i]}")
-    if failures:
-        sys.exit("Threshold exceeded in both runs: " + ", ".join(failures))
-
-
 if __name__ == "__main__":
     if len(sys.argv) == 1:
         batch()
     elif sys.argv[1:] == ["--oracle"]:
         oracle()
-    elif len(sys.argv) == 4:
-        gate(sys.argv[1:])
     else:
-        sys.exit("supply baseline candidate repeat, or no arguments")
+        sys.exit("use ci/paired.sh for A/A and regression checks")

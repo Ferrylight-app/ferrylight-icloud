@@ -1,0 +1,322 @@
+//! Direct read-only CloudKit listing via an existing Secret Service profile.
+use ferrylight_icloud::{
+    client::{cloud::Cloud, Cancellation},
+    library::Error,
+};
+use std::{collections::BTreeMap, process::ExitCode};
+
+const HELP: &str =
+    "ferrylight-cloud -u PROFILE [--test-ca PATH] [--list-libraries | --auth-only | --logout]
+[--library NAME] [--refresh] [--ignore-indexing-state] [--recent N]
+[--exclude-filename PATTERN]... [--skip-screenshots] [--skip-photos | --skip-videos] [--skip-live-photos]
+[--skip-created-before YYYY-MM-DD] [--skip-created-after YYYY-MM-DD]
+Reads a preprovisioned Secret Service profile. No sign-in. Test CA mode accepts localhost only.";
+
+fn midnight(s: &str) -> Result<i64, ()> {
+    if s.len() != 10
+        || !s.bytes().enumerate().all(|(i, b)| {
+            if i == 4 || i == 7 {
+                b == b'-'
+            } else {
+                b.is_ascii_digit()
+            }
+        })
+    {
+        return Err(());
+    }
+    let year = s[..4].parse::<i64>().map_err(|_| ())?;
+    let month = s[5..7].parse::<usize>().map_err(|_| ())?;
+    let day = s[8..].parse::<i64>().map_err(|_| ())?;
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let lengths = [
+        31,
+        if leap { 29 } else { 28 },
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ];
+    if year < 1 || !(1..=12).contains(&month) || !(1..=lengths[month - 1]).contains(&day) {
+        return Err(());
+    }
+    let past = year - 1;
+    let days = past * 365 + past / 4 - past / 100
+        + past / 400
+        + lengths[..month - 1].iter().sum::<i64>()
+        + day
+        - 1;
+    Ok((days - 719162) * 86400000)
+}
+
+struct Options {
+    values: BTreeMap<String, String>,
+    recent: usize,
+    excludes: Vec<String>,
+    after: i64,
+    before: i64,
+}
+
+fn parse(args: Vec<String>) -> Result<Options, ()> {
+    let mut args = args.into_iter();
+    let mut values = BTreeMap::new();
+    let mut excludes = Vec::new();
+    while let Some(k) = args.next() {
+        let key = if k == "-u" { "--username" } else { &k };
+        let val = match key {
+            "--test-ca"
+            | "--username"
+            | "--library"
+            | "--recent"
+            | "--exclude-filename"
+            | "--skip-created-before"
+            | "--skip-created-after" => args
+                .next()
+                .filter(|v| {
+                    !v.is_empty()
+                        && !v.starts_with('-')
+                        && v.len() <= 4096
+                        && !v.chars().any(char::is_control)
+                })
+                .ok_or(())?,
+            "--skip-photos"
+            | "--skip-videos"
+            | "--skip-screenshots"
+            | "--skip-live-photos"
+            | "--refresh"
+            | "--list-libraries"
+            | "--auth-only"
+            | "--logout"
+            | "--ignore-indexing-state" => String::new(),
+            _ => return Err(()),
+        };
+        if key == "--exclude-filename" {
+            if excludes.len() >= 32
+                || val.len() > 128
+                || !val.is_ascii()
+                || val.contains(['[', ']'])
+            {
+                return Err(());
+            }
+            excludes.push(val);
+            continue;
+        }
+        if values.insert(key.to_string(), val).is_some() {
+            return Err(());
+        }
+    }
+    let modes = ["--auth-only", "--logout", "--list-libraries"];
+    if !values.contains_key("--username")
+        || (values.contains_key("--skip-photos") && values.contains_key("--skip-videos"))
+        || (modes.iter().any(|k| values.contains_key(*k))
+            && (!excludes.is_empty()
+                || values.len() != 2 + usize::from(values.contains_key("--test-ca"))))
+    {
+        return Err(());
+    }
+    let before = values
+        .get("--skip-created-before")
+        .map(|v| midnight(v))
+        .transpose()?
+        .unwrap_or(i64::MIN);
+    let after = values
+        .get("--skip-created-after")
+        .map(|v| midnight(v))
+        .transpose()?
+        .unwrap_or(i64::MAX);
+    if before >= after {
+        return Err(());
+    }
+    let recent = values
+        .get("--recent")
+        .map(|v| v.parse())
+        .transpose()
+        .map_err(|_| ())?
+        .unwrap_or(usize::MAX);
+    Ok(Options {
+        excludes,
+        values,
+        recent,
+        before,
+        after,
+    })
+}
+
+// Bound both pattern count and the total amount of wildcard matching work.
+fn matches_name(pattern: &str, name: &str, budget: &mut usize) -> Result<bool, Error> {
+    let p = pattern.as_bytes();
+    let n = name.as_bytes();
+    let (mut i, mut j, mut star) = (0, 0, None);
+    while j < n.len() {
+        *budget = budget.checked_sub(1).ok_or(Error::Limit)?;
+        if p.get(i) == Some(&b'*') {
+            star = Some((i, j));
+            i += 1;
+        } else if p
+            .get(i)
+            .is_some_and(|c| *c == b'?' || c.eq_ignore_ascii_case(&n[j]))
+        {
+            i += 1;
+            j += 1;
+        } else if let Some((at, pos)) = star {
+            i = at + 1;
+            j = pos + 1;
+            star = Some((at, j));
+        } else {
+            return Ok(false);
+        }
+    }
+    Ok(p[i..].iter().all(|c| *c == b'*'))
+}
+
+fn run(o: Options) -> Result<(), Error> {
+    let has = |k: &str| o.values.contains_key(k);
+    let owner = o.values["--username"].to_ascii_lowercase();
+    let mut cloud = Cloud::from_vault(
+        &owner,
+        o.values.get("--test-ca").map(Into::into),
+        Cancellation::default(),
+    )?;
+    if has("--logout") {
+        return cloud.logout();
+    }
+    let zones = cloud.libraries()?;
+    if has("--auth-only") {
+        return Ok(());
+    }
+    if has("--list-libraries") {
+        println!(
+            "{}",
+            zones
+                .iter()
+                .map(|z| z.name())
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+        return Ok(());
+    }
+    let selected = o
+        .values
+        .get("--library")
+        .map(String::as_str)
+        .unwrap_or("PrimarySync");
+    let mut matches = zones.iter().filter(|z| z.name() == selected);
+    let zone = matches.next().ok_or(Error::Missing)?;
+    if matches.next().is_some() {
+        return Err(Error::Conflict);
+    }
+    let mut snapshot = cloud.snapshot(zone, has("--ignore-indexing-state"))?;
+    if has("--refresh") {
+        cloud.refresh(&mut snapshot)?;
+    }
+    let mut items: Vec<_> = snapshot
+        .items()
+        .filter(|a| !a.deleted && !a.hidden)
+        .cloned()
+        .collect();
+    items.sort_by_key(|a| std::cmp::Reverse(a.date));
+    items.truncate(o.recent);
+    items.retain(|a| {
+        let date = a
+            .date
+            .map_or(o.before == i64::MIN && o.after == i64::MAX, |d| {
+                d >= o.before && d <= o.after
+            });
+        date && !(a.screenshot && has("--skip-screenshots"))
+            && !has(if a.video {
+                "--skip-videos"
+            } else {
+                "--skip-photos"
+            })
+    });
+    if !o.excludes.is_empty() {
+        let mut budget = 8_000_000;
+        let mut selected = Vec::new();
+        'assets: for a in items {
+            let name = a
+                .filename
+                .as_deref()
+                .filter(|s| s.is_ascii())
+                .ok_or(Error::Missing)?;
+            for pattern in &o.excludes {
+                if matches_name(pattern, name, &mut budget)? {
+                    continue 'assets;
+                }
+            }
+            selected.push(a);
+        }
+        items = selected;
+    }
+    if has("--skip-live-photos") {
+        for item in &mut items {
+            item.live = false
+        }
+    }
+    println!(
+        "{}",
+        serde_json::to_string(&items).map_err(|_| Error::Invalid)?
+    );
+    Ok(())
+}
+fn main() -> ExitCode {
+    let Ok(args) = std::env::args_os()
+        .skip(1)
+        .map(|a| a.into_string())
+        .collect::<Result<Vec<_>, _>>()
+    else {
+        return ExitCode::from(2);
+    };
+    if args.len() == 1 {
+        match args[0].as_str() {
+            "-h" | "--help" => {
+                println!("{HELP}");
+                return ExitCode::SUCCESS;
+            }
+            "--version" => {
+                println!("ferrylight-cloud {}", env!("CARGO_PKG_VERSION"));
+                return ExitCode::SUCCESS;
+            }
+            _ => (),
+        }
+    }
+    match parse(args) {
+        Err(()) => {
+            eprintln!("Invalid arguments");
+            ExitCode::from(2)
+        }
+        Ok(o) => match run(o) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("{e:?}");
+                ExitCode::FAILURE
+            }
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn utc_boundaries() {
+        assert_eq!(midnight("1970-01-01"), Ok(0));
+        assert_eq!(midnight("1969-12-31"), Ok(-86400000));
+        assert_eq!(midnight("2000-02-29"), Ok(951782400000));
+        for v in [
+            "2001-02-29",
+            "1900-02-29",
+            "2027-13-31",
+            "2024-04-31",
+            "2024-00-01",
+            "0000-01-01",
+            "2024-01-00",
+        ] {
+            assert!(midnight(v).is_err())
+        }
+    }
+}

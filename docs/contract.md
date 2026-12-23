@@ -12,14 +12,14 @@ page | normalized visible photo page | ordered zone-scoped items, duplicates, Li
 stdio | initialized client, named fixture | one text block, no external IO | reject unknown tools and arguments | tested tests/mcp.py | [Read-only client lifecycle](../tests/sdk.py) | Host integration review
 login | region, account, credential provider | authenticated session or challenge, ADP approval | throttling, bad credentials, service unavailable | pending | [Sanitized sign-in transitions](../tests/session.rs) | Direct provider authentication and ADP
 challenge | trusted device, SMS, resend, web prompt | validate code, trust or cancel | expired, locked, invalid, push unavailable | pending | [Trusted channel and SMS transcript](../tests/session.rs) | Provider challenge and resend
-sessions | persist, validate, refresh, re-login, sign out | scoped secure store, clear on logout | corrupt, expired, offline, storage failure | pending | [Leased host session, expiry, logout and cancellation](../tests/client.rs) | Encrypted platform store, refresh and remote revocation
+sessions | persist, validate, refresh, re-login, sign out | scoped secure store, clear on logout | corrupt, expired, offline, storage failure | pending | [Linux Secret Service, expiry and logout](../tests/cloud.py) | Other platforms, refresh and remote revocation
 account | owner, participants, quota | identity, usage and available storage | forbidden, quota exceeded | pending | [Capacity and quota checks](../tests/account.rs) | Provider identity and participants
-zones | owned and invited shared, personal | list libraries, counts, indexing status | missing zone, partial index, timeout | pending | [Gateway discovery and owner binding](../tests/network.py) | Provider library counts and invitations
+zones | owned and invited shared, personal | list libraries, counts, indexing status | missing zone, partial index, timeout | pending | [Private and invited zones, local TLS](../tests/cloud.py) | Provider library counts and invitations
 albums | folder hierarchy, smart and user albums | memberships, ordering, album cursors | missing parent, stale token | pending | [Normalized albums and hierarchy](../tests/library.rs) | Smart albums and independent pagination
 album_writes | create folder or album, rename, delete, add or remove members | refresh changes after acknowledged mutation | conflict, partial batch | pending | [Detached local edits](../tests/mutation.rs) | Remote conflict reconciliation
 people | faces, crops, people, pets, memories | groups, cover art, metadata | absent references, expired URL | pending | [Preclassified visible groups](../tests/collections.rs) | Provider recognition and artwork
-crawl | main, hidden, deleted, videos, master batches | complete listing, dedup per zone | inconsistent counts, missing masters, repeated page | pending | [Bounded zone scan](../tests/scan.rs) | Provider master batches and counts
-delta | token, cursor, changes, tombstones | atomic checkpoint and replay | expired token, interrupt, rollback | pending | [Token refresh and rollback on a bad cursor](../tests/client.rs) | Persistent recovery and provider feeds
+crawl | main, hidden, deleted, videos, master batches | complete listing, dedup per zone | inconsistent counts, missing masters, repeated page | pending | [Direct rank and marker queries](../tests/cloud.py) | Hidden and deleted phases, counts
+delta | token, cursor, changes, tombstones | atomic checkpoint and replay | expired token, interrupt, rollback | pending | [Sparse feed, lookup, stale token and cycles](../tests/cloud.py) | Persistent recovery and provider feeds
 variants | original, adjusted, alternative, RAW, JPEG, HEIC, thumbnails, video, Live pairs | select resources and signed URLs singly and in batches | missing variant, refresh expired link | pending | [54 normalized selection comparisons](../tests/reference.py) | Provider URL refresh and batch lookup
 metadata | EXIF, XMP, GPS, time zones, captions, favorites | preserve timestamps, optional sidecars | invalid dates, XML controls, missing fields | pending | [24 rating, location and date projections](../tests/reference.py) | EXIF and XMP sidecars
 download | selected variants, Range, partial file | bounded stream, verify size and digest, atomic rename | 416, short read, changed entity, disk full | pending | [HTTP ranges, retry, persisted restart and verified files](../tests/network.py) | Crash recovery, large videos and real CDN
@@ -30,18 +30,18 @@ retention | age, delete list, downloaded variants | dry run, unique matches, lim
 cleanup | complete scans, ownership, recently deleted | baseline, quarantine or remove verified files | filtered or incomplete scans preserve data | pending | [Two-scan candidate review](../tests/cleanup.rs) | Quarantine, recovery and ownership
 offline | cached library, queued work, reconnect | resume per account without double writes | conflict, invalid cache, lost connectivity | pending | [Retained partial buffer](../tests/transfer.rs) | Durable queue and reconnection
 mobile_cli | session login, storage, albums, people, upload, write probes | scoped output, explicit mutation opt-in | bad args fail before IO | pending | [Replay and storage flags](../tests/replay.rs) | Mobile command compatibility
-options | global and per-user options, repeated groups | parity of defaults, conflicts, stdout, stderr, status | reject invalid combinations before IO | pending | [19 parser status cases](../tests/cli_reference.py) | Complete option combinations and output parity
+options | global and per-user options, repeated groups | parity of defaults, conflicts, stdout, stderr, status | reject invalid combinations before IO | pending | [19 parser statuses](../tests/cli_reference.py) and [11 behavioral cases](../tests/behavior.py) | Complete option combinations and output parity
 automation | watch, threads, progress, SMTP, scripts, web UI | bounded workers, explicit notifications | cancellation, interval, provider errors | pending | [Inventory only](../docs/options.md) | Watch, workers, SMTP, scripts and UI
 isolation | two accounts with overlapping IDs and zones | isolate caches, credentials, temp files and retries | refuse cross-owner access | pending | [Reject wrong session and foreign catalog](../tests/client.rs) | Multi-store and cross-process validation
 redaction | sentinel secrets in headers, payloads, paths, errors | no leaks in logs, reports or artifacts | fail closed on unknown error | pending | [Sentinel on errors and reflected JSON](../tests/network.py) | Full artifact and diagnostic review
 paths | absolute, traversal, symlinks, device names | writes under chosen root only | reject escaping or racing links | pending | [Private stable root, no replacement](../tests/transfer.rs) | Hostile ancestor changes and other filesystems
-redirects | allowed hosts, redirects, DNS, credentials | HTTPS allowlist, strip credentials | reject private destinations, downgrade and loops | pending | [One unauthenticated same-origin public hop](../tests/network.py) | Independent TLS and DNS validation
+redirects | allowed hosts, redirects, DNS, credentials | HTTPS allowlist, strip credentials | reject private destinations, downgrade and loops | pending | [Direct TLS, wrong CA, expiry, hostname and redirects](../tests/cloud.py) | Independent TLS and DNS validation
 resources | hostile pages, bodies, retries, deadlines | cap bytes, depth, concurrency and backoff | cancel promptly, no partial success | pending | [Timeout, byte and retry bounds](../tests/network.py) | Sustained concurrency and stress
 integrity | injected crash at every write boundary | previous data or verified complete commit | rollback and idempotent restart | pending | [Hash and exclusive publication](../tests/transfer.rs) | Crash injection and directory durability
 fuzz | malformed JSON, cursors, CLI, metadata | bounded property and fuzz runs | no crash or secret echo | pending | [Deterministic mutations](../tests/properties.rs) | Long-running fuzz campaigns
 security | dependency and secret scans, reviewed findings | zero open high or critical issues and leaks | block on missing report | pending | [Local dependency and secret scans](../ci/secrets.sh) | Independent high and critical review
 platform | isolated JVM, Android ABIs, emulator, WebView, Chromium | parity, disabled by default, offline restart, clear, CORS | fallback and denied external access | pending | [Isolated lab evidence kept separately](../docs/contract.md) | Device, WebView and hosted acceptance
-performance | release Rust, UniFFI, Kotlin, upstream on identical large libraries | p50/p95/p99, throughput, peak RSS, FFI overhead | block confirmed regressions over 10% | pending | [Synthetic release projection comparisons](../tests/performance.py) | Dedicated host, JVM and device budgets
+performance | release Rust, UniFFI, Kotlin, upstream on identical large libraries | p50/p95/p99, throughput, peak RSS, FFI overhead | block confirmed regressions over 10% | pending | [Paired release builds with A/A controls](../tests/paired.py) | Dedicated host, JVM and device budgets
 package | locked source package, clean install, SDK client | verify checksums and smoke test from archive | no publication on mismatch | pending | [Clean local installation and smoke tests](../ci/package.sh) | Hosted provenance and approval
 
 ## Reference changes
@@ -53,10 +53,17 @@ cover incomplete scan diagnostics, suffixed delete-list matches and dry-run near
 Keep those cases separate from the pinned baseline.
 
 Benchmark with identical fixture hashes, host, toolchains and warmup. Alternate execution order over
-five independent processes per implementation. Freeze median metrics from a reviewed baseline.
+at least five independent processes per implementation. Freeze median metrics from a reviewed baseline.
 Repeat any greater than 10% increase in latency or memory or decrease in throughput in a second batch.
 A confirmed regression or absent comparable measurements blocks release. Measure native projection,
 binding-only echo and end-to-end parsing separately. Never test against live accounts.
+
+## Hosted verification
+
+Verify runs read-only on pull requests, main and manual dispatch. The preview checks the installed source package
+including MCP, local HTTP, synthetic CloudKit TLS and a temporary Secret Service. The separate performance job
+uploads raw paired measurements even when noise blocks acceptance. The release-contract job fails while requirements
+lack evidence. No job publishes a release. See [direct read boundaries](cloud.md) and [benchmark protocol](network.md).
 
 ## Partial offline evidence
 
