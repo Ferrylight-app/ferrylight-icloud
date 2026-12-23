@@ -31,6 +31,18 @@ def failure_site(stderr):
     return "package line " + step + ", frames " + " ".join(f"{name}:{line}" for name,line in sites[-5:])
 
 
+def reference_site(stderr):
+    lines=re.findall(rb"^REFERENCE_STEP ([1-9][0-9]{0,2})$",stderr,re.MULTILINE)
+    line=lines[-1].decode() if lines else "unknown"
+    detail=[]
+    for index,mirror,status in re.findall(
+            rb"^HELPER_FETCH ([1-9][0-9]?) (mirrors[.]edge[.]kernel[.]org|archive[.]ubuntu[.]com) ([1-9][0-9]{0,2})$",
+            stderr,re.MULTILINE):
+        phase="TLS handshake" if status==b"35" else "download"
+        detail.append(f"helper {int(index)} {mirror.decode()} curl {int(status)} {phase}")
+    return "reference line "+line+" "+" ".join(detail[-2:])
+
+
 def capture(stage):
     table = {"reference":REFERENCE, "package":PACKAGE}[stage]
     markers = {key:secrets.token_hex(16) for key in ("FL_FIRST", "FL_SECOND", "FL_VAULT")}
@@ -42,6 +54,8 @@ def capture(stage):
         # Never pass arbitrary diagnostics or command escapes through to the runner.
         if stage == "package":
             print(failure_site(result.stderr), file=sys.stderr)
+        else:
+            print(reference_site(result.stderr),file=sys.stderr)
         sys.exit(f"{stage} failed with status {result.returncode}. Reproduce with bash ci/{stage}.sh")
     if stage == "reference":
         scan(Path("target/comparisons.jsonl").read_bytes(), values)

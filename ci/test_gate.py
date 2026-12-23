@@ -7,7 +7,7 @@ import subprocess
 import os
 import unittest
 import gate
-from capture import scan, failure_site
+from capture import scan, failure_site, reference_site
 
 
 def timed_sample(row):
@@ -28,6 +28,13 @@ def timed_sample(row):
 
 
 class Evidence(unittest.TestCase):
+    def test_reference_diagnostics_cannot_echo_untrusted_strings(self):
+        message=(b"helper password\nHELPER_FETCH 2 mirrors.edge.kernel.org 35\n"
+                 b"HELPER_FETCH 3 other.invalid 35\nHELPER_FETCH 2 archive.ubuntu.com 35::error::token\n"
+                 b"REFERENCE_STEP 29\nREFERENCE_STEP 19::error::secret\n")
+        self.assertEqual(reference_site(message),"reference line 29 helper 2 mirrors.edge.kernel.org curl 35 TLS handshake")
+        self.assertEqual(reference_site(b"secret"),"reference line unknown ")
+
     def test_package_failure_keeps_only_known_frame_numbers(self):
         message = (b'  File "/tmp/secret/tests/direct.py", line 812, in secret\n'
                    b'  File "/tmp/tests/secrets.py", line 124, in secret\n'

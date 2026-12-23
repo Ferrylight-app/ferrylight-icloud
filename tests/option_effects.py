@@ -1,5 +1,6 @@
 """One-factor experiments on the installed gateway downloader, independent of the argv error inventory."""
 import hashlib
+import os
 import secrets
 from pathlib import Path
 import subprocess
@@ -85,4 +86,16 @@ def collect(launcher):
         compare("ok",[],target)
         for flag in ("--auth-only","--list-libraries","--list-albums"):
             compare("live",[],[flag])
-    return dict(blob=digest,comparisons=rows)
+        info=[]
+        for flag in ("--help","--version"):
+            trials=[]
+            for args in ([],[flag]):
+                network.calls.clear()
+                with tempfile.TemporaryDirectory(dir=root) as folder:
+                    trial=subprocess.run([launcher,"gateway",*args],cwd=folder,stdin=subprocess.DEVNULL,
+                        capture_output=True,timeout=10,env=dict(os.environ,COLUMNS="80",LC_ALL="C",NO_COLOR="1"))
+                    assert not network.calls and not list(Path(folder).iterdir())
+                    trials.append([secrets.token_hex(16),args,trial.returncode,hashlib.sha256(trial.stdout).hexdigest(),
+                                   hashlib.sha256(trial.stderr).hexdigest(),len(network.calls),len(list(Path(folder).iterdir()))])
+            info.append(trials)
+    return dict(blob=digest,comparisons=rows,info=info)

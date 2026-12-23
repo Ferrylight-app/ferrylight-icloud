@@ -3,6 +3,8 @@ from pathlib import Path
 import hashlib
 import json
 import re
+import option_contract as options
+from functools import cache
 
 MOBILE = "commands.mobile_cli"
 OPTIONS = "commands.options"
@@ -43,6 +45,12 @@ SOURCE={MOBILE:"6cc05a48c0224d1d80d6fbcc3aee131a13fba2af",ANDROID:"6cc05a48c0224
 FILES={"preview":"commands-extra.json","platform":"android-extra.json"}
 
 
+@cache
+def option_schema():
+    return {flag:item for group in json.loads(Path("clients/options.json").read_text()).values()
+            for item in group for flag in item["flags"] if flag.startswith("--")}
+
+
 def requirements(effects):
     # Call only after delivery.option_effects checked both sides and 31 exact scripts.
     flags={next(k for k in row["flags"] if k.startswith("--"))
@@ -50,7 +58,10 @@ def requirements(effects):
     checked={right[1][len(left[1])] for _,left,right in effects["comparisons"]}
     if len(flags)!=66 or len(checked)!=31 or not checked<=flags:
         raise ValueError("unverified option set")
-    return {**EXTRA,OPTIONS:{k:"baseline option effect" for k in sorted(flags-checked)}}
+    remaining=flags-checked
+    if remaining!={"--"+name for name in set(options.SCENARIOS)|options.INFO}:
+        raise ValueError("unmapped option")
+    return {**EXTRA,OPTIONS:{k:options.SCENARIOS.get(k[2:],("","")) for k in sorted(remaining)}}
 
 
 def digest(row):
@@ -70,7 +81,7 @@ def validate(key, name, steps, row, identity, artifact, used):
     ref,actual=row["reference"],row["actual"]
     observer=row["observations"]
     require(len(ref)==len(actual)==len(observer)==(2 if key==OPTIONS else 1))
-    for a,b,o in zip(ref,actual,observer,strict=True):
+    for side,(a,b,o) in enumerate(zip(ref,actual,observer,strict=True)):
         for run in (a,b):
             require(set(run)=={"id","input","argv","code","stdout","stderr","events","files"})
             require(re.fullmatch("[0-9a-f]{32}",run["id"]) and run["id"] not in used)
@@ -81,13 +92,25 @@ def validate(key, name, steps, row, identity, artifact, used):
             require(isinstance(run["events"],list) and all(isinstance(e,str) for e in run["events"]))
         require({**a,"id":b["id"]}==b)
         require(not any(v in ("--test-operation","--test-ca") for v in b["argv"]))
-        require(o==dict(id=b["id"],input=b["input"],events=b["events"],files=b["files"],
-                        binding=digest([identity,artifact,key,name,b])))
+        receipt=dict(id=b["id"],input=b["input"],events=b["events"],files=b["files"],
+                     binding=digest([identity,artifact,key,name,b]))
+        if key==OPTIONS:
+            code,out,err,events=options.expected(name,side)
+            require((b["code"],b["stdout"],b["stderr"],b["events"])==(code,out,err,events))
+            channels=options.probes(events)
+            require(b["files"]==digest(channels["disk"]))
+            receipt["channels"]=channels
+            if name[2:] in options.INFO:
+                require(b["argv"]==["gateway"]+([name] if side else []))
+        require(o==receipt)
     if key==OPTIONS:
         base,candidate=actual
         require(name not in base["argv"] and candidate["argv"] in
                 [base["argv"]+[name],base["argv"]+[name,"_"]])
-        require(candidate["code"]==0 and base["code"] in (0,1,2))
+        option=option_schema()[name]
+        suffix=[name] if option.get("action")=="store_true" else [name,"_"]
+        require(candidate["argv"]==base["argv"]+suffix and base["argv"] and
+                base["argv"][0] in ("gateway","direct","sync"))
         require(any(base[k]!=candidate[k] for k in ("stdout","stderr","files","events")))
     else:
         run=actual[0]

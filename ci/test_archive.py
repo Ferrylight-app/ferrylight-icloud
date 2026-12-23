@@ -82,7 +82,36 @@ def test(source, sha):
         except (ValueError,TypeError,IndexError):
             continue
         raise RuntimeError("unbound direct observations accepted")
+    import copy
+    for item in range(2):
+        for side in range(2):
+            for field in range(7):
+                mutated=copy.deepcopy(row["effects"])
+                trial=mutated["info"][item][side]
+                trial[field]=99 if field in (2,5,6) else "changed"
+                try:
+                    delivery.option_effects(mutated)
+                except ValueError:
+                    continue
+                raise RuntimeError("incorrect information command accepted")
     pairs=row["effects"]["comparisons"]
+    for i,pair in enumerate(pairs):
+        for side in (1,2):
+            for field in (2,3,4,5,6):
+                altered=list(pair[side])
+                if field==2:
+                    altered[field]=9
+                elif field in (3,4):
+                    altered[field]="0"*64
+                else:
+                    altered[field]=altered[field][:-1] if altered[field] else [["unexpected",None]]
+                modified=list(pair)
+                modified[side]=altered
+                try:
+                    delivery.option_effects(dict(row["effects"],comparisons=pairs[:i]+[modified]+pairs[i+1:]))
+                except ValueError:
+                    continue
+                raise RuntimeError(f"option pair {i} side {side} field {field} accepted substitution")
     for variant in (pairs[:-1], [[m,a,a] for m,a,b in pairs], [[m,a,[*b[:5],[],[]]] for m,a,b in pairs]):
         try:
             delivery.gateway(dict(row,effects=dict(row["effects"],comparisons=variant)),sha,package)

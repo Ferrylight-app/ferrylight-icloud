@@ -186,3 +186,17 @@ token it rechecks the endpoint, account and zone scope. After 64 successful
 cycles or a restart the next cycle reads a full snapshot. A failed read leaves
 the batch unsuccessful while independent profiles can finish. Failed cycles
 are not silently retried. These checks do not prove Direct media sync.
+
+### Supplemental option checks
+
+The installed gateway runs 31 one-variable scenarios plus two independent
+information checks with COLUMNS=80. Each information check starts with no
+option and verifies exact output, status, a quiet filesystem and no HTTP
+requests. The observed outputs are never substituted for upstream runs.
+
+ci/option_contract.py specifies planned normalized experiments for the
+remaining comparisons. The seven observer channels separate filesystem,
+network, provider, recipient, browser, console and interval observations.
+Matching declarations alone cannot authenticate execution. Independent
+collectors for all those channels and the reference are still outstanding.
+Their in-memory unit controls cannot contribute to the installed count.

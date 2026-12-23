@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+trap 'printf "REFERENCE_STEP %d\n" "$LINENO" >&2' ERR
 ref=7c6eb78437be996e15adb8716e23d187387dc518
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT

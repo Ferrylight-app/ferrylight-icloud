@@ -20,7 +20,7 @@ def require(ok):
 
 def option_effects(evidence):
     """Check both members of each installed comparison against expected behavior."""
-    require(isinstance(evidence,dict) and set(evidence)=={"blob","comparisons"})
+    require(isinstance(evidence,dict) and set(evidence)=={"blob","comparisons","info"})
     blob=evidence["blob"]
     require(re.fullmatch("[0-9a-f]{64}",blob))
     rows=evidence["comparisons"]
@@ -80,6 +80,15 @@ def option_effects(evidence):
             require(re.fullmatch("[0-9a-f]{32}",actual[0]) and actual[0] not in seen)
             seen.add(actual[0])
             require(type(actual[2]) is int and actual[1:]==want)
+    import option_contract
+    for trials,flag in zip(evidence["info"],("--help","--version"),strict=True):
+        for trial,side in zip(trials,(0,1),strict=True):
+            ident=trial[0]
+            require(re.fullmatch("[0-9a-f]{32}",ident) and ident not in seen)
+            seen.add(ident)
+            code,out,err,events=option_contract.expected(flag,side)
+            require(not events and type(trial[2]) is int and type(trial[5]) is int and type(trial[6]) is int)
+            require(trial[1:]==[[flag] if side else [],code,out,err,0,0])
 
 
 def gateway(row, revision, archive):
@@ -147,7 +156,7 @@ def single_file_upload(row):
     require(audit[0][2]==audit[1][2]!=audit[2][2])
     start=next(i for i,r in enumerate(expected) if r[0]==names["index-corrupt"])
     expected[start:start]=[[names["mobile-"+k],audit[i][2],row["original"]] for k,i in
-        (("verify",0),("verify",1),("verified",0),("verified",1),("resolve",2))]
+        (("verify",0),("verify",1),("verified",0),("verified",1),("metadata-change",0),("metadata-change",1),("resolve",2))]
     require(row["readbacks"]==expected)
     return {"direct.upload"}
 
