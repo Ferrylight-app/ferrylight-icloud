@@ -81,3 +81,6 @@ The following checks exercise normalized input only. These groups remain pending
   Face crop retrieval and service-provided covers remain pending.
 * account uses tests/account.rs for normalized usage, scope checks, participant IDs, quota and overflow.
 * album_writes uses tests/mutation.rs for detached edits. No remote write adapter is present.
+* cleanup uses tests/cleanup.rs for a read-only candidate filter on two consecutive complete scans.
+  It requires matching scope, Recently Deleted evidence and unchanged unique ownership.
+  It never authorizes or performs a filesystem change.
