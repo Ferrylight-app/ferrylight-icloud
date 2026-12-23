@@ -2,13 +2,8 @@
 set -euo pipefail
 out="$PWD/target/binding"
 j="$out/jvm"
-mkdir -p "$j"
-while read -r hash file suffix; do
-    if ! test -f "$j/$file"; then
-        curl --retry 3 -fsSL "https://repo.maven.apache.org/maven2/$suffix" -o "$j/$file"
-    fi
-    echo "$hash  $j/$file" | sha256sum -c -
-done < ci/binding/jvm.lock
+python3 -B ci/binding/test_jars.py
+bash ci/binding/jars.sh "$j"
 export CARGO_TARGET_DIR="$PWD/target/bridge"
 opts=(--locked --manifest-path ci/binding/Cargo.toml)
 CARGO_PROFILE_DEV_DEBUG=0 cargo build "${opts[@]}" --features generator --bin generator
