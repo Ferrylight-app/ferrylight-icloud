@@ -5,7 +5,7 @@ the installed surface and what a successful regression run still leaves open.
 The separate delivery job requires evidence from a clean install. It verifies
 the sealed archive, actual subprocess exits, gateway calls, uploaded bytes,
 readback, cancellation and logout. It currently refuses full delivery because
-there is incomplete evidence for direct renewal, account data, writes and
+there is incomplete evidence for direct account data, writes and
 the entire mobile and automation contract. No production service was contacted.
 
 | Group | Reachable from the package | Unproven or unavailable |
@@ -14,7 +14,7 @@ the entire mobile and automation contract. No production service was contacted.
 | stdio | MCP SDK handshake and read-only inline projection | No session or disk access by design |
 | login | Gateway login and direct SRP over TLS | Live compatibility, repair and regional endpoints |
 | challenge | Direct device and SMS challenges with trust failures | Phone selection discovery and hardware keys |
-| sessions | Gateway Secret Service lease, restore, renewal, revoke and local removal | Direct rotation tested, failed persistence recovery remains open |
+| sessions | Gateway Secret Service lease, restore, renewal, revoke and local removal | Direct rotation and failed-save cleanup tested, seamless recovery remains open |
 | account | Gateway quota and participant IDs, direct quota | Direct participants and shared-library management |
 | zones | Direct private and shared listing with an existing session | Other provider schemas and production mapping |
 | albums | Direct inventory and gateway membership readback | Complete mobile album behavior |
@@ -67,8 +67,8 @@ subprocess, the peer's ordered host, method, path and status observations,
 and hashes of files after each invocation. The preview seals copies of both
 installed executables for digest comparison. The delivery consumer never
 executes those copies. No request bodies or signed query strings are stored.
-The direct validator grants login, challenge, restore and logout for the
-synthetic contract alone. Renewal lacks a failed-save scenario. Account
+The direct validator grants login, challenge, restore, renewal and logout for the
+synthetic contract alone. Renewal also covers an interrupted keyring connection after remote rotation. Account
 lacks participants. A single JPEG transfer and a conditional favorite
 readback do not cover the full upload or mutation requirements. The table
 also lists surfaces outside the separately enumerated delivery keys.

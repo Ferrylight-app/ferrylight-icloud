@@ -149,13 +149,19 @@ class Peer(BaseHTTPRequestHandler):
         if path.endswith("/accountLogin"):
             assert data["dsWebAuthToken"] == token and data["extended_login"] is True
             if trusted:
-                assert data["trustToken"] == ("" if mode=="trusted" else trust)
+                assert data["trustToken"] == ("" if mode in ("trusted","lost-store") else trust)
                 if mode == "timeout":
                     return self.send(503)
                 token, cookie = rnd(), rnd()
+                if mode == "lost-store":
+                    # Remove only this child's alias after the real lookup and peer rotation.
+                    alias.unlink()
                 headers = {"Set-Cookie":"X-APPLE-WEBAUTH-TOKEN="+cookie+"; Domain=.icloud.com; Path=/; Secure; HttpOnly",
                            "X-Apple-Session-Token":token}
         else:
+            if mode == "invalidated":
+                assert not good and self.headers.get("Cookie") == "X-APPLE-WEBAUTH-TOKEN="+previous
+                return self.send(401)
             assert good
             if path.endswith("/logout"):
                 assert data == {"trustBrowser":False,"allBrowsers":False}
@@ -182,6 +188,9 @@ class Peer(BaseHTTPRequestHandler):
 
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
+    bus = os.environ["DBUS_SESSION_BUS_ADDRESS"]
+    assert bus.startswith("unix:path=")
+    alias = root/"test-bus"
     ca, key = root/"local.pem", root/"key"
     subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","1","-subj","/CN=localhost",
                     "-addext","subjectAltName=IP:127.0.0.1","-keyout",key,"-out",ca], check=True, capture_output=True)
@@ -204,8 +213,14 @@ with tempfile.TemporaryDirectory() as tmp:
     def run(name, args, expected, stage, stdin="", behavior="", accepted=False, account=profile):
         global case, mode
         case, mode = rnd(), behavior
+        env = os.environ.copy()
+        if mode == "disconnected":
+            env["DBUS_SESSION_BUS_ADDRESS"] = "unix:path="+str(root/"absent")
+        elif mode == "lost-store":
+            alias.symlink_to(bus.split(",",1)[0].split("=",1)[1])
+            env["DBUS_SESSION_BUS_ADDRESS"] = "unix:path="+str(alias)
         p = subprocess.run([exe,"direct","--local-ca",ca,"--port",str(server.server_port),account,*args],
-                           env=dict(os.environ, DBUS_SESSION_BUS_ADDRESS="unix:path="+str(root/"absent")) if mode=="disconnected" else None,
+                           env=env,
                            cwd=root, input=stdin.encode(), capture_output=True, timeout=20)
         assert not errors and not p.stderr and all(s.encode() not in p.stdout for s in (user,password,code,flow,trust,token or "-",cookie or "-") if s != "-"), name
         reply = json.loads(p.stdout)
@@ -256,6 +271,13 @@ with tempfile.TemporaryDirectory() as tmp:
     run("local-clear",["restore"],1,"vault")
     run("trusted",["login"],0,"login",credentials,"trusted")
     run("revoke",["logout"],0,"logout")
+    run("second",["login"],0,"login",credentials,"trusted")
+    previous = cookie
+    run("lost-store",["renew"],1,"save",behavior="lost-store")
+    assert previous != cookie
+    run("invalidated",["restore"],1,"validate",behavior="invalidated")
+    run("stale-logout",["logout"],1,"revocation-uncertain",behavior="invalidated")
+    run("stale-clear",["restore"],1,"vault")
     server.shutdown()
     if "FL_DIRECT" in os.environ:
         report = dict(revision=os.environ["EXPECTED_SHA"],run=os.environ["GITHUB_RUN_ID"],

@@ -129,11 +129,18 @@ def direct(row, revision, archive):
         expect("trusted",0,"login",[init,a("signin/complete"),account],authenticated=True)
         expect("revoke",0,"logout",[s("logout")])
 
-    for operation in (login,challenge,restore,renewal,media,logout):
+    def failed_persistence():
+        expect("second",0,"login",[init,a("signin/complete"),account],authenticated=True)
+        expect("lost-store",1,"save",[account])
+        expect("invalidated",1,"validate",[s("validate",401)])
+        expect("stale-logout",1,"revocation-uncertain",[s("logout",401)])
+        expect("stale-clear",1,"vault")
+
+    for operation in (login,challenge,restore,renewal,media,logout,failed_persistence):
         operation()
     require(len(records)==len(row["cases"]) and row["server"]==network and row["files"]==snapshots)
     # Quota, single JPEG creation and a favorite readback cover only parts of their groups.
-    return {"direct.login","direct.challenge","direct.restore","direct.logout"}
+    return {"direct.login","direct.challenge","direct.restore","direct.renewal","direct.logout"}
 
 
 def missing(observed):
