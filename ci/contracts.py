@@ -19,6 +19,7 @@ PACKAGE = {
     "installed": "installed archive CLI and SDK checks complete",
 }
 REFERENCE = {
+    "metadata": "24 normalized metadata projections against build_metadata",
     "ref_media": MEDIA,
     "filenames": "collision suffix, extensionless and Live filenames against upstream",
     "sidecars": "EXIF and XMP round trips against piexif and upstream metadata",

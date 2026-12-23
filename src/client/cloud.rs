@@ -383,7 +383,11 @@ impl<S: Store> Cloud<S> {
             let reply = self.post(z.database, "records/query", query)?;
             verify_zone(&reply, z)?;
             if let Some(t) = reply.get("syncToken") {
-                token = Some(text(t)?.to_string())
+                let current = text(t)?;
+                if token.as_deref().is_some_and(|earlier| earlier != current) {
+                    return Err(Error::Stale);
+                }
+                token = Some(current.to_string())
             }
             let mut masters = BTreeMap::new();
             let mut assets = Vec::new();

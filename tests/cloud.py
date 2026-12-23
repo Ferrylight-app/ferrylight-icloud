@@ -138,6 +138,8 @@ class Handler(BaseHTTPRequestHandler):
                 rank = fields["startRank"]
                 if rank == 0:
                     out = dict(records=[master(), asset("a"), asset("b")], continuationMarker="opaque")
+                    if mode == "split-snapshot":
+                        out["syncToken"] = "previous"
                 elif rank == 2:
                     assert data["continuationMarker"] == "opaque"
                     out = dict(records=[master(), asset("b")])
@@ -213,7 +215,7 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
     if os.environ.get("COMPARE_REFERENCE") == "1":
         from behavior import compare
         compare(run, asset, master)
-    for mode in ("busy", "marker", "wrong-zone", "cycle", "stale", "missing", "redirect"):
+    for mode in ("busy", "marker", "split-snapshot", "wrong-zone", "cycle", "stale", "missing", "redirect"):
         run("--refresh", code=1)
         if mode == "redirect":
             assert len(calls) == 1

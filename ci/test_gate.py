@@ -17,6 +17,23 @@ class Evidence(unittest.TestCase):
     def verify(self, raw=None, anchor=None, identity=None):
         return gate.verify(raw or self.raw, anchor or self.anchor, identity or self.identity, "preview")
 
+    def test_metadata_requires_reference_projection(self):
+        self.assertIn("metadata", gate.REQUIRE["metadata"].split())
+        self.assertEqual(gate.REFERENCE["metadata"], "24 normalized metadata projections against build_metadata")
+
+    def test_fuzz_requires_growth_and_both_campaigns(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp)/"fuzz.log"
+            stats = "edges=11 seeds=3 initial=10\n"
+            campaigns = "".join(f"PASS {case}\n" for case in gate.FUZZ.values())
+            log.write_text(stats + campaigns)
+            self.assertEqual(gate.fuzz_cases(log), list(gate.FUZZ))
+            for bad in (campaigns, stats*2 + campaigns, stats + campaigns.splitlines()[0],
+                        stats.replace("11", "10") + campaigns, stats + campaigns*2):
+                log.write_text(bad)
+                with self.assertRaises(ValueError):
+                    gate.fuzz_cases(log)
+
     def test_canary_encodings(self):
         for value in (b"secret", b"c2VjcmV0", b"736563726574", rb"\u0073\u0065\u0063\u0072\u0065\u0074"):
             with self.assertRaises(ValueError):
