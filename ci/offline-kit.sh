@@ -69,26 +69,33 @@ python3 -B - <<'PY'
 import base64,gzip,hashlib,json,subprocess,time,budget
 from pathlib import Path
 out=[]
+pids=set()
 for phase in ('initial','reopened'):
     def adb(*args):
         return subprocess.check_output(['adb',*args],text=True,timeout=25)
     adb('shell','am','force-stop','org.ferrylight.lab.offline')
     adb('logcat','-c')
     adb('shell','am','start','-W','-n','org.ferrylight.lab.offline/.Check',*(['--ez','timing','true'] if phase=='reopened' else []))
+    # logcat -c alone cannot identify the launch which wrote a record.
+    pid=adb('shell','pidof','org.ferrylight.lab.offline').strip()
+    assert pid.isdecimal() and pid not in pids, (phase,"expected one fresh process")
+    pids.add(pid)
+    def records(tag):
+        return adb('logcat','-b','main','--pid='+pid,'-d','-v','raw','-s',tag+':I')
     for _ in range(30):
-        log=adb('logcat','-d','-v','raw','-s','OfflineCheck:I')
+        log=records('OfflineCheck')
         rows=[s for s in log.splitlines() if s.startswith('{')]
         if rows: break
         time.sleep(.5)
-    assert len(rows)==1
-    result=json.loads(rows[0])
+    assert len(rows)==1, (phase,"expected one report",len(rows))
+    result=json.loads(rows[0],object_pairs_hook=budget.unique)
     assert result==dict(version="0.1.0-check",revision=Path('REVISION').read_text().strip(),abi="x86_64",phase=phase,result="PASS")
     out.append(result)
 report=dict(environment="emulator",apk=hashlib.sha256(Path('Ferrylight-Offline-Check.apk').read_bytes()).hexdigest(),results=out)
 Path('../emulator.json').write_text(json.dumps(report,indent=2)+'\n')
 print(json.dumps(report))
 for _ in range(120):
-    lines=adb("logcat","-d","-v","raw","-s","OfflineTiming:I").splitlines()
+    lines=records("OfflineTiming").splitlines()
     if "end" in lines: break
     time.sleep(.5)
 assert lines[-1]=="end"
