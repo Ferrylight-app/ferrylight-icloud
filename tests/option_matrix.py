@@ -91,7 +91,7 @@ def bound(rows,program):
 def stamp(name):
     fields=[name,args(name,0),args(name,1),digest(network.JPEG),1700000000000,
             "SharedSync-one" if name.startswith("prune") else "PrimarySync","alice","v2",
-            digest(Path(__file__).read_bytes())]]
+            digest(Path(__file__).read_bytes())]
     return digest(json.dumps(fields,separators=(",",":")).encode())
 
 class Requests:
