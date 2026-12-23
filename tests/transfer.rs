@@ -108,11 +108,17 @@ fn refusal_limits_and_cancellation_during_transfer() {
     let r = resource();
     let mut replies = 0;
     let result = download(
-        &r,
+        &Resource {
+            size: 65,
+            ..resource()
+        },
         vec![],
-        |_| {
+        |offset| {
             replies += 1;
-            Ok(reply(200, 0, b"a"))
+            Ok(Reply {
+                total: 65,
+                ..reply(206, offset, b"a")
+            })
         },
         || false,
     );
@@ -201,4 +207,37 @@ fn reconnect_preserves_only_valid_ranges() {
         Err(Error::Integrity)
     );
     assert!(buffer.is_empty());
+}
+
+#[test]
+fn ignored_range_can_restart_only_once() {
+    use ferrylight_icloud::transfer::resume;
+    for code in [200, 206] {
+        let mut buffer = b"x".to_vec();
+        let mut calls = 0;
+        assert_eq!(
+            resume(
+                &resource(),
+                &mut buffer,
+                |_| {
+                    calls += 1;
+                    Ok(reply(code, 0, if calls == 1 { b"ab" } else { b"c" }))
+                },
+                || false
+            ),
+            Err(Error::Range)
+        );
+        assert_eq!(calls, 2);
+        assert_eq!(buffer, b"ab");
+        assert_eq!(
+            download(
+                &resource(),
+                b"x".to_vec(),
+                |_| Ok(reply(code, 0, b"abc")),
+                || false
+            )
+            .unwrap(),
+            b"abc"
+        );
+    }
 }

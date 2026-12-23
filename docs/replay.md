@@ -41,7 +41,7 @@ Use `--help` or `--version` without stdin for discovery. Replay output is JSON. 
   Optional top-level `partial` in the same format seeds a resumed download. Use transfer::resume to retain
   an incomplete buffer after transport failure. A failed checksum clears the buffer.
   Rust callers can inject arbitrary bytes and a partial buffer via transfer::download.
-  A 206 must match the next byte. A 200 restarts at zero. No redirects. Maximum 64 replies and 16 MiB per file.
+  A 206 must match the next byte. A 200 or 206 from zero may restart a partial transfer once per call. No redirects. Maximum 64 replies and 16 MiB per file.
   A matching size and SHA-256 are required before publication. This proves consistency with the manifest.
   Authenticate the manifest separately. The CLI keeps partial bytes only for the current process.
 * Output requires both `--directory` and `--name`. Supply a private, existing, stable directory with trusted ancestors.
@@ -118,3 +118,7 @@ and token. Deleting a collection preserves all media. Tests in tests/mutation.rs
 Each terminal token validates staged album edits and removals. A later reappearance of a deleted ID
 does not restore former membership. A refresh allows at most one million album, parent and member
 visits across its checkpoints. Split large batches at complete transaction boundaries.
+
+The reference suite also compares final bytes against the upstream response writer in 12 cases
+around the 16 KiB chunk boundary. The harness explicitly sets append mode from the supplied offset.
+It tests the writer and the replay CLI, without invoking the upstream HTTP client or retry policy.

@@ -47,6 +47,7 @@ pub fn resume(
     if part.len() > expected.size {
         return Err(Error::Range);
     }
+    let mut restarted = false;
     for attempt in 0..=64 {
         if cancelled() {
             return Err(Error::Cancelled);
@@ -59,7 +60,7 @@ pub fn resume(
         }
         let reply = fetch(part.len())?;
         match reply.status {
-            200 if reply.offset == 0 => (),
+            200 | 206 if reply.offset == 0 && !restarted => (),
             206 if reply.offset == part.len() => (),
             200 | 206 | 416 => return Err(Error::Range),
             code => status(code)?,
@@ -70,7 +71,8 @@ pub fn resume(
         {
             return Err(Error::Range);
         }
-        if reply.status == 200 {
+        if reply.offset == 0 && !part.is_empty() {
+            restarted = true;
             part.clear();
         }
         part.extend(reply.bytes);

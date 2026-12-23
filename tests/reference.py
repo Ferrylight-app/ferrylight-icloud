@@ -59,3 +59,49 @@ for hidden in (0, 1):
                 assert actual["offsetSeconds"] == ref.CreateDate.utcoffset().total_seconds()
                 count += 1
 print(f"PASS {count} normalized metadata projections against build_metadata")
+
+import datetime
+import hashlib
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from requests import Response
+from icloudpd.download import download_response_to_path
+
+count = 0
+for length in (16383, 16384, 16385):
+    content = bytes(i % 256 for i in range(length))
+    for mode in ("continue", "restart200", "restart206", "split"):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            part = root / "ref.part"
+            output = root / "ref.bin"
+            partial = b"" if mode == "split" else content[:100]
+            part.write_bytes(partial)
+            chunks = {
+                "continue": [(206, 100, content[100:])],
+                "restart200": [(200, 0, content)],
+                "restart206": [(206, 0, content)],
+                "split": [(206, 0, content[:100]), (206, 100, content[100:])],
+            }[mode]
+            replies = []
+            for index, (status, start, body) in enumerate(chunks):
+                response = Response()
+                response.status_code = status
+                response._content = body
+                response._content_consumed = True
+                if status == 206:
+                    response.headers["Content-Range"] = f"bytes {start}-{start + len(body) - 1}/{length}"
+                done = download_response_to_path(response, str(part), bool(start), str(output),
+                                                 datetime.datetime(2020, 1, 1, tzinfo=datetime.timezone.utc), length)
+                assert done == (index == len(chunks) - 1)
+                replies.append(dict(status=status, offset=start, total=length, body=list(body)))
+            manifest = dict(size=length, sha256=hashlib.sha256(content).hexdigest())
+            row = dict(id="a", kind="image", master={"resOriginalRes": {"value": manifest}}, asset={})
+            page = dict(status=200, zone="PrimarySync", changes=[row], token="t1")
+            data = dict(libraries=[dict(zone="PrimarySync", indexed=True, pages=[page])],
+                        partial=list(partial), responses=replies)
+            subprocess.run([sys.argv[1], "--id", "a", "--directory", tmp, "--name", "rust.bin"],
+                           input=json.dumps(data), text=True, capture_output=True, timeout=5, check=True)
+            assert (root / "rust.bin").read_bytes() == output.read_bytes() == content
+            count += 1
+print(f"PASS {count} binary transfers against download_response_to_path with explicit append policy")
