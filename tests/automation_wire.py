@@ -82,9 +82,9 @@ def exercise(root,port):
                 else:
                     assert proc.returncode==code and not out,(code,proc.returncode)
                 assert all(not x or x.encode() not in err for x in (wire.proof,wire.frame,wire.current,mail_secret,"fixture-code"))
-                if not code or err in (b"Session unavailable\n",b"expired\n"):
+                if not code or err==b"Session unavailable\n":
                     from option_runs import observed
-                    assert err in (b"Session active\n",b"Session unavailable\n",b"expired\n",b"")
+                    assert err in (b"Session active\n",b"Session unavailable\n",b"")
                     observed(cmd+extra)
                 if capture:
                     stdout=re.sub(rb":[0-9]+$",b":$PORT",banner)+out if web else out
@@ -239,6 +239,11 @@ def exercise(root,port):
             assert invoke(secure,1,smtp=True)==b"Automation failed\n"
             reject=False
             assert auth==[True] and len(messages)==2 and mail_secret.encode() not in messages[1]
+            # Record the successful TLS delivery only after the receiver
+            # confirms authentication and message arrival. A failed
+            # login or the expiry diagnostic alone cannot earn credit.
+            from option_runs import observed as record_delivery
+            record_delivery(cmd+secure)
             if os.environ.get("COMPARE_REFERENCE")=="1":
                 from unittest.mock import patch
                 import logging
