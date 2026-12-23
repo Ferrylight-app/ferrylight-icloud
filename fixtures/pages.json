@@ -1,0 +1,315 @@
+[
+  {
+    "name": "personal",
+    "input": {
+      "zone": "private/PrimarySync",
+      "cursor": null,
+      "status": 200,
+      "records": [
+        {
+          "recordName": "Dawn",
+          "recordType": "CPLAsset",
+          "deleted": false,
+          "fields": {
+            "masterRef": {
+              "value": {
+                "recordName": "m-Dawn"
+              }
+            }
+          }
+        },
+        {
+          "recordName": "Surf",
+          "recordType": "CPLAsset",
+          "deleted": false,
+          "fields": {
+            "masterRef": {
+              "value": {
+                "recordName": "m-Surf"
+              }
+            }
+          }
+        },
+        {
+          "recordName": "m-Surf",
+          "recordType": "CPLMaster",
+          "fields": {
+            "resOriginalVidComplFileType": {
+              "value": "com.apple.quicktime-movie"
+            }
+          }
+        },
+        {
+          "recordName": "m-Dawn",
+          "recordType": "CPLMaster",
+          "fields": {}
+        },
+        {
+          "recordName": "Surf",
+          "recordType": "CPLAsset",
+          "deleted": false,
+          "fields": {
+            "masterRef": {
+              "value": {
+                "recordName": "m-Surf"
+              }
+            }
+          }
+        },
+        {
+          "recordName": "Gone",
+          "recordType": "CPLAsset",
+          "deleted": true,
+          "fields": {
+            "masterRef": {
+              "value": {
+                "recordName": "m-Gone"
+              }
+            }
+          }
+        }
+      ],
+      "continuationMarker": "a:b"
+    },
+    "expected": {
+      "items": [
+        {
+          "zone": "private/PrimarySync",
+          "id": "Dawn",
+          "live": false
+        },
+        {
+          "zone": "private/PrimarySync",
+          "id": "Surf",
+          "live": true
+        },
+        {
+          "zone": "private/PrimarySync",
+          "id": "Surf",
+          "live": true
+        }
+      ],
+      "next": "c:4:a:b"
+    }
+  },
+  {
+    "name": "short",
+    "input": {
+      "zone": "private/PrimarySync",
+      "cursor": "c:4:a:b",
+      "status": 200,
+      "records": [
+        {
+          "recordName": "m-Ridge",
+          "recordType": "CPLMaster",
+          "fields": {}
+        },
+        {
+          "recordName": "Ridge",
+          "recordType": "CPLAsset",
+          "deleted": false,
+          "fields": {
+            "masterRef": {
+              "value": {
+                "recordName": "m-Ridge"
+              }
+            }
+          }
+        }
+      ],
+      "continuationMarker": null
+    },
+    "expected": {
+      "items": [
+        {
+          "zone": "private/PrimarySync",
+          "id": "Ridge",
+          "live": false
+        }
+      ],
+      "next": "r:5"
+    }
+  },
+  {
+    "name": "end",
+    "input": {
+      "zone": "private/PrimarySync",
+      "cursor": "r:5",
+      "status": 200,
+      "records": [],
+      "continuationMarker": null
+    },
+    "expected": {
+      "items": [],
+      "next": null
+    }
+  },
+  {
+    "name": "shared",
+    "input": {
+      "zone": "shared/SharedSync-demo/demo",
+      "cursor": null,
+      "status": 200,
+      "records": [
+        {
+          "recordName": "Dawn",
+          "recordType": "CPLAsset",
+          "deleted": false,
+          "fields": {
+            "masterRef": {
+              "value": {
+                "recordName": "m-Dawn"
+              }
+            }
+          }
+        },
+        {
+          "recordName": "m-Dawn",
+          "recordType": "CPLMaster",
+          "fields": {
+            "resOriginalVidComplFileType": {
+              "value": "com.apple.quicktime-movie"
+            }
+          }
+        },
+        {
+          "recordName": "Bay",
+          "recordType": "CPLAsset",
+          "deleted": false,
+          "fields": {
+            "masterRef": {
+              "value": {
+                "recordName": "m-Bay"
+              }
+            }
+          }
+        },
+        {
+          "recordName": "m-Bay",
+          "recordType": "CPLMaster",
+          "fields": {}
+        },
+        {
+          "recordName": "Dusk",
+          "recordType": "CPLAsset",
+          "deleted": false,
+          "fields": {
+            "masterRef": {
+              "value": {
+                "recordName": "m-Dusk"
+              }
+            }
+          }
+        },
+        {
+          "recordName": "m-Dusk",
+          "recordType": "CPLMaster",
+          "fields": {}
+        }
+      ],
+      "continuationMarker": null
+    },
+    "expected": {
+      "items": [
+        {
+          "zone": "shared/SharedSync-demo/demo",
+          "id": "Dawn",
+          "live": true
+        },
+        {
+          "zone": "shared/SharedSync-demo/demo",
+          "id": "Bay",
+          "live": false
+        },
+        {
+          "zone": "shared/SharedSync-demo/demo",
+          "id": "Dusk",
+          "live": false
+        }
+      ],
+      "next": "r:3"
+    }
+  },
+  {
+    "name": "marker",
+    "input": {
+      "zone": "shared/SharedSync-demo/demo",
+      "cursor": "r:3",
+      "status": 200,
+      "records": [],
+      "continuationMarker": "token"
+    },
+    "expected": {
+      "items": [],
+      "next": "c:3:token"
+    }
+  },
+  {
+    "name": "shared end",
+    "input": {
+      "zone": "shared/SharedSync-demo/demo",
+      "cursor": "c:3:token",
+      "status": 200,
+      "records": [],
+      "continuationMarker": null
+    },
+    "expected": {
+      "items": [],
+      "next": null
+    }
+  },
+  {
+    "name": "401",
+    "input": {
+      "status": 401
+    },
+    "expected": {
+      "error": "expired"
+    }
+  },
+  {
+    "name": "421",
+    "input": {
+      "status": 421
+    },
+    "expected": {
+      "error": "expired"
+    }
+  },
+  {
+    "name": "429",
+    "input": {
+      "status": 429
+    },
+    "expected": {
+      "error": "retry"
+    }
+  },
+  {
+    "name": "503",
+    "input": {
+      "status": 503
+    },
+    "expected": {
+      "error": "retry"
+    }
+  },
+  {
+    "name": "403",
+    "input": {
+      "status": 403
+    },
+    "expected": {
+      "error": "denied"
+    }
+  },
+  {
+    "name": "200",
+    "input": {
+      "status": 200
+    },
+    "expected": {
+      "error": "invalid"
+    }
+  }
+]

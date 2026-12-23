@@ -1,0 +1,11 @@
+[package]
+name = "ferrylight-icloud"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "MIT"
+description = "Offline projection of a synthetic photo library page"
+repository = "https://github.com/Ferrylight-app/ferrylight-icloud"
+
+[dependencies]
+serde_json = "1"
