@@ -582,6 +582,27 @@ class Evidence(unittest.TestCase):
         with self.assertRaises(ValueError):
             gate.compare.metrics(row,5)
 
+    def test_dedicated_monitor(self):
+        import dedicated
+        self.assertEqual(dedicated.cores("1,3-4"), {1,3,4})
+        plan = dict(cpu=1,observer=0,khz=1000,max_mC=75000)
+        data = [dict(t=(i+1)*10**9, stage="paired" if i<2 else "cross", limited=0, temp=[38000],
+                     khz=[1000]*3, cores={"1":[0,[i]*7+[0]],"2":[0,[0]*8]}) for i in range(4)]
+        dedicated.inspect_samples(data,plan,[1,2])
+        for bad in [dict(t=99*10**9),dict(limited=1),dict(temp=[80000]),dict(khz=[1000,1000,900]),
+                    dict(cores={}),dict(stage="paired")]:
+            with self.assertRaises(ValueError):
+                dedicated.inspect_samples(data[:-1]+[dict(data[-1],**bad)],plan,[1,2])
+        for cpu,index in (("1",7),("2",0)):
+            bad=copy.deepcopy(data)
+            bad[-1]["cores"][cpu][1][index]=1
+            with self.assertRaises(ValueError):
+                dedicated.inspect_samples(bad,plan,[1,2])
+        bad=copy.deepcopy(data)
+        bad[-1]["cores"]["1"][0]=1
+        with self.assertRaises(ValueError):
+            dedicated.inspect_samples(bad,plan,[1,2])
+
     def test_balanced_process_order(self):
         names = gate.compare.ORDER
         runs = [gate.compare.order(i) for i in range(len(names))]

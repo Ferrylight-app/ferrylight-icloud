@@ -117,6 +117,7 @@ def archive(root, sha):
                 source = "Cargo.toml" if path == "Cargo.toml.orig" else path
                 require(not Path(source).is_absolute() and Path(source).read_bytes() == content)
         expected = {"Cargo.lock", "Cargo.toml", "Cargo.toml.orig", ".cargo_vcs_info.json", "tests/sdk.py"}
+        expected.update({"clients/Ferrylight.kt","clients/options.json","tests/KotlinConsumer.kt"})
         expected.update(str(p) for p in Path("clients").glob("*.py"))
         for folder in ("src","examples","tests"):
             expected.update(str(p) for p in Path(folder).rglob("*.rs"))

@@ -2,6 +2,8 @@
 # Build an unpublished source preview from a clean checkout.
 set -euo pipefail
 test -z "$(git status --porcelain)"
+j="$PWD/target/package-jvm"
+bash ci/binding/jars.sh "$j"
 sha=$(git rev-parse HEAD)
 cargo package --locked
 name=ferrylight-icloud-0.1.0
@@ -38,6 +40,11 @@ python3 tests/network.py "$bin/ferrylight-fetch"
 python3 -B tests/batch.py "$bin/ferrylight-fetch"
 python3 -B tests/mirror.py
 python3 -B tests/unsupported.py "$bin"
+CARGO_TARGET_DIR="$temp/host" cargo build --offline --locked --release --example host
+java -Xmx1g -cp "$j/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect \
+  -cp "$j/kotlin-stdlib.jar" clients/Ferrylight.kt tests/KotlinConsumer.kt -d "$temp/client.jar"
+export FL_PACKAGE_HOST="$temp/host/release/examples/host"
+export FL_PACKAGE_CP="$temp/client.jar:$j/kotlin-stdlib.jar"
 bash ci/keyring.sh "$bin/ferrylight-cloud"
 python3 -B tests/option_runs.py
 echo 'PASS installed archive CLI and SDK checks complete'

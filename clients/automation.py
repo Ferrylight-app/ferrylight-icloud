@@ -463,7 +463,40 @@ def unique(items):
     return result
 
 
+def sync_catalog(args):
+    """Refresh metadata only. No password acquisition, hooks or web listener."""
+    parser=Arguments(allow_abbrev=False)
+    parser.add_argument("--client",required=True,type=Path)
+    parser.add_argument("--test-ca",type=Path)
+    parser.add_argument("-u","--username",required=True,action="append")
+    parser.add_argument("-d","--directory",required=True,action="append",type=Path)
+    parser.add_argument("--watch-with-interval",type=int,default=0)
+    parser.add_argument("--no-progress-bar",action="store_true")
+    parser.set_defaults(webui_api=False,log_level="info")
+    a=parser.parse_args(args)
+    if (len(a.username)!=len(a.directory) or len(a.username)>8 or len(set(a.username))!=len(a.username)
+            or not 0<=a.watch_with_interval<=86400 or not a.client.is_absolute()):
+        return 2
+    extra=[]
+    if a.test_ca:
+        if os.getenv("FERRYLIGHT_TEST_VAULT")!="disposable":
+            return 2
+        extra=["--test-ca",str(a.test_ca)]
+    jobs=[]
+    for i,(owner,root) in enumerate(zip(a.username,a.directory,strict=True)):
+        if (not re.fullmatch("[a-z][a-z0-9_-]{0,63}",owner) or not root.is_absolute()
+                or root.resolve(strict=True)!=root or not root.is_dir()
+                or root.stat().st_uid!=os.geteuid() or root.stat().st_mode & 0o077
+                or any(d==root or d in root.parents or root in d.parents for d in a.directory[:i])):
+            return 2
+        profile=argparse.Namespace(username=owner,directory=root,notification_script=None,notification_email=None)
+        jobs.append((profile,os.environ.copy(),[str(a.client),"-u",owner,*extra]))
+    return watch(a,jobs,None)
+
+
 def run():
+    if sys.argv[1:2]==["--sync-catalog"]:
+        return sync_catalog(sys.argv[2:])
     a=parse()
     if os.environ.get("FERRYLIGHT_TEST_VAULT")!="disposable":
         return 2

@@ -103,3 +103,10 @@ The Rust `upload::send` API accepts a caller-provided transport and one or two i
 [The mock transport](tests/upload.rs) illustrates the reservation, resume, commit and reconciliation contract.
 A production transport must bind the reservation to the account, zone and ordered content evidence,
 authenticate the destination and verify all received bytes before committing. No upload network adapter is included.
+
+## Installation scope
+
+[Installed commands, Kotlin/JVM adapter and limitations](docs/installed.md)
+describe filtered exports and metadata synchronization with a host-provisioned
+profile. [Dedicated Linux diagnostics](docs/dedicated.md) remain separate from
+the release gate.

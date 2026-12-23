@@ -425,3 +425,11 @@ only three distinct slots. Apply the balanced order independently to the
 the original fixed digests, nearest-rank percentiles and 10% limit. Diagnostic
 GC, scheduling and compiler treatments remain separate. Do not combine old
 and new schedules into a single series.
+
+[Installed surface](installed.md) distinguishes working transports from injected
+models and reference replays. The package gate now requires a fresh provider
+test from the installed binaries, Rust host and Kotlin source consumer. The
+session probe, trust configuration, test endpoint and JVM locks remain unchanged
+after reviewing the new CLI, adapter and integration tests. Independent security
+assessment remains revision-specific. [Dedicated measurements](dedicated.md)
+are supplemental and do not replace either performance predicate.

@@ -9,9 +9,10 @@ import sys
 # Public option definitions from icloudpd 1.36.2 (MIT, see
 # icloudpd-LICENSE.md). Regenerate with tests/option_schema.py.
 
-GROUPS=json.loads(Path(__file__).with_name("options.json").read_text(encoding="utf-8"))
-SWITCHES={"--allow-loopback","--resume","--restore"}
-VALUES={"--test-ca","--session","--timeout-ms","--download","--downloaded-name","--asset-id","--confirm-write"}
+BUNDLED=globals().get("BUNDLED", {})
+GROUPS=json.loads(OPTIONS if BUNDLED else Path(__file__).with_name("options.json").read_text(encoding="utf-8"))
+SWITCHES={"--download-visible","--allow-loopback","--resume","--restore"}
+VALUES={"--media-origin","--media-ip","--test-ca","--session","--timeout-ms","--download","--downloaded-name","--asset-id","--confirm-write"}
 LABEL={}
 for actions in GROUPS.values():
     for item in actions:
@@ -79,24 +80,30 @@ def validate(args):
 
 def main(args):
     if args in (["--help"],["-h"]):
-        print("downloader.py BIN_DIRECTORY gateway|cloud|automation|retention|mirror [OPTIONS]")
+        print("downloader.py BIN_DIRECTORY gateway|cloud|sync|automation|retention|mirror [OPTIONS]")
         print("Backend --help describes the icloudpd compatibility target. See docs/options.md for supported combinations.\nUse a trusted absolute installation directory.")
         return 0
     if len(args)<3 or len(args)>1024:
         raise ValueError()
     directory,mode,*flags=args
     root=Path(directory)
-    if not root.is_absolute() or mode not in ("gateway","cloud","automation","retention","mirror"):
+    if not root.is_absolute() or mode not in ("gateway","cloud","sync","automation","retention","mirror"):
         raise ValueError()
     if flags in (["--help"],["-h"]):
+        if mode=="sync":
+            print("sync -u PROFILE -d PRIVATE_CACHE [-u PROFILE -d PRIVATE_CACHE ...] [--watch-with-interval SECONDS] [--no-progress-bar]")
+            return 0
         print(compatibility_help())
         return 0
     if flags==["--version"]:
         # Report this package's version, never a placeholder upstream build.
         import tomllib
-        manifest=Path(__file__).resolve().parents[1]/"Cargo.toml"
-        with manifest.open("rb") as stream:
-            package=tomllib.load(stream)["package"]
+        if BUNDLED:
+            package=dict(name="ferrylight-icloud",version=VERSION)
+        else:
+            manifest=Path(__file__).resolve().parents[1]/"Cargo.toml"
+            with manifest.open("rb") as stream:
+                package=tomllib.load(stream)["package"]
         print(f'{package["name"]} {package["version"]} (compatibility target icloudpd 1.36.2)')
         return 0
     reason=validate(flags)
@@ -114,8 +121,16 @@ def main(args):
     elif mode=="cloud":
         cmd=[cloud]
     else:
-        script=Path(__file__).resolve().with_name(mode+".py")
-        cmd=[sys.executable,"-I",str(script)]
+        sync=mode=="sync"
+        if sync:
+            mode="automation"
+        if BUNDLED:
+            cmd=[sys.executable,"-I","-S","-B","-c",BUNDLED[mode]]
+        else:
+            script=Path(__file__).resolve().with_name(mode+".py")
+            cmd=[sys.executable,"-I",str(script)]
+        if sync:
+            cmd.append("--sync-catalog")
         if mode!="mirror":
             cmd.extend(["--client",cloud])
     os.execv(cmd[0],[*cmd,*flags])

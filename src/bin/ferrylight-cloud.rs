@@ -52,7 +52,11 @@ fn parse(args: Vec<String>) -> Result<Options, ()> {
     let mut albums = Vec::new();
     let mut downloads = Vec::new();
     while let Some(k) = args.next() {
-        let key = if k == "-u" { "--username" } else { &k };
+        let key = match k.as_str() {
+            "-u" => "--username",
+            "-d" => "--directory",
+            _ => &k,
+        };
         let val = match key {
             "--test-ca"
             | "--media-origin"
@@ -78,7 +82,9 @@ fn parse(args: Vec<String>) -> Result<Options, ()> {
                         && !v.chars().any(char::is_control)
                 })
                 .ok_or(())?,
-            "--test-sign-in"
+            "--download-visible"
+            | "--dry-run"
+            | "--test-sign-in"
             | "--test-refresh"
             | "--test-operation"
             | "--skip-photos"
@@ -126,8 +132,12 @@ fn parse(args: Vec<String>) -> Result<Options, ()> {
             return Err(());
         }
     }
+    let selected = values.contains_key("--download-visible");
+    if (selected && !downloads.is_empty()) || (!selected && values.contains_key("--dry-run")) {
+        return Err(());
+    }
     if values.contains_key("--media-origin") != values.contains_key("--media-ip")
-        || (downloads.is_empty() && values.contains_key("--media-ip"))
+        || (downloads.is_empty() && !selected && values.contains_key("--media-ip"))
     {
         return Err(());
     }
@@ -155,9 +165,9 @@ fn parse(args: Vec<String>) -> Result<Options, ()> {
         {
             return Err(());
         }
-    } else if !downloads.is_empty() {
+    } else if selected || !downloads.is_empty() {
         if !albums.is_empty()
-            || !excludes.is_empty()
+            || (!selected && !excludes.is_empty())
             || !values.contains_key("--directory")
             || !matches!(
                 values.get("--size").map(String::as_str),
@@ -174,6 +184,22 @@ fn parse(args: Vec<String>) -> Result<Options, ()> {
                 )
             )
             || values.keys().any(|k| {
+                if selected
+                    && matches!(
+                        k.as_str(),
+                        "--download-visible"
+                            | "--dry-run"
+                            | "--recent"
+                            | "--skip-created-before"
+                            | "--skip-created-after"
+                            | "--skip-screenshots"
+                            | "--skip-photos"
+                            | "--skip-videos"
+                            | "--refresh"
+                    )
+                {
+                    return false;
+                }
                 !matches!(
                     k.as_str(),
                     "--username"
@@ -295,6 +321,29 @@ fn parse(args: Vec<String>) -> Result<Options, ()> {
     })
 }
 
+fn export(
+    cloud: &mut Cloud<ferrylight_icloud::client::Vault>,
+    zone: &ferrylight_icloud::client::cloud::Zone,
+    o: &Options,
+    ids: &[String],
+) -> Result<(), Error> {
+    let names = cloud.download(
+        zone,
+        ids,
+        o.values
+            .get("--size")
+            .map(String::as_str)
+            .unwrap_or("original"),
+        std::path::Path::new(&o.values["--directory"]),
+        o.values
+            .get("--file-match-policy")
+            .map(String::as_str)
+            .unwrap_or("name-size-dedup-with-suffix"),
+    )?;
+    println!("{}", serde_json::json!(names));
+    Ok(())
+}
+
 fn run(o: Options) -> Result<(), Error> {
     let has = |k: &str| o.values.contains_key(k);
     let owner = o.values["--username"].to_ascii_lowercase();
@@ -408,10 +457,7 @@ fn run(o: Options) -> Result<(), Error> {
             .filter(|a| !a.hidden && !a.deleted)
             .collect();
         rows.sort_by_key(|a| std::cmp::Reverse(a.date));
-        if has("--refresh")
-            && has("--test-ca")
-            && std::env::var("FL_CATALOG_PROGRESS").as_deref() == Ok("1")
-        {
+        if has("--refresh") && std::env::var("FL_CATALOG_PROGRESS").as_deref() == Ok("1") {
             eprintln!("catalog {}", rows.len());
         }
         println!("{}", serde_json::json!(rows));
@@ -447,21 +493,7 @@ fn run(o: Options) -> Result<(), Error> {
         return Err(Error::Conflict);
     }
     if !o.downloads.is_empty() {
-        let names = cloud.download(
-            zone,
-            &o.downloads,
-            o.values
-                .get("--size")
-                .map(String::as_str)
-                .unwrap_or("original"),
-            std::path::Path::new(&o.values["--directory"]),
-            o.values
-                .get("--file-match-policy")
-                .map(String::as_str)
-                .unwrap_or("name-size-dedup-with-suffix"),
-        )?;
-        println!("{}", serde_json::json!(names));
-        return Ok(());
+        return export(&mut cloud, zone, &o, &o.downloads);
     }
     if has("--list-albums") {
         let names = cloud.album_names(zone)?;
@@ -528,6 +560,18 @@ fn run(o: Options) -> Result<(), Error> {
             selected.push(a);
         }
         items = selected;
+    }
+    if has("--download-visible") {
+        if items.len() > 100 {
+            return Err(Error::Limit);
+        }
+        let ids: Vec<_> = items.into_iter().map(|item| item.id).collect();
+        if ids.is_empty() || has("--dry-run") {
+            println!("{}", serde_json::json!(ids));
+        } else {
+            return export(&mut cloud, zone, &o, &ids);
+        }
+        return Ok(());
     }
     if has("--skip-live-photos") {
         for item in &mut items {
@@ -755,7 +799,7 @@ fn main() -> ExitCode {
     if args.len() == 1 {
         match args[0].as_str() {
             "-h" | "--help" => {
-                println!("{HELP}");
+                println!("{HELP}\nFiltered export: --download-visible -d DIR [--dry-run] [--recent N] [--size VERSION] (up to 100 filtered assets)");
                 return ExitCode::SUCCESS;
             }
             "--version" => {

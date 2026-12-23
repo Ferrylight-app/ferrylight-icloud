@@ -32,6 +32,7 @@ OPERATIONS = {
 }
 MIRROR = "flat mirror adoption, Unicode, receipt pruning, stale edits and repeat"
 PACKAGE = {
+    "installed_host":"isolated installed Rust host, Kotlin consumer and filtered HTTPS resume",
     "installed_options":"66 option groups exercised in installed fixture scenarios",
     "mirror": MIRROR,
     "jpeg": "verified JPEG date derivative, conflicts and restart",
@@ -118,5 +119,5 @@ REQUIRE = {
     "security": "android_vault jvm_scan security_reports guards tls package_scan reference_scan",
     "platform": "device_ffi jvm_ffi offline_apk chromium android webview replay_device",
     "performance": "paired four_runtimes stable_cross device_budget",
-    "package": "archive installed network guards tls sdk mcp sync",
+    "package": "archive installed installed_host network guards tls sdk mcp sync",
 }
