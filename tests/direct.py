@@ -881,7 +881,9 @@ with tempfile.TemporaryDirectory() as tmp:
                 os.close(slave)
         else:
             p = subprocess.run(command,env=env,cwd=root, input=stdin.encode(), capture_output=True, timeout=360 if mode=="big" else 20)
-        assert not errors and not p.stderr and all(s.encode() not in p.stdout for s in (user,password,code,flow,trust,label,album_cursor,*tokens,token or "-",cookie or "-") if s != "-"), name
+        assert not errors,(name,"peer")
+        assert not p.stderr,(name,"unexpected stderr")
+        assert all(s.encode() not in p.stdout for s in (user,password,code,flow,trust,label,album_cursor,*tokens,token or "-",cookie or "-") if s != "-"),(name,"confidentiality")
         confidential(p.stdout+p.stderr)
         reply = json.loads(p.stdout)
         if name.startswith("mobile-"):
@@ -1042,26 +1044,29 @@ with tempfile.TemporaryDirectory() as tmp:
         assert marker.read_bytes()==b"event\n"
     from local_notices import sink
     notices=[]
-    with sink(ca,key) as (seen,flags,auth_flags,secret):
-        guard(secret.encode())
-        def mail(name,options,status,result,expected,behavior="",secret=None):
-            seen.clear()
-            stderr=b"Invalid direct options\n" if status==2 else progress
-            profiles(name,[*session_options,*options],status,result,stderr,behavior,secret=secret)
-            assert seen==expected,name
-            notices.append([case,seen.copy()])
-        expired=[dict(index=1,ok=False,notified=True)]
-        mail("mail-off",[],1,[dict(index=1,ok=False)],[],"profile-expired")
-        mail("mail-ready",flags,0,[first],[])
-        mail("mail-owner",flags,1,[dict(index=1,ok=False)],[],"switch")
-        mail("mail-plain",flags+["--smtp-no-tls"],1,expired,[["message",False,False]],"profile-expired")
-        mail("mail-tls",flags,1,expired,[["message",True,False]],"profile-expired")
-        mail("mail-accepted",flags+auth_flags,1,expired,[["auth",True],["message",True,True]],"profile-expired",secret)
-        mail("mail-denied",flags+auth_flags,1,[dict(index=1,ok=False,notified=False)],[["auth",False]],"profile-expired",rnd())
-        for reason,args in (("unencrypted",flags+auth_flags+["--smtp-no-tls"]),("host",[flags[0],"0.0.0.0",*flags[2:]]),
-                            ("recipient",flags[:-1]+["to@example.invalid\r\nCc: user@example.invalid"]),
-                            ("partial",flags[2:])):
-            mail("mail-"+reason,args,2,[],[])
+    def exercise_mail():
+        with sink(ca,key) as (seen,flags,auth_flags,secret):
+            guard(secret.encode())
+            def mail(name,options,status,result,expected,behavior="",secret=None):
+                seen.clear()
+                stderr=b"Invalid direct options\n" if status==2 else progress
+                profiles(name,[*session_options,*options],status,result,stderr,behavior,secret=secret)
+                assert seen==expected,name
+                notices.append([case,seen.copy()])
+            expired=[dict(index=1,ok=False,notified=True)]
+            mail("mail-off",[],1,[dict(index=1,ok=False)],[],"profile-expired")
+            mail("mail-ready",flags,0,[first],[])
+            mail("mail-owner",flags,1,[dict(index=1,ok=False)],[],"switch")
+            mail("mail-plain",flags+["--smtp-no-tls"],1,expired,[["message",False,False]],"profile-expired")
+            mail("mail-tls",flags,1,expired,[["message",True,False]],"profile-expired")
+            mail("mail-accepted",flags+auth_flags,1,expired,[["auth",True],["message",True,True]],"profile-expired",secret)
+            mail("mail-denied",flags+auth_flags,1,[dict(index=1,ok=False,notified=False)],[["auth",False]],"profile-expired",rnd())
+            for reason,args in (("unencrypted",flags+auth_flags+["--smtp-no-tls"]),("host",[flags[0],"0.0.0.0",*flags[2:]]),
+                                ("recipient",flags[:-1]+["to@example.invalid\r\nCc: user@example.invalid"]),
+                                ("partial",flags[2:])):
+                mail("mail-"+reason,args,2,[],[])
+    exercise_mail()
+    assert flags==dict(isHidden=0,isDeleted=0)
     common={"codeAccepted","authenticated","ok","stage"}
     report=run("mobile-albums",["live-check","--albums"],0,"albums")
     witness("mobile-albums",sorted(common|{"albums","collections","reset"}),sorted(report))
