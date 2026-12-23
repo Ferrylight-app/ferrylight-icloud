@@ -40,8 +40,8 @@ fn run() -> Result<Value, Error> {
             _ => key,
         };
         let value = match key.as_str() {
-            "--metadata" | "--list-albums" | "--skip-photos" | "--skip-videos"
-            | "--list-libraries" | "--dry-run" => String::new(),
+            "--list-groups" | "--metadata" | "--list-albums" | "--skip-photos"
+            | "--skip-videos" | "--list-libraries" | "--dry-run" => String::new(),
             "--collection" | "--album" | "--library" | "--size" | "--id" | "--directory"
             | "--name" => args
                 .next()
@@ -55,7 +55,11 @@ fn run() -> Result<Value, Error> {
         }
     }
     let get = |key: &str| flags.get(key).map(String::as_str);
-    if (get("--list-libraries").is_some() && flags.len() != 1)
+    if (get("--list-groups").is_some()
+        && flags
+            .keys()
+            .any(|k| !matches!(k.as_str(), "--list-groups" | "--library")))
+        || (get("--list-libraries").is_some() && flags.len() != 1)
         || (get("--list-albums").is_some()
             && flags
                 .keys()
@@ -104,6 +108,9 @@ fn run() -> Result<Value, Error> {
         lib["pages"].as_array().ok_or(Error::Invalid)?,
         || false,
     )?;
+    if get("--list-groups").is_some() {
+        return Ok(json!(catalog.groups()?));
+    }
     if get("--list-albums").is_some() {
         return Ok(json!(catalog
             .albums()
@@ -166,6 +173,7 @@ No login or network access. The only write requires both --directory and --name.
 
   --list-libraries
   --library ZONE                  Default PrimarySync
+  --list-groups                   Visible person, pet and memory groups
   --list-albums, -l
   --album ID, -a ID               Select an ordered album by ID
   --collection NAME               visible, favorites, hidden, recently-deleted

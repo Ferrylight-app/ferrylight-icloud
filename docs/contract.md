@@ -72,3 +72,10 @@ The following checks exercise normalized input only. These groups remain pending
   deletion-list disambiguation and service reconciliation remain pending.
 * tests/properties.rs runs deterministic mutations of page bytes and transaction fields.
   This bounded corpus complements the examples. Coverage-guided fuzzing remains pending.
+* login, challenge and sessions have sanitized response tests in tests/session.rs. The offline transition
+  model accepts explicit user-selected routes, expires on 401/421 and requires separate trust and completion.
+  It cannot authenticate a user, validate a token, store credentials or authorize any operation.
+  For structured SMS responses it requires explicit positive validity, including HTTP 409, and rejects lockouts.
+  This intentionally rejects ambiguous success bodies accepted by the upstream fallback.
+* people uses tests/collections.rs for visible, preclassified person, pet and memory groups.
+  Face crop retrieval and service-provided covers remain pending.

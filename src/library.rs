@@ -1,4 +1,5 @@
 //! Offline replay of normalized library listings and token-bound change pages.
+pub mod groups;
 pub mod mutation;
 use crate::{
     albums::{self, Album, Albums},
@@ -172,6 +173,7 @@ impl Catalog {
                 }
                 if !deleted {
                     crate::metadata::matches(&row["asset"], "visible")?;
+                    groups::memberships(row)?;
                 }
                 staged.insert(id, (!deleted).then_some(row));
             }

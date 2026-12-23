@@ -170,3 +170,17 @@ fn discovery_never_requires_stdin_or_echoes_arguments() {
         assert_eq!(run(&[flag, "SENTINEL"], DATA), Err("Invalid".into()));
     }
 }
+
+#[test]
+fn groups_are_read_only_and_visibility_filtered() {
+    let mut m: Value = serde_json::from_str(DATA).unwrap();
+    let row = &mut m["libraries"][1]["pages"][0]["changes"][0];
+    row["groups"] = json!([{"id":"pet","kind":"pet"}]);
+    let args = ["--library", "SharedSync-test", "--list-groups"];
+    assert_eq!(
+        run(&args, &m.to_string()).unwrap(),
+        json!([{"kind":"pet","id":"pet","cover":"a","members":["a"]}])
+    );
+    m["libraries"][1]["pages"][0]["changes"][0]["asset"]["isHidden"] = json!({"value":1});
+    assert_eq!(run(&args, &m.to_string()).unwrap(), json!([]));
+}

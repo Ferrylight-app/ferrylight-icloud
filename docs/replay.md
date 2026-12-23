@@ -95,3 +95,10 @@ No remote mutation or filesystem removal is exposed by this API, CLI or MCP.
 including every requested rendition. It checks the original and any indicated Live companion, excludes hidden,
 undated and recent records, and rejects mismatched contents. It does not check durable ownership, competing copies
 or scan completeness. Never use the result alone to authorize deletion.
+
+## Preclassified groups
+
+An item may include up to 128 `groups` entries such as `{"kind":"person","id":"p1"}`.
+Kinds are person, pet and memory. `--list-groups` groups visible IDs by kind and group ID.
+The first visible item in ID order supplies a fallback cover ID. Hidden or deleted records never appear.
+The tool consumes existing classifications. It performs no face detection or network lookups.
