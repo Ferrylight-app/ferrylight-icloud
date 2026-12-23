@@ -426,14 +426,88 @@ impl Library<'_, '_> {
         check(reset == Some(json!(false)))?;
         changes.ok_or(Failure)
     }
-    pub(super) fn audit(&mut self, group: &str, source: Option<(&str, &str)>) -> Result<()> {
+    pub(super) fn observe_location(&mut self, group: &str) -> Result<()> {
+        self.session.stage("audit");
+        let job = self.session.state["imports"][group].clone();
+        check(
+            job["pending"] == false
+                && job["scope"] == self.key
+                && text(&job["name"])?.to_ascii_lowercase().ends_with(".mp4"),
+        )?;
+        let asset = text(&job["asset"])?;
+        let mut baseline = None;
+        for poll in 0..=6 {
+            if poll > 0 {
+                for _ in 0..100 {
+                    self.session.active()?;
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            }
+            let change = self.audit_delta(group)?;
+            if poll > 0 && change.get(asset).is_none() {
+                continue;
+            }
+            if let Some(value) = change.get(asset) {
+                check(value["trash"] == false && value["hidden"] == false)?;
+            }
+            let r = &self.lookup(&[asset])?[0];
+            check(
+                r["recordType"] == "CPLAsset"
+                    && field(r, "masterRef")["recordName"] == job["master"]
+                    && !flag(r, "isDeleted")?
+                    && !flag(r, "isHidden")?
+                    && !flag(r, "isExpunged")?,
+            )?;
+            let date = number(field(r, "assetDate"))?;
+            check(date > 0 && *baseline.get_or_insert(date) == date)?;
+            if let Some(value) = change.get(asset) {
+                check(value["tag"] == tag(r)?)?;
+            }
+            if r["fields"]
+                .as_object()
+                .ok_or(Failure)?
+                .iter()
+                .any(|(key, v)| key.starts_with("location") && !v["value"].is_null())
+            {
+                self.session.result["locationPolls"] = json!(poll);
+                self.session.result["hasLocation"] = json!(true);
+                self.session.stage("location-observed");
+                return Ok(());
+            }
+        }
+        self.session.stage("location-pending");
+        Err(Failure)
+    }
+    pub(super) fn audit(
+        &mut self,
+        group: &str,
+        source: Option<(&str, &str)>,
+        capture: bool,
+    ) -> Result<()> {
         self.session.stage("audit");
         check(self.z["zoneName"] == "PrimarySync")?;
         let cursor = hash(format!("audit/{}/{group}", self.key));
         let job = self.session.state["imports"][group].clone();
         if let Some((name, digest)) = source {
             check(name.to_ascii_lowercase().ends_with(".jpg"))?;
-            Source::open(self.session, group, name, digest)?;
+            let mut original = Source::open(self.session, group, name, digest)?;
+            let expected = if capture {
+                let f = options().open("capture-epoch")?;
+                let meta = f.metadata()?;
+                check(meta.is_file() && meta.nlink() == 1 && (1..=16).contains(&meta.len()))?;
+                let mut marker = String::new();
+                f.take(17).read_to_string(&mut marker)?;
+                let epoch = marker.trim_end().parse::<u64>().map_err(|_| Failure)?;
+                let mut prefix = Zeroizing::new(Vec::new());
+                (&mut original.file)
+                    .take(1024 * 1024)
+                    .read_to_end(&mut prefix)?;
+                crate::metadata::fixture_date(&prefix, epoch).ok_or(Failure)?;
+                Some(epoch.checked_mul(1000).ok_or(Failure)?)
+            } else {
+                None
+            };
+            drop(original);
             if job.is_null() {
                 if self.session.state["cursors"][&cursor].is_null() {
                     self.audit_delta(group)?;
@@ -486,7 +560,7 @@ impl Library<'_, '_> {
                         && changes[asset]["tag"] == tag(metadata)?,
                 )?;
                 let date = number(field(metadata, "assetDate"))?;
-                check(date > 0)?;
+                check(date > 0 && expected.is_none_or(|t| t.abs_diff(date) <= 2000))?;
                 let located = metadata["fields"]
                     .as_object()
                     .ok_or(Failure)?
@@ -507,6 +581,10 @@ impl Library<'_, '_> {
             }
             let audit = self.session.state["audits"][group].clone();
             check(audit["asset"] == asset && audit["master"] == master)?;
+            if let Some(t) = expected {
+                check(t.abs_diff(number(&audit["date"])?) <= 2000)?;
+                self.session.result["auditJob"] = json!(group);
+            }
             self.upload(text(&audit["control"])?, name, digest, None)?;
             self.session.stage("audit");
             let r = &self.session.result;
@@ -592,7 +670,33 @@ impl Library<'_, '_> {
     }
     pub(super) fn probe(&mut self) -> Result<()> {
         self.walk("ALL", true)?;
-        let ids = self.session.result["items"].take();
+        let mut ids = self.session.result["items"].take();
+        if self.session.trace.is_none() {
+            let mut stats = self.session.result["indexSummary"].take();
+            for phase in ["HIDDEN", "DELETED"] {
+                self.walk(phase, true)?;
+                let more = self.session.result["items"].take();
+                ids.as_array_mut()
+                    .ok_or(Failure)?
+                    .extend(array(&more)?.iter().cloned());
+                let page = &self.session.result["indexSummary"];
+                for k in [
+                    "pages",
+                    "images",
+                    "videos",
+                    "live",
+                    "heic",
+                    "missingFingerprint",
+                ] {
+                    stats[k] = json!(number(&stats[k])? + number(&page[k])?);
+                }
+            }
+            let items = array(&ids)?;
+            let unique = items.iter().map(text).collect::<Result<HashSet<_>>>()?;
+            stats["duplicateIds"] = json!(items.len() - unique.len());
+            stats["requests"] = json!(number(&stats["pages"])? + 3);
+            self.session.result["indexSummary"] = stats;
+        }
         self.session
             .result
             .as_object_mut()

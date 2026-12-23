@@ -11,7 +11,9 @@ Never pass credentials as arguments. Linux Direct reads prompts from stdin.
   live-check --write DIR --confirm-write   (private relative directory, 1 to 64 distinct JPEG, HEIC, MOV or MP4 files)
   contract-check --session PROFILE --upload DIR --confirm-write   (private relative directory, 1 to 64 JPEG or MP4 files)
   live-check --write FILE JOB SHA256 --confirm-write
+  A fixture directory containing capture-epoch and one ferrylight-live-*.jpg checks EXIF and intentionally uploads twice for 409.
   live-check --verify-write FILE.jpg JOB SHA256 --confirm-write (intentional second upload to verify 409)
+  live-check --observe-location JOB (read only, up to six 10-second video metadata polls)
   live-check --observe-cleanup JOB (read only, after external cleanup)
 With explicit --profile, directory writes can instead confirm with WRITE on a line on stdin.
 Live checks sample HEIC, video and Live video from offset 1024 when present.

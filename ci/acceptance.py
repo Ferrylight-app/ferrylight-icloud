@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 import option_contract as options
+import operation_contract as operation
 from functools import cache
 
 MOBILE = "commands.mobile_cli"
@@ -19,7 +20,7 @@ EXTRA = {
         "people": "validate people field-types references formats",
         "summary": "snapshot pagination duplicate fingerprint counts albums delta",
         "shape": "validate query schema type-change reject no-write",
-        "transport": "validate body-cut reject no-write",
+        "transport": "validate query 503 body-cut reject no-write",
         "write-metadata": "reserve transfer register delta original date location cleanup",
         "help": "usage stdout stderr",
         "terminal": "pty prompt no-echo secret-service reopen",
@@ -102,6 +103,11 @@ def validate(key, name, steps, row, identity, artifact, used):
             receipt["channels"]=channels
             if name[2:] in options.INFO:
                 require(b["argv"]==["gateway"]+([name] if side else []))
+        else:
+            source,argv,code,out,err,channels=operation.contract(key,name,digest)
+            require(row["input"]==source and b["argv"]==argv and b["events"]==steps.split())
+            require((b["code"],b["stdout"],b["stderr"],b["files"])==(code,out,err,digest(channels["files"])))
+            receipt["observers"]=[operation.observers(identity,artifact,key,name,r,channels,digest) for r in (a,b)]
         require(o==receipt)
     if key==OPTIONS:
         base,candidate=actual
@@ -112,10 +118,6 @@ def validate(key, name, steps, row, identity, artifact, used):
         require(candidate["argv"]==base["argv"]+suffix and base["argv"] and
                 base["argv"][0] in ("gateway","direct","sync"))
         require(any(base[k]!=candidate[k] for k in ("stdout","stderr","files","events")))
-    else:
-        run=actual[0]
-        require(run["argv"] and run["argv"][0]==name and run["events"]==steps.split())
-        require(run["code"]=={"shape":3,"transport":5,"multi-sync":1,"watch-sync":130,"rejection":1}.get(name,0))
 
 
 def evaluate(required, reports, identity, artifacts):

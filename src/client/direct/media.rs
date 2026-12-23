@@ -81,9 +81,12 @@ impl Direct<'_> {
         Ok(())
     }
     pub(super) fn quota(&mut self, opts: &[String]) -> Result<()> {
+        self.read_quota(SETUP, opts)
+    }
+    pub(super) fn read_quota(&mut self, endpoint: &str, opts: &[String]) -> Result<()> {
         let (_, v) = self.call(
             "quota",
-            SETUP,
+            endpoint,
             &format!("/storageUsageInfo?dsid={}", self.owner),
             "POST",
             V::Null,
@@ -166,6 +169,11 @@ impl Direct<'_> {
             key,
             samples: BTreeMap::new(),
             first_cursor: None,
+            diagnostic: match op {
+                "albums" => Some("albums"),
+                "people" => Some("people"),
+                _ => None,
+            },
         };
         if let Some(name) = args.first() {
             id(name)?;
@@ -306,8 +314,11 @@ impl Direct<'_> {
             ("check-cleanup", [asset, master, name]) => {
                 lib.check_copy(asset, id(master)?, name, None)
             }
-            ("verify-write", [group, name, digest]) => lib.audit(group, Some((name, digest))),
-            ("observe-cleanup", [group]) => lib.audit(group, None),
+            ("verify-write" | "verify-capture", [group, name, digest]) => {
+                lib.audit(group, Some((name, digest)), op == "verify-capture")
+            }
+            ("observe-location", [group]) => lib.observe_location(group),
+            ("observe-cleanup", [group]) => lib.audit(group, None, false),
             ("recover-upload", [group, master, asset]) => {
                 lib.recover(group, id(master)?, id(asset)?)
             }
@@ -332,6 +343,7 @@ struct Library<'a, 'b> {
     z: V,
     key: String,
     first_cursor: Option<String>,
+    diagnostic: Option<&'static str>,
     samples: BTreeMap<&'static str, (String, u64)>,
 }
 impl Library<'_, '_> {
@@ -442,6 +454,43 @@ impl Library<'_, '_> {
                         self.session.stage("catalog-changes");
                         self.session.result["changed"] = json!(changed);
                     } else {
+                        if let Some(kind) = self.diagnostic {
+                            let mut types = BTreeMap::<String, usize>::new();
+                            for row in rows.values() {
+                                let t = text(&row["recordType"])?;
+                                if !matches!(
+                                    (kind, t),
+                                    ("albums", "CPLAlbum" | "CPLContainerRelation")
+                                        | ("people", "CPLPerson" | "CPLFaceCrop" | "CPLMemory")
+                                ) {
+                                    continue;
+                                }
+                                *types.entry(t.into()).or_default() += 1;
+                                for key in [
+                                    "albumType",
+                                    "containerId",
+                                    "itemId",
+                                    "position",
+                                    "personRef",
+                                    "mergeTargetRef",
+                                    "parentId",
+                                    "manualSortOrder",
+                                    "assetList",
+                                    "graphData",
+                                ] {
+                                    let form = match field(row, key) {
+                                        V::String(_) => "string",
+                                        V::Object(_) => "object",
+                                        V::Number(_) => "number",
+                                        V::Array(_) => "array",
+                                        V::Bool(_) => "boolean",
+                                        V::Null => continue,
+                                    };
+                                    *types.entry(format!("{t}.{key}.{form}")).or_default() += 1;
+                                }
+                            }
+                            self.session.result["fieldTypes"] = json!(types);
+                        }
                         self.details(&rows, labels)?;
                         self.catalog(rows)?;
                     }

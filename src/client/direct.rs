@@ -234,7 +234,7 @@ impl<'a> Direct<'a> {
         self.stage(stage);
         let prefix = match host {
             AUTH => "/appleauth/auth",
-            SETUP => "/setup/ws/1",
+            SETUP | "p00-setup.icloud.com" => "/setup/ws/1",
             _ => "",
         };
         let mut b = self
@@ -564,6 +564,14 @@ impl<'a> Direct<'a> {
             "login" | "relogin" => Ok(()),
             "renew" | "restore" => check(opts.is_empty()),
             "account" => self.quota(opts),
+            "storage-check" if opts.is_empty() => {
+                self.quota(opts)?;
+                let first = self.result.clone();
+                self.read_quota("p00-setup.icloud.com", opts)?;
+                check(self.result == first)?;
+                self.result["verifiedEndpoints"] = json!(2);
+                Ok(())
+            }
             "libraries" if opts.is_empty() => self.libraries(),
             _ => self.media(op, opts, ask),
         }

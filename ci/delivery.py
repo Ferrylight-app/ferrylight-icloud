@@ -336,6 +336,8 @@ def direct(row, revision, archive):
         expect("mobile-movie-blocked",3,"commit-uncertain",batch,authenticated=True)
         expect("mobile-recover",0,"reconciled",[validate]+verified,authenticated=True)
         expect("mobile-movie-repeat",0,"readback",batch+verified,authenticated=True)
+        expect("mobile-location-conflict",1,"records/lookup",[validate,delta,lookup,lookup],authenticated=True)
+        expect("mobile-location",0,"location-observed",[validate]+[delta,lookup,lookup]*2,authenticated=True)
         expect("mobile-no-consent",2,None,[],None,None)
         expect("mobile-mismatch",2,None,[],None,None)
         expect("mobile-compat",0,"readback",[validate]+batch[-3:]+verified,authenticated=True)
@@ -517,9 +519,11 @@ def direct(row, revision, archive):
         expect("mobile-relogin",0,"relogin",proof+[trust,account],True,True)
         expect("mobile-trusted",0,"relogin",[init,a("signin/complete"),account],authenticated=True)
         expect("mobile-wrong-user",1,"vault",[])
-        expect("mobile-storage",0,"quota",[validate,s("storageUsageInfo")],authenticated=True)
+        both=[validate,s("storageUsageInfo"),["POST","p00-setup.icloud.com","/setup/ws/1/storageUsageInfo",200]]
+        expect("mobile-storage",0,"quota",both,authenticated=True)
         expect("mobile-storage-bad",1,"quota",[validate,s("storageUsageInfo")],authenticated=True)
-        expect("mobile-full",0,"quota",[validate,s("storageUsageInfo")],authenticated=True)
+        expect("mobile-storage-drift",1,"quota",both,authenticated=True)
+        expect("mobile-full",0,"quota",both,authenticated=True)
         progress="1/1 profiles checked\n"
         invalid="Invalid direct options\n"
         success='{"index":1,"ok":true}\n'
@@ -601,9 +605,9 @@ def direct(row, revision, archive):
         thumb=["GET",cdn,"/thumb",200]
         partial=["GET",cdn,"/thumb",206]
         seek=[step for kind in ("heic","live","video") for step in (lookup,["GET",cdn,"/"+kind,206])]
-        expect("mobile-offset",1,"seek",zones+[c("records/query")]+snapshot[1:]+[partial,thumb]+seek[:2],authenticated=True)
+        expect("mobile-offset",1,"seek",zones+[c("records/query")]*3+snapshot[1:]+[partial,thumb]+seek[:2],authenticated=True)
         for phase in ("live","live-repeat"):
-            expect("mobile-"+phase,0,"live-check",zones+[c("records/query")]+snapshot[1:]+[partial,thumb]+seek+[c("changes/zone")]*3,authenticated=True)
+            expect("mobile-"+phase,0,"live-check",zones+[c("records/query")]*3+snapshot[1:]+[partial,thumb]+seek+[c("changes/zone")]*3,authenticated=True)
         expect("mobile-contract",0,"contract",snapshot+[partial,thumb],authenticated=True)
         expect("mobile-expired",4,"account",[s("validate",401),s("accountLogin",401)])
         expect("mobile-rate",5,"validate",[s("validate",429)])
@@ -688,7 +692,7 @@ def validate_commands(row):
     add("status empty","session status")
     add("refresh","session refresh")
     add("logout forget-second clear-alias","session logout")
-    add("storage-bad full","live-check --storage")
+    add("storage-bad storage-drift full","live-check --storage")
     add("offset live live-repeat","live-check")
     add("trusted wrong-user","live-check --relogin")
     for option in ("relogin","storage","albums","people"):
@@ -709,6 +713,7 @@ def validate_commands(row):
     add("unconfirmed","live-check --write _ _ _")
     add("auto-upload","live-check --write _ _ _ --confirm-write")
     add("verify verified metadata-change lost many resolve resolved","live-check --verify-write _ _ _ --confirm-write")
+    add("location-conflict location","live-check --observe-location _")
     add("wait false cleanup","live-check --observe-cleanup _")
     add("recover","live-check --recover-upload _ _ _ --confirm-write")
     expected=[]
@@ -801,6 +806,11 @@ if __name__=="__main__":
     reports=acceptance.read(root,Path("platform"),gate.decode)
     artifacts={acceptance.MOBILE:direct_report["program"],acceptance.OPTIONS:gateway_report["download"],
                acceptance.AUTOMATION:direct_report["launcher"],acceptance.ANDROID:digest}
+    import mobile_evidence
+    native=mobile_evidence.validate(gate.decode((root/"mobile-installed.json").read_bytes()),direct_report)
+    print("Validated deterministic installed candidate",len(native),"cases. Reference comparisons are separate.")
+    for name,pair in reports.get(acceptance.MOBILE,{}).items():
+        require(pair["actual"][0]["id"]==native[name]["id"] and pair["input"]==native[name]["input"])
     additional, gaps=acceptance.evaluate(requirements,reports,who,artifacts)
     observed |= additional
     for group,names in gaps.items():

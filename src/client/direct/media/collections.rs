@@ -131,7 +131,7 @@ impl Library<'_, '_> {
             check(records.len() <= 200)?;
             if probe && !records.is_empty() {
                 validate_snapshot(&page, records)?;
-                if items.is_empty() {
+                if items.is_empty() && kind == "ALL" {
                     let token = text(&page["syncToken"])?;
                     check(token.len() <= 4096)?;
                     self.first_cursor = Some(token.into());
@@ -189,9 +189,9 @@ impl Library<'_, '_> {
             }
             if records.is_empty() {
                 if probe && self.session.trace.is_none() {
-                    // Duplicate identifiers abort the walk. Count per asset,
-                    // including distinct assets linked to the same master.
-                    self.session.result["indexSummary"] = json!({"pages":pages,"images":items.len().checked_sub(video).ok_or(Failure)?,
+                    // A diagnostic counts occurrences. Operational queries and contract
+                    // validation still reject ambiguous identity.
+                    self.session.result["indexSummary"] = json!({"pages":pages,"duplicateIds":items.len()-seen.len(),"images":items.len().checked_sub(video).ok_or(Failure)?,
                         "videos":video,"live":live,"heic":heic,"missingFingerprint":missing});
                 }
                 self.session.stage("smart");
@@ -209,7 +209,7 @@ impl Library<'_, '_> {
                 check(
                     r["recordType"] == "CPLAsset"
                         && !flag(r, "isExpunged")?
-                        && seen.insert(n.clone())
+                        && (seen.insert(n.clone()) || probe && self.session.trace.is_none())
                         && (!flag(r, "isDeleted")? || kind == "DELETED")
                         && (!flag(r, "isHidden")? || kind == "HIDDEN"),
                 )?;

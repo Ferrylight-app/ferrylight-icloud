@@ -334,3 +334,84 @@ pub(crate) fn fixture(now: i64) -> Result<(String, Vec<u8>, String), Error> {
     image.extend([255, 217]);
     Ok((name, image, format!("{capture}\n")))
 }
+
+/// Check bounded little-endian fixture EXIF against the separate UTC marker.
+/// Reject absent, ambiguous and unsupported timestamps before starting an audit.
+#[cfg(unix)]
+pub(crate) fn fixture_date(bytes: &[u8], epoch: u64) -> Option<()> {
+    fn u16_at(b: &[u8], p: usize) -> Option<usize> {
+        Some(u16::from_le_bytes(b.get(p..p.checked_add(2)?)?.try_into().ok()?) as usize)
+    }
+    fn u32_at(b: &[u8], p: usize) -> Option<usize> {
+        Some(u32::from_le_bytes(b.get(p..p.checked_add(4)?)?.try_into().ok()?) as usize)
+    }
+    fn tag(b: &[u8], dir: usize, key: usize, kind: usize, len: usize) -> Option<usize> {
+        let n = u16_at(b, dir)?;
+        let mut value = None;
+        for i in 0..n.min(65) {
+            let p = dir.checked_add(2 + 12 * i)?;
+            let entry = b.get(p..p.checked_add(12)?)?;
+            if u16_at(entry, 0)? == key {
+                if value.is_some() || u16_at(entry, 2)? != kind || u32_at(entry, 4)? != len {
+                    return None;
+                }
+                value = Some(u32_at(entry, 8)?);
+            }
+        }
+        (n <= 64).then_some(value)?
+    }
+    let mut image = bytes.strip_prefix(&[255, 216])?;
+    let mut found = false;
+    while let [255, marker, rest @ ..] = image {
+        if *marker == 218 {
+            return found.then_some(());
+        }
+        let len = u16::from_be_bytes(rest.get(..2)?.try_into().ok()?) as usize;
+        let payload = rest.get(2..len)?;
+        image = rest.get(len..)?;
+        if *marker != 225 || !payload.starts_with(b"Exif\0\0") {
+            continue;
+        }
+        if found || !(86400..=253402214399).contains(&epoch) {
+            return None;
+        }
+        let b = payload.get(6..)?;
+        b.strip_prefix(b"II*\0")?;
+        let dir = tag(b, u32_at(b, 4)?, 0x8769, 4, 1)?;
+        let date = b.get(tag(b, dir, 0x9003, 2, 20)?..)?.get(..20)?;
+        let zone = b.get(tag(b, dir, 0x9011, 2, 7)?..)?.get(..7)?;
+        let digit = |x: u8| x.checked_sub(b'0').filter(|v| *v <= 9).map(i64::from);
+        let h = digit(zone[1])? * 10 + digit(zone[2])?;
+        let m = digit(zone[4])? * 10 + digit(zone[5])?;
+        if h > 14 || m >= 60 || zone[3] != b':' || zone[6] != 0 {
+            return None;
+        }
+        let offset = (h * 3600 + m * 60)
+            * match zone[0] {
+                b'+' => 1,
+                b'-' => -1,
+                _ => return None,
+            };
+        let t =
+            local_time(&json!({"localMillis":(epoch as i64+offset)*1000,"offsetSeconds":offset}))
+                .ok()??;
+        if date != format!("{} {}\0", t.calendar.replace('-', ":"), t.clock).as_bytes() {
+            return None;
+        }
+        found = true;
+    }
+    None
+}
+
+#[cfg(all(test, unix))]
+mod capture_check {
+    #[test]
+    fn read_fixture_exif() {
+        let (.., jpeg, _) = super::fixture(1700086400).unwrap();
+        assert_eq!(super::fixture_date(&jpeg, 1700000000), Some(()));
+        assert_eq!(super::fixture_date(&jpeg, 1700000001), None);
+        for n in 0..150 {
+            assert_eq!(super::fixture_date(&jpeg[..n], 1700000000), None);
+        }
+    }
+}

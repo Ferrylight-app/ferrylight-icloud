@@ -125,6 +125,8 @@ token, cookie, trust, flow = rnd(), rnd(), rnd(), rnd()
 used = secrets.randbelow(10000)
 
 
+mobile_model = None
+
 class Peer(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -191,6 +193,16 @@ class Peer(BaseHTTPRequestHandler):
         confidential(body+bytes(self.headers))
         assert password.encode() not in body
         data = json.loads(body or b"null") if host!=cdn else None
+        if mobile_model is not None and host!=auth and not path.endswith(("/accountLogin","/validate")):
+            from mobile_dataset import respond
+            if host == cdn:
+                assert not self.headers.get("Cookie") and not self.headers.get("Authorization")
+            else:
+                assert host in (setup,"p00-setup.icloud.com",cloud,photos)
+                assert self.headers["Cookie"]=="X-APPLE-WEBAUTH-TOKEN="+cookie
+            status,value=respond(mobile_model,mobile_state,path,body if host==cdn else data,bool(self.headers.get("Range")))
+            headers={"Content-Range":f"bytes 0-{len(value)-1}/{len(value)}"} if status==206 else {}
+            return self.send(status,value,**headers)
         if host == auth:
             assert path.startswith("/appleauth/auth/") and not self.headers.get("Cookie")
             assert self.headers["X-Apple-Frame-Id"] == self.headers["X-Apple-OAuth-State"]
@@ -412,6 +424,8 @@ class Peer(BaseHTTPRequestHandler):
                         key_name="resOriginalVidComplRes" if kind=="live" else "resOriginalRes"
                         f={key_name:dict(size=len(data_bytes),downloadURL=f"https://{cdn}/{kind}?sig={flow}")}
                         return self.send(200,dict(records=[entry(mid,"CPLMaster",**f)]))
+                if mode.startswith("late-") and names==[asset]:
+                    return self.send(200,dict(records=[committed[asset]]))
                 if mode=="probe-batch" and names==list(earlier):
                     return self.send(200,dict(records=list(earlier.values())))
                 if names==[record]:
@@ -522,6 +536,8 @@ class Peer(BaseHTTPRequestHandler):
                           entry(subject,"CPLAsset",assetDate=int(mode!="probe-date"),masterRef=dict(recordName=rnd() if mode=="probe-ref" else master))]
                     if mode in ("probe-live","probe-live-repeat","probe-offset"):
                         assert {"resOriginalVidComplRes","resOriginalFingerprint"}<=set(data["desiredKeys"])
+                        if data["query"]["recordType"] in (smart_types["HIDDEN"],smart_types["DELETED"]):
+                            return self.send(200,dict(records=[],syncToken=tokens[7]))
                         if filters["startRank"]==0:
                             return self.send(200,dict(records=rows,syncToken=tokens[8]))
                         rows=[]
@@ -575,6 +591,11 @@ class Peer(BaseHTTPRequestHandler):
                         return self.send(200,{"zones":[dict(zoneID=scope,records=rows,syncToken=next_page,moreComing=True)]})
                     return self.send(200,{"zones":[dict(zoneID=scope,records=rows,syncToken=album_cursor,moreComing=False)]})
                 assert req["desiredRecordTypes"]==["CPLAsset"]
+                if mode.startswith("late-"):
+                    assert cursor in (None,"before")
+                    if cursor:
+                        committed[asset]["fields"]["locationData"]=dict(value=label)
+                    return self.send(200,dict(zones=[dict(zoneID=scope,records=[committed[asset]],moreComing=False,syncToken="after" if cursor else "before")]))
                 if mode.startswith("audit-"):
                     if not committed:
                         assert cursor is None
@@ -732,7 +753,7 @@ class Peer(BaseHTTPRequestHandler):
             if path.endswith("/modify") and name==trash:
                 del row["zoneID"],row["fields"]["isDeleted"]
             return self.send(200,{"records":[row]})
-        assert host == setup and path.startswith("/setup/ws/1/")
+        assert (host == setup or host=="p00-setup.icloud.com" and path.endswith("/storageUsageInfo")) and path.startswith("/setup/ws/1/")
         headers = {}
         if path.endswith("/accountLogin"):
             assert data["dsWebAuthToken"] == token and data["extended_login"] is True
@@ -790,6 +811,8 @@ class Peer(BaseHTTPRequestHandler):
                 return self.send(200,dict(success=True))
             if path.endswith("/storageUsageInfo"):
                 assert not body and self.path.endswith("?dsid="+owner)
+                if mode=="quota-drift" and host!=setup:
+                    return self.send(200,dict(storageUsageInfo=dict(totalStorageInBytes=10001,usedStorageInBytes=used)))
                 if mode=="no-room":
                     return self.send(200,dict(storageUsageInfo=dict(totalStorageInBytes=used,usedStorageInBytes=used)))
                 if mode=="dual-quota":
@@ -1020,9 +1043,10 @@ with tempfile.TemporaryDirectory() as tmp:
     run("mobile-trusted",["live-check","--relogin"],0,"relogin",credentials,"trusted-again")
     run("mobile-wrong-user",["live-check","--relogin"],1,"vault",rnd()+"@example.invalid\n","never")
     account_report=run("mobile-storage",["live-check","--storage"],0,"quota",behavior="categories")
-    summary=dict(used=used,total=10000,almostFull=True,overQuota=False,free=10000-used,full=False,categoryBytes=[used,0],familyBytes=[used])
+    summary=dict(verifiedEndpoints=2,used=used,total=10000,almostFull=True,overQuota=False,free=10000-used,full=False,categoryBytes=[used,0],familyBytes=[used])
     witness("mobile-storage",summary,{k:account_report[k] for k in summary})
     run("mobile-storage-bad",["live-check","--storage"],1,"quota",behavior="repeated-category")
+    run("mobile-storage-drift",["live-check","--storage"],1,"quota",behavior="quota-drift")
     full=run("mobile-full",["live-check","--storage"],0,"quota",behavior="no-room")
     assert full["full"] is True and full["free"]==0 and full["categoryBytes"]==[]
     # Observe the installed launcher independently of the compatibility harness.
@@ -1218,19 +1242,19 @@ with tempfile.TemporaryDirectory() as tmp:
     assert flags==dict(isHidden=0,isDeleted=0)
     common={"codeAccepted","authenticated","ok","stage"}
     report=run("mobile-albums",["live-check","--albums"],0,"albums")
-    witness("mobile-albums",sorted(common|{"albums","collections","reset"}),sorted(report))
-    assert set(report)==common|{"albums","collections","reset"} and report["albums"][album]==[subject,record]
+    witness("mobile-albums",sorted(common|{"fieldTypes","albums","collections","reset"}),sorted(report))
+    assert set(report)==common|{"fieldTypes","albums","collections","reset"} and report["albums"][album]==[subject,record]
     profiles("installed-albums",["--list-albums","--library",zone,"-u",profile],0,[dict(first,albums=report["albums"],collections=report["collections"])],progress)
     witness("installed-albums",profile_runs[-1][3],sha((json.dumps(dict(first,albums=report["albums"],collections=report["collections"]),separators=(",",":"))+"\n").encode()))
     report=run("mobile-people",["live-check","--people"],0,"people")
-    witness("mobile-people",sorted(common|{"persons","people","memories","reset"}),sorted(report))
-    assert set(report)==common|{"persons","people","memories","reset"} and report["people"][person]==sorted([face,extra])
+    witness("mobile-people",sorted(common|{"fieldTypes","persons","people","memories","reset"}),sorted(report))
+    assert set(report)==common|{"fieldTypes","persons","people","memories","reset"} and report["people"][person]==sorted([face,extra])
     probe=["contract-check","--session",profile]
     run("mobile-offset",["live-check"],1,"seek",behavior="probe-offset")
     for phase in ("live","live-repeat"):
         live=run("mobile-"+phase,["live-check"],0,"live-check",behavior="probe-"+phase)
         assert set(live)==common|{"indexSummary","ranges","libraries","snapshot","albumCount","changes","reset","thumbnail"}
-        expected=dict(libraries=libraries,snapshot=5,indexSummary=dict(pages=2,images=4,videos=1,live=1,heic=1,missingFingerprint=2),
+        expected=dict(libraries=libraries,snapshot=5,indexSummary=dict(pages=2,requests=5,duplicateIds=0,images=4,videos=1,live=1,heic=1,missingFingerprint=2),
             ranges={k:dict(offset=1024,bytes=len(b[1024:2048]),sha256=sha(b[1024:2048])) for k,(_,_,b) in samples.items()},albumCount=1,changes={removed:None} if phase=="live" else {},
             reset=False,thumbnail=dict(bytes=len(photo),sha256=sha(photo)))
         witness("mobile-"+phase,expected,{k:live[k] for k in expected})
@@ -1435,6 +1459,14 @@ with tempfile.TemporaryDirectory() as tmp:
     run("mobile-recover",["live-check","--recover-upload",new,master,asset,"--confirm-write"],0,"reconciled",behavior="reconcile")
     result=run("mobile-movie-repeat",directory,0,"readback",behavior="probe-batch")
     assert result["completed"]==2 and result["asset"]==asset and received==[movie] and len(committed)==2
+    check_location=["live-check","--observe-location",new]
+    committed[asset]["fields"]["assetDate"]=dict(value=1700000000000)
+    committed[asset]["fields"]["masterRef"]=dict(value=dict(recordName=rnd()))
+    run("mobile-location-conflict",check_location,1,"records/lookup",behavior="late-conflict")
+    committed[asset]["fields"]["masterRef"]=dict(value=dict(recordName=master))
+    start_location=time.monotonic()
+    updated=run("mobile-location",check_location,0,"location-observed",behavior="late-video")
+    assert updated["locationPolls"]==1 and updated["hasLocation"] and time.monotonic()-start_location>=10 and received==[movie]
     compat=["live-check","--write","import"]
     run("mobile-no-consent",compat,2,None)
     run("mobile-mismatch",["contract-check","--session",rnd(),"--upload","import","--confirm-write"],2,None)
@@ -1672,6 +1704,18 @@ with tempfile.TemporaryDirectory() as tmp:
                 password=rnd()+("" if ascii_only else "-雪-ø")
                 run("interop",["login"],0,"login",user+"\n"+password+"\n","vector")
                 run("forget",["logout"],0,"logout")
+    from mobile_installed import probe as mobile_probe
+    def begin(model,state):
+        global mobile_model,mobile_state,mode,case,first_event
+        mobile_model,mobile_state,mode,case,first_event=model,state,"trusted",rnd(),len(events)
+    def observe():
+        assert not errors
+        return [r[1:] for r in events[first_event:]]
+    prior=len(events)
+    common_cases=mobile_probe(exe,ca,server.server_port,user,password,begin,observe,confidential)
+    assert not errors
+    # The independent paired run is persisted separately from the randomized suite.
+    events=events[:prior]
     server.shutdown()
     if "FL_DIRECT" in os.environ:
         report = dict(revision=os.environ["EXPECTED_SHA"],run=os.environ["GITHUB_RUN_ID"],
@@ -1679,4 +1723,7 @@ with tempfile.TemporaryDirectory() as tmp:
             audit=audit_events,registrations=registrations,readbacks=readbacks,indexChecks=index_checks,program=sha(exe.read_bytes()),launcher=sha(launcher.read_bytes()),notices=notices,mail_times=mail_times,local=local,prompts=prompts,streams=streams,commands=commands,controls=controls,interval=interval,contracts=contracts,options=options,profiles=profile_runs, cases=cases, server=events, files=files, source=sha(payload), uploaded=probe_received+first_upload+received, original=original, movie=movie, clip=clip,clipPrefix=clip_prefix,interrupted=interrupted,
             safety=safety,paired=live_events,collections=collections,edits=edits,streamed=streamed,big=big_hash,outcomes=outcomes,vectors=vectors,writes=writes,ranges=ranges,motion=sha(video),edited=sha(video[::-1]),prefix=sha(video[:65536]),cursors=observed,chain=[sha(x.encode()) for x in tokens])
         Path(os.environ["FL_DIRECT"]).write_text(json.dumps(report))
+        paired={k: report[k] for k in ("revision","run","attempt","archive","program")}
+        paired["cases"]=common_cases
+        Path(os.environ["FL_DIRECT"]).with_name("mobile-installed.json").write_text(json.dumps(paired))
 print("PASS installed direct SRP, device and SMS challenges, session rotation, download and conditional favorite")

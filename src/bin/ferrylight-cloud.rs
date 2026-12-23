@@ -778,7 +778,7 @@ fn mobile_direct(args: &[String]) -> Option<ExitCode> {
             profile = p;
             vec!["login"]
         }
-        ["live-check", "--storage"] => vec!["account"],
+        ["live-check", "--storage"] => vec!["storage-check"],
         ["live-check", "--relogin"] => vec!["relogin"],
         ["live-check", "--albums"] => vec!["albums", "PrimarySync"],
         ["live-check", "--people"] => vec!["people", "PrimarySync"],
@@ -796,6 +796,9 @@ fn mobile_direct(args: &[String]) -> Option<ExitCode> {
         }
         ["live-check", "--verify-write", name, group, digest, "--confirm-write"] => {
             vec!["verify-write", "PrimarySync", group, name, digest]
+        }
+        ["live-check", "--observe-location", group] => {
+            vec!["observe-location", "PrimarySync", group]
         }
         ["live-check", "--observe-cleanup", group] => vec!["observe-cleanup", "PrimarySync", group],
         ["live-check", "--recover-upload", job, master, asset, "--confirm-write"] => {
@@ -955,6 +958,15 @@ fn directory_job(dir: &str, probe: bool) -> Option<Vec<String>> {
         if probe { "contract" } else { "upload" }.into(),
         "PrimarySync".into(),
     ];
+    let capture = !probe
+        && names.len() == 2
+        && names[0] == "capture-epoch"
+        && names[1].starts_with("ferrylight-live-")
+        && names[1].ends_with(".jpg");
+    if capture {
+        names.remove(0);
+        plan[0] = "verify-capture".into();
+    }
     let mut contents = std::collections::HashSet::new();
     for name in names {
         if !matches!(

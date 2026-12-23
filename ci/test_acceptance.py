@@ -1,5 +1,6 @@
 """In-memory reachability test. These rows are never written to producer artifacts."""
 import copy
+import operation_contract as operation
 import acceptance as a
 import delivery
 import option_contract as options
@@ -19,6 +20,8 @@ def exercise(base,effects):
         reports[key]={}
         for name,steps in table.items():
             source=a.digest(["input",key,name])
+            if key!=a.OPTIONS:
+                source,argv,code,out,err,channels=operation.contract(key,name,a.digest)
             ref,actual,observations=[],[],[]
             for side in range(2 if key==a.OPTIONS else 1):
                 rid=lambda tag:a.digest([source,side,tag])[:32]
@@ -31,12 +34,17 @@ def exercise(base,effects):
                     channels=options.probes(events)
                     argv=["gateway"]+(([name] if name in switches else [name,"_"]) if side else [])
                     run.update(argv=argv,code=code,stdout=out,stderr=err,events=events,files=a.digest(channels["disk"]))
+                else:
+                    run.update(argv=argv,code=code,stdout=out,stderr=err,files=a.digest(channels["files"]))
                 actual.append(run)
                 ref.append(dict(run,id=rid("reference")))
                 observations.append(dict(id=run["id"],input=source,events=run["events"],files=run["files"],
                                          binding=a.digest([identity,artifacts[key],key,name,run])))
                 if key==a.OPTIONS:
                     observations[-1]["channels"]=channels
+                else:
+                    observations[-1]["observers"]=[operation.observers(identity,artifacts[key],key,name,r,channels,a.digest)
+                                                   for r in (ref[0],run)]
             reports[key][name]=dict(identity=identity,source=a.SOURCE[key],artifact=artifacts[key],case=name,input=source,
                                     reference=ref,actual=actual,observations=observations)
 
@@ -53,6 +61,23 @@ def exercise(base,effects):
             row=reports[group].pop(case)
             reject(reports)
             reports[group][case]=row
+            if group!=a.OPTIONS:
+                for field in ("stdout","stderr","files","argv","input","code","events","observers"):
+                    forged=copy.deepcopy(row)
+                    left,right,obs=forged["reference"][0],forged["actual"][0],forged["observations"][0]
+                    channels=operation.contract(group,case,a.digest)[-1]
+                    if field=="observers":
+                        channels["server"]=["unrelated"]
+                    else:
+                        value={"code":9,"events":right["events"][:-1],"argv":right["argv"]+["--unexpected"]}.get(field,a.digest("forged"))
+                        left[field]=right[field]=value
+                        if field in obs:
+                            obs[field]=value
+                        if field=="input":
+                            forged["input"]=value
+                    obs["binding"]=a.digest([identity,artifacts[group],group,case,right])
+                    obs["observers"]=[operation.observers(identity,artifacts[group],group,case,r,channels,a.digest) for r in (left,right)]
+                    reject({**reports,group:{**reports[group],case:forged}})
             if group==a.OPTIONS:
                 # Recreate a consistent forgery, including both independent
                 # channels and the binding. stdout alone cannot prove a flag.

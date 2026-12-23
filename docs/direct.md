@@ -259,10 +259,12 @@ The Rust and Python positive controls use isolated databases. No alert is waived
 Use `ferrylight-download direct --help` for the supported subset. With a
 provisioned Secret Service profile, select --auth-only, --list-libraries or --list-albums.
 The launcher uses system Python and the installed Rust client. Supply up to
-eight distinct -u names. Only PrimarySync, domain com and keyring are
-accepted. The launcher writes one JSON line per profile with a one-based
-index. Missing profiles do not prevent checking subsequent ones. No Apple credentials
-are accepted. --watch-with-interval takes 0 to 86400 seconds and exits on a
+eight distinct -u names. Only PrimarySync and domain com are accepted.
+The default --password-provider keyring restores a saved profile.
+For a single saved owner, --auth-only --password-provider console
+[--mfa-provider console] permits reauthentication. Use a private terminal
+or a dedicated input pipe. Watch, mail and scripts cannot share this path. The launcher writes one JSON line per profile with a one-based
+index. Missing profiles do not prevent checking subsequent ones. Credentials are never command-line arguments. --watch-with-interval takes 0 to 86400 seconds and exits on a
 failed cycle. --no-progress-bar or --log-level error suppresses progress.
 An optional --notification-script must point to a trusted, owner-only
 executable with an absolute path. It runs with no arguments, no vault
@@ -279,8 +281,8 @@ session. The first stdout line gives a loopback URL. Subsequent lines contain
 JSON per profile. Use the form to resume or stop. Requests require the
 original Host, matching Origin and the per-process token. No account data
 or credentials are collected by the UI. Quiet error logging uses port 8080.
-The UI is limited to monitoring and run control. It does not implement a
-password or MFA provider. Use --list-libraries instead of --auth-only for
+The UI can also approve or cancel console reauthentication with
+--webui-api. Passwords and MFA codes stay on the console. Use --list-libraries instead of --auth-only for
 private and shared zone names, or --list-albums for primary membership.
 For local expiry notices see below.
 
@@ -320,3 +322,33 @@ On relogin an existing trust token is offered only for the same account
 binding. A rejected cookie on contract-check permits one token exchange,
 without forwarding the failed cookie. The first query exposes a bounded
 summary of known field types alongside the HTTP trace. No values are copied.
+
+## Deterministic mobile diagnostics
+
+The installed tests use tests/mobile_dataset.py to construct fresh independent
+catalogs and a timestamped 8×8 JPEG. The fixed epoch controls media metadata
+and file times. Login nonces, TLS keys, protected profiles and elapsed time
+remain fresh. No raw session data or transcripts are shipped. Every deployment
+run must supply mobile-installed.json bound to the archive, installed binary,
+revision and attempt. The consumer checks each stream separately, the two
+storage hosts, ordered HTTP observations, content hashes and unchanged files.
+These ten candidate observations alone cannot pass commands.mobile_cli.
+A comparison also requires a separately sourced reference run with the same
+case input. No private reference executable is included or run in public CI.
+
+The storage diagnostic checks setup.icloud.com and p00-setup.icloud.com.
+A discrepancy in the projected totals, category amounts, family amounts or
+flags fails the check. Catalog diagnostics report only known field names and
+types. Index statistics count repeated records across main, hidden and
+deleted pages. Contract and operational queries retain strict ID checks.
+
+A private directory with exactly capture-epoch and one ferrylight-live-*.jpg
+selects a deliberate duplicate audit with live-check --write. It requires the
+fixture's little-endian EXIF DateTimeOriginal and OffsetTimeOriginal, then
+checks server capture time within two seconds and exact stability on the
+duplicate readback. The server may already have registered the first asset
+if metadata validation fails. Keep the profile for reconciliation. Never use
+personal media for this diagnostic. The separate --observe-cleanup JOB
+performs reads only. For a registered MP4, --observe-location JOB checks
+the linked asset, capture date and revision across at most six ten-second
+delta polls and reports presence only. It never writes location data.

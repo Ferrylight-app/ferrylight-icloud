@@ -24,6 +24,23 @@ def test(source, sha):
     delivery.gateway(row,sha,package)
     direct = gate.decode((source/"direct.json").read_bytes())
     delivery.direct(direct,sha,package)
+    import mobile_evidence
+    paired=gate.decode((source/"mobile-installed.json").read_bytes())
+    rows=mobile_evidence.validate(paired,direct)
+    for name,evidence in rows.items():
+        for key in ("code","stdout","stderr","server","files","input","effects","id"):
+            fake={**evidence,key:dict(code=7,server=evidence["server"][:-1] or [["unexpected"]],id="bad").get(key,"a"*64)}
+            try:
+                mobile_evidence.validate(dict(paired,cases={**rows,name:fake}),direct)
+            except ValueError:
+                continue
+            raise RuntimeError("installed pair accepted substitution "+name+" "+key)
+    for key in ("revision","archive","program","run","attempt"):
+        try:
+            mobile_evidence.validate({**paired,key:"stale"},direct)
+        except ValueError:
+            continue
+        raise RuntimeError("accepted stale pair")
     for bad in (row, dict(direct,run="old"), dict(direct,attempt="0"), dict(direct,revision="old"),
                 dict(direct,program=row["program"]),dict(direct,archive="other"),
                 dict(direct,cases=[direct["cases"][0]]+direct["cases"][:-1]),
