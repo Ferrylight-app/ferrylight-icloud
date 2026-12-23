@@ -453,3 +453,9 @@ session probe, trust configuration, test endpoint and JVM locks remain unchanged
 after reviewing the new CLI, adapter and integration tests. Independent security
 assessment remains revision-specific. [Dedicated measurements](dedicated.md)
 are supplemental and do not replace either performance predicate.
+
+The reviewed fixture context includes the mobile catalog changes, CLI usage
+checks and synthetic media probes. The Java probe still connects only to
+127.0.0.1 with the disposable loopback certificate and redirects disabled.
+The endpoint, Android test resources and service are unchanged. This check
+provides no disposition for a Rust finding or a subsequent source change.
