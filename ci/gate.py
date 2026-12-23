@@ -136,12 +136,12 @@ def cases(root, job, sha):
         paired.audit(decode((root/"paired.json").read_bytes()))
         return ["paired"]
     if job == "platform":
-        return transcript(root/"platform.log", {"android_vault":"Android Keystore restart, account switch, recovery, expiry and remote revocation", "chromium":"Chromium offline restart and CORS", "android":"Android projection and invalid input", "webview":"WebView offline cache and CORS", "replay_device":"Android replay, changes and integrity against Linux"})
+        return transcript(root/"platform.log", {"offline_apk":"offline universal APK on x86_64 emulator, cold and reopened","android_vault":"Android Keystore restart, account switch, recovery, expiry and remote revocation", "chromium":"Chromium offline restart and CORS", "android":"Android projection and invalid input", "webview":"WebView offline cache and CORS", "replay_device":"Android replay, changes and integrity against Linux"})
     archive(root, sha)
     rust = (root/"rust.log").read_text()
     names = re.findall(r"^test (\S+) \.\.\. ok$", rust, re.M)
     require("FAILED" not in rust and "test result: ok." in rust)
-    external = set(FUZZ) | set(PACKAGE) | set(REFERENCE) | {"archive", "android_vault", "android", "chromium", "webview", "replay_device", "paired", "reference_scan", "package_scan"}
+    external = set(FUZZ) | set(PACKAGE) | set(REFERENCE) | {"archive", "offline_apk", "android_vault", "android", "chromium", "webview", "replay_device", "paired", "reference_scan", "package_scan"}
     required = set(" ".join(REQUIRE.values()).split()) - external
     require(coverage(names, required) and not external.intersection(names))
     package = dict(PACKAGE, package_scan="package diagnostic containment")

@@ -47,4 +47,6 @@ PY
 adb push target/x86_64-linux-android/release/ferrylight-replay /data/local/tmp/replay
 adb shell chmod 700 /data/local/tmp/replay
 python3 -B tests/android_replay.py target/debug/ferrylight-replay emulator
+sdkmanager --install 'platforms;android-35' 'build-tools;35.0.0'
+bash ci/offline-kit.sh
 bash ci/webview.sh

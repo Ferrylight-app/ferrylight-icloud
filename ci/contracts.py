@@ -97,7 +97,7 @@ REQUIRE = {
                   "corrupt_partial_cannot_commit publish_only_verified_bytes_without_clobbering network"),
     "fuzz": "edge_corpus cli_corpus mutations_are_deterministic_and_fail_atomically truncated_and_mutated_inputs_are_total",
     "security": "guards tls",
-    "platform": "chromium android webview replay_device",
+    "platform": "offline_apk chromium android webview replay_device",
     "performance": "paired",
     "package": "archive installed network guards tls sdk mcp sync",
 }

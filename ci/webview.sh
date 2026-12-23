@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Build a disposable test-only Activity with a throwaway signing identity.
 set -euo pipefail
-sdkmanager --install 'platforms;android-35' 'build-tools;35.0.0'
 export PATH="$ANDROID_HOME/build-tools/35.0.0:$PATH"
 jar="$ANDROID_HOME/platforms/android-35/android.jar"
 tmp=$(mktemp -d)

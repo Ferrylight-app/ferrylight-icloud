@@ -61,13 +61,13 @@ class Evidence(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             log = root/"platform.log"
-            log.write_text("PASS Android Keystore restart, account switch, recovery, expiry and remote revocation\nPASS Chromium offline restart and CORS\nPASS Android projection and invalid input\nPASS WebView offline cache and CORS\nPASS Android replay, changes and integrity against Linux\n")
+            log.write_text("PASS offline universal APK on x86_64 emulator, cold and reopened\nPASS Android Keystore restart, account switch, recovery, expiry and remote revocation\nPASS Chromium offline restart and CORS\nPASS Android projection and invalid input\nPASS WebView offline cache and CORS\nPASS Android replay, changes and integrity against Linux\n")
             raw = gate.encode(gate.evidence(root,"platform", self.identity))
             (root/"report.json").write_bytes(raw)
             needs = {"platform":{"result":"success", "outputs":{"digest":gate.digest(raw)}}}
             def read():
                 return gate.consume(root, "platform", self.identity, needs)
-            self.assertEqual(read(), ["android","android_vault","chromium","replay_device","webview"])
+            self.assertEqual(read(), ["android","android_vault","chromium","offline_apk","replay_device","webview"])
             needs["platform"]["result"] = "failure"
             with self.assertRaises(ValueError):
                 read()

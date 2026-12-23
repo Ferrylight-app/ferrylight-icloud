@@ -166,3 +166,14 @@ only with reviewed equivalent evidence. Until then the automated checks remain m
   way to establish severity and disposition, including the absence of unresolved high or critical issues.
 * A dedicated machine is a proposed remedy for noise, not evidence by itself. Compare all four
   implementations on equivalent data with matching results. The native budget alone is insufficient.
+
+### Portable offline check
+
+The platform job builds a separate [offline kit](../tests/offline/README.md) with no Android
+permissions, account, network access or user media. It contains x86_64 and arm64-v8a code.
+The job verifies the signature and manifest and launches this exact APK twice on its isolated
+x86_64 emulator. The SHA, certificate fingerprint, APK, instructions and checksums are in
+device-kit. The emulator-result artifact contains the APK hash and anonymous records. A phone
+result must be collected separately. Neither the assembly of an arm64 library nor an emulator
+result demonstrates a physical-device run. The separate Keystore and browser fixtures are
+never packaged in this APK. Do not send device logs or photos.

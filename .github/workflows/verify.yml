@@ -140,6 +140,18 @@ jobs:
           path: target/platform/
           if-no-files-found: error
           retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: device-kit-${{ env.EXPECTED_SHA }}-${{ github.run_attempt }}
+          path: target/device-kit/
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: emulator-result-${{ env.EXPECTED_SHA }}-${{ github.run_attempt }}
+          path: target/emulator.json
+          if-no-files-found: error
+          retention-days: 7
   release-contract:
     if: always()
     needs: [preview, performance, platform]
