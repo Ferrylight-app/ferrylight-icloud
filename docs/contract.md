@@ -68,3 +68,5 @@ The following checks exercise normalized input only. These groups remain pending
 * cancellation and redaction use tests/scan.rs and tests/replay.rs.
 * upload, dedup and offline retry use tests/upload.rs against an injected transport. The paired upload test cancels after
   one 64 KiB chunk, resumes from the reserved offset and resolves a lost commit reply by checking remote evidence.
+* mutations and retention use tests/mutation.rs on detached catalogs. Remote authorization, durable ownership,
+  deletion-list disambiguation and service reconciliation remain pending.

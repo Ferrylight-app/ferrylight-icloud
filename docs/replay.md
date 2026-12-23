@@ -83,3 +83,15 @@ localMillis adds the offset for wall-clock display. The optional location value 
 Location is sensitive. Omit it unless required. The CLI does not decode proprietary location blobs.
 Rating is -1 for hidden or deleted, 5 for favorites and null otherwise.
 The reference test compares 24 projections against upstream metadata, including negative epochs, non-hour offsets and zero latitude.
+
+## Detached local changes
+
+Use a separate in-memory Catalog for local simulations. `apply_local` requires the account, zone, current token,
+new local token and an explicit set of up to 100 unique IDs. Hide, unhide, trash, restore and expunge are atomic.
+Only trashed records can be expunged. Tokens from simulations must never be sent to a service.
+No remote mutation or filesystem removal is exposed by this API, CLI or MCP.
+
+`retention_candidate` is a read-only age and content filter. Supply a complete trusted manifest and backup bytes,
+including every requested rendition. It checks the original and any indicated Live companion, excludes hidden,
+undated and recent records, and rejects mismatched contents. It does not check durable ownership, competing copies
+or scan completeness. Never use the result alone to authorize deletion.

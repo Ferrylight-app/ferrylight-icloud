@@ -1,4 +1,5 @@
 //! Offline replay of normalized library listings and token-bound change pages.
+pub mod mutation;
 use crate::{
     albums::{self, Album, Albums},
     label,

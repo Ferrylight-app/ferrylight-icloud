@@ -14,7 +14,7 @@ pub struct Reply {
     pub bytes: Vec<u8>,
 }
 
-fn verify(expected: &Resource, data: &[u8]) -> Result<(), Error> {
+pub(crate) fn verify(expected: &Resource, data: &[u8]) -> Result<(), Error> {
     if data.len() != expected.size || format!("{:x}", Sha256::digest(data)) != expected.sha256 {
         return Err(Error::Integrity);
     }
