@@ -10,6 +10,7 @@ import sys
 import threading
 import tempfile
 
+PHOTO_TYPE="public.heic"
 SMALL=b"synthetic-content"
 VIDEO=bytes(range(256))*(18*4096)+b"last"
 BLOCK=1024*1024
@@ -30,7 +31,7 @@ def lookup(data, mode, port, marker):
             asset=key[7:]
             full=asset=="video"
             name={"video":"film.mov", "bare":"bare", "pair":"pair.HEIC", "alt":"alt.raw"}.get(asset,"same.jpg")
-            data_type="com.apple.quicktime-movie" if full else "public.heic"
+            data_type="com.apple.quicktime-movie" if full else PHOTO_TYPE
             length=len(VIDEO) if full else len(SMALL)
             checksum=DIGEST if full else hashlib.sha256(SMALL).hexdigest()
             if mode=="media-change" and len(lookups)>2:

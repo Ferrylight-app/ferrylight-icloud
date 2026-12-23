@@ -27,8 +27,11 @@ def attempt(key, mode, owner, root, flags, local, photo, deleted=False, doc=None
         if "--delete-list" in flags:
             fixture["list"]=digest(Path(flags[flags.index("--delete-list")+1]).read_bytes())
         common=["--log-level","error","--dry-run",*flags]
+        media=(root/photo["name"]).read_bytes()
+        assert photo["size"]==len(media)
+        fixture["media"]=digest(media)
         args=["--directory",work,"--folder-structure","none",*common]
-        status,out,err,seen,baseline=oracle(args,owner=owner,fixture=fixture,photo=photo,deleted=deleted)
+        status,out,err,seen,baseline=oracle(args,owner=owner,fixture=fixture,photo=photo,deleted=deleted,media_bytes=media)
         cmd=[sys.executable,"-I","clients/downloader.py",str(Path(sys.argv[1]).resolve().parent),mode,
              "-u",owner,"--directory",str(root),*common,*local]
         run=invocation(cmd,fixture)
@@ -45,7 +48,8 @@ def attempt(key, mode, owner, root, flags, local, photo, deleted=False, doc=None
 def retention(cmd,root,content,items,deleted):
     key="pair"
     name="pair.HEIC"
-    photo=dict(key=key,name=name,size=len(content),date=1700000000000)
+    from media_wire import PHOTO_TYPE
+    photo=dict(key=key,name=name,size=len(content),date=1700000000000,uti=PHOTO_TYPE)
     local=["--test-ca",cmd[4]]
     if deleted:
         attempt("--auto-delete","retention",cmd[2],root,["--auto-delete"],
@@ -79,5 +83,23 @@ def mirror():
                     dict(key="image",name=name,size=3),doc=inventory([("image",name)]))
 
 
+def check_media_types():
+    # Keep the mismatched-type control. A JPEG advertised under a HEIC
+    # basename makes the pinned downloader check the .JPG sibling instead.
+    from media_wire import PHOTO_TYPE, SMALL
+    for uti in ("public.jpeg",PHOTO_TYPE):
+        with tempfile.TemporaryDirectory() as work:
+            photo=dict(key="pair",name="pair.HEIC",size=len(SMALL),date=1700000000000,uti=uti)
+            target=Path(work)/photo["name"]
+            target.write_bytes(SMALL)
+            for flags in (["--delete-after-download"],["--keep-icloud-recent-days","1"]):
+                status,out,err,seen,_=oracle(["--directory",work,"--folder-structure","none","--dry-run",*flags],
+                                             photo=photo,media_bytes=SMALL)
+                assert (status,out,err)==(0,"","")
+                assert seen.count("media")==int(uti=="public.jpeg")
+                assert list(Path(work).iterdir())==[target] and target.read_bytes()==SMALL
+
+
 if __name__=="__main__":
+    check_media_types()
     mirror()

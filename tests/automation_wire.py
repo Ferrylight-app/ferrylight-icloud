@@ -21,7 +21,7 @@ def exercise(root,port):
     if os.getenv("FL_OPTION_LOG"):
         cmd=cmd[:2]+["clients/downloader.py",str(Path(sys.argv[1]).resolve().parent),"automation"]+cmd[5:]
     mail_secret=secrets.token_hex(16)
-    def invoke(extra,code=0,web="",channel="device",smtp=False):
+    def invoke(extra,code=0,web="",channel="device",smtp=False,capture=False):
         wire.history.clear()
         payload=dict(port=port,proof=wire.proof,channel=channel)
         if smtp:
@@ -33,7 +33,8 @@ def exercise(root,port):
                     proc.stdin.write(data)
                     proc.stdin.close()
                     proc.stdin=None
-                    url=proc.stdout.readline().decode().strip()
+                    banner=proc.stdout.readline()
+                    url=banner.decode().strip()
                     assert re.fullmatch("http://127[.]0[.]0[.]1:[0-9]+",url)
                     def request(path,expected,body=None,**headers):
                         http=httpclient(url[7:],timeout=3)
@@ -66,6 +67,9 @@ def exercise(root,port):
                     from option_runs import observed
                     assert err in (b"Session active\n",b"Session unavailable\n",b"")
                     observed(cmd+extra)
+                if capture:
+                    stdout=re.sub(rb":[0-9]+$",b":$PORT",banner)+out if web else out
+                    return proc.returncode,stdout,err
                 return err
             finally:
                 if proc.poll() is None:

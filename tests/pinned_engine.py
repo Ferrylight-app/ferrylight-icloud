@@ -22,15 +22,15 @@ class Album(list):
         return "Trip"
 
 
-def collection(key="asset",name="asset.JPG",size=len(net.blob),date=500):
-    fields=dict(itemType=dict(value="public.jpeg"),filenameEnc=dict(value=name,type="STRING"),
+def collection(key="asset",name="asset.JPG",size=len(net.blob),date=500,uti="public.jpeg"):
+    fields=dict(itemType=dict(value=uti),filenameEnc=dict(value=name,type="STRING"),
                 resOriginalRes=dict(value=dict(size=size,downloadURL="https://example.invalid",fileChecksum="AA==")),
-                resOriginalFileType=dict(value="public.jpeg"))
+                resOriginalFileType=dict(value=uti))
     photo=PhotoAsset(dict(recordName=key,fields=fields),dict(recordName="photo",fields={"assetDate":{"value":date}}))
     return Album([photo])
 
 
-def oracle(flags,user="-u",owner="alice",fixture=JPEG_INPUT,failure=None,photo=None,deleted=False,expired=False):
+def oracle(flags,user="-u",owner="alice",fixture=JPEG_INPUT,failure=None,photo=None,deleted=False,expired=False,media_bytes=net.blob):
     verbosity=[] if "--log-level" in flags else ["--log-level","error"]
     argv=["icloudpd",*verbosity,user,owner,*flags]
     trial=invocation(argv,fixture)
@@ -40,9 +40,9 @@ def oracle(flags,user="-u",owner="alice",fixture=JPEG_INPUT,failure=None,photo=N
         seen.append("media")
         reply=Response()
         reply.status_code=200
-        reply._content=net.blob
+        reply._content=media_bytes
         reply._content_consumed=True
-        reply.headers["Content-Length"]=str(len(net.blob))
+        reply.headers["Content-Length"]=str(len(media_bytes))
         return reply
     def login(*args):
         seen.append(args[5])

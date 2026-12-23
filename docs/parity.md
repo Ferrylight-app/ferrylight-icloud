@@ -140,3 +140,9 @@ diagnostic. Each JVM keeps its 1,000 observations after 100 warmups in
 `ffi-cost.json`. The gate recomputes all metrics and checks the payload
 digests and cohort order. These data help diagnose JVM warmup effects.
 Only the original unmodified series determine the 10% stability decision.
+
+For retention the downloader library and the HTTPS fixture share the same
+media type and bytes. A separate control retains the original mismatched
+input from ed83b7a. Advertising a JPEG resource with a HEIC filename caused
+icloudpd to look for a JPG sibling and open media even though the HEIC file
+already existed. The control checks both types for each retention policy.

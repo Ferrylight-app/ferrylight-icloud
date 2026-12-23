@@ -35,13 +35,14 @@ def auth_options(cmd,invoke,flags,hook,wire,marker,messages,root):
         extras=["--log-level","error",*options]
         trace=invocation([*cmd,*extras],fixture)
         browser="--webui-api" in options
-        err=invoke(extras,web="approve" if browser else "",channel=channel,smtp="--smtp-password" in options)
+        result=invoke(extras,web="approve" if browser else "",channel=channel,smtp="--smtp-password" in options,capture=True)
+        assert bool(result[1])==browser
         assert not messages and not marker.exists() and wire.history.count("fixture/finish")==1
         status,out,errors,seen,baseline=oracle(["--auth-only","--adp-web-access",*extras],
                                                owner="fixture-login",fixture=fixture)
         assert status==0 and seen==["fixture-login"],alias
         compare("options",alias+".success",(status,out,errors,dict(signins=len(seen),mail=0,hook=False)),
-                (0,"",err,dict(signins=wire.history.count("fixture/finish"),mail=len(messages),hook=marker.exists())),
+                (*result,dict(signins=wire.history.count("fixture/finish"),mail=len(messages),hook=marker.exists())),
                 baseline,trace)
 
 
@@ -61,11 +62,11 @@ def expiration(cmd,invoke,root):
         ref=receipt()
         marker.unlink(missing_ok=True)
         trial=invocation([*cmd,*options],fixture)
-        errors=invoke(options,1)
+        result=invoke(options,1,capture=True)
         actual=receipt()
         assert seen==["fixture-login"] and actual==ref==dict(notified=mode=="success")
         marker.unlink(missing_ok=True)
-        compare("automation",key,(status,out,err,ref),(1,b"",errors,actual),left,trial)
+        compare("automation",key,(status,out,err,ref),(*result,actual),left,trial)
 
 
 def observe(fn,argv,fixture,effects):
