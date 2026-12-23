@@ -45,15 +45,19 @@ def sarif(report):
         require(not any(row.get("level") == "error" for row in inv.get("toolExecutionNotifications", [])))
     rules = {rule["id"]: rule for rule in definitions}
     require(len(rules) == len(definitions))
+    blocked = False
     for hit in run["results"]:
         rule = rules[hit["ruleId"]]
         props = rule.get("properties", {})
         score = float(props.get("security-severity", 0))
         if re.fullmatch(r"[a-zA-Z0-9._/-]+", hit["ruleId"]):
-            print("rule", hit["ruleId"], score)
-        require(math.isfinite(score) and 0 <= score < 7)
-        require(hit.get("level", rule.get("defaultConfiguration", {}).get("level")) != "error")
-        require(not ("security" in props.get("tags", []) and "security-severity" not in props))
+            lines = [loc.get("physicalLocation", {}).get("region", {}).get("startLine")
+                     for loc in hit.get("locations", [])]
+            print("rule", hit["ruleId"], score, "lines", [n for n in lines if type(n) is int])
+        blocked |= not (math.isfinite(score) and 0 <= score < 7)
+        blocked |= hit.get("level", rule.get("defaultConfiguration", {}).get("level")) == "error"
+        blocked |= "security" in props.get("tags", []) and "security-severity" not in props
+    require(not blocked)
     return dict(rules=len(rules), findings=len(run["results"]))
 
 

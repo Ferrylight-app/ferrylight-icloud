@@ -74,6 +74,7 @@ def exercise(root,port):
 
     messages=[]
     tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.minimum_version = ssl.TLSVersion.TLSv1_3
     tls.load_cert_chain(root/"cert",root/"key")
     auth=[]
     enable_tls=False

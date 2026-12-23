@@ -156,7 +156,9 @@ def notify(a,mail_secret):
         msg.set_content("The local test requires a new sign-in.")
         with smtplib.SMTP(a.smtp_host,a.smtp_port,local_hostname="localhost",timeout=3) as client:
             if not a.smtp_no_tls:
-                client.starttls(context=ssl.create_default_context(cafile=a.test_ca))
+                context = ssl.create_default_context(cafile=a.test_ca)
+                context.minimum_version = ssl.TLSVersion.TLSv1_3
+                client.starttls(context=context)
             if a.smtp_username:
                 client.login(a.smtp_username,mail_secret)
             client.send_message(msg)
