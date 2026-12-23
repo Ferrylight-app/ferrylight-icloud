@@ -141,7 +141,7 @@ cannot tell synthetic secrets from real ones.
   the original confirmation, profile and directory. Restore requires a valid
   session and the protected journal. Preserve both until restoration.
   No permanent removal, batch policy or concurrent writers are supported.
-* upload PrimarySync JOB_UUID INPUT SHA256 sends one JPEG, MOV or MP4 up
+* upload PrimarySync JOB_UUID INPUT SHA256 sends one JPEG, HEIC, MOV or MP4 up
   to a 16 GiB input bound. Use an exclusively controlled regular file. It
   validates before and after transmission, requires quota and a FINISHED
   CheckIndexingState response, reserves via createUploadUrl,
@@ -182,8 +182,11 @@ the same prefix. The reported digest covers the complete thumbnail. Add
 --upload FILE JOB_UUID SHA256 --confirm-write to upload after this check.
 A bare live-check lists private and shared zones, walks the visible primary
 index, probes a JPEG, counts non-folder albums and reads the primary delta.
-Its cursor is separate from application sync. This does not yet test every
-HEIC, Live and video variant or walk every shared library. The album and people views project
+The first page supplies a cursor for the initial delta. Later runs use a
+separate diagnostic cursor. For the first HEIC, video and Live companion found,
+the client requests bytes 1024 through 2047, requires 206 and validates the
+range, length and total against the linked master. Missing kinds are absent
+from ranges. This samples the primary library only. The album and people views project
 distinct fields without committing a shared cursor. People are provider
 labels and memory links. The client does no face recognition.
 For live-check writes use --write FILE JOB_UUID SHA256, --album-create FOLDER JOB
@@ -197,9 +200,11 @@ by the prior change token on separate lines. This only reconciles an unambiguous
 matching album with a fresh lookup. Missing or conflicting results stop the
 operation without a create. Keep both inputs out of the command line.
 
-Use --write DIR for one JPEG or MP4. The contract-check --session PROFILE
---upload DIR form accepts one to 64 files in a private relative directory.
-An explicit --confirm-write is required. Names are sorted and all sources
+Use --write DIR for one to 64 distinct JPEG, HEIC, MOV or MP4 files.
+The contract-check --session PROFILE --upload DIR form accepts JPEG and MP4.
+Both require a private relative directory and reject duplicate content.
+With an explicit --profile the directory syntax accepts a line containing
+WRITE on stdin in place of --confirm-write. Names are sorted and all sources
 are checked before the first registration. Each name and digest identifies
 one job. Retrying checks previous registrations by reading the remote bytes
 and linked records. After a lost registration response use --recover-upload
@@ -293,3 +298,25 @@ The --smtp-no-tls switch requires the isolated local peer and forbids SMTP
 credentials. The CLI reports notified separately from the profile failure.
 A successful notice still exits 1. This does not demonstrate external mail
 delivery, provider-specific login or account recovery.
+
+### Isolated write diagnostic
+
+Use only disposable fixtures with the local HTTPS peer. The diagnostic
+`live-check --verify-write FILE.jpg JOB_UUID SHA256 --confirm-write` deliberately
+transmits the same JPEG twice. It expects one new record, a change for that
+asset, then a 409 referring to the original linked records. Both originals
+must match the input digest. Do not run this on user data. A provider that
+accepts the second copy will cause failure and may retain both copies.
+
+Retrying an ambiguous initial registration reads a separate account-bound
+delta. Only one visible candidate with a stable link and matching bytes can
+be reconciled. This does not reconstruct the lost status or trigger the
+second upload. Ambiguous changes require separate inspection.
+`live-check --observe-cleanup JOB_UUID` is read-only. Run it after an
+external removal event. It requires a deletion in the delta and a confirming
+lookup. Neither a missing row nor the absence of a change is proof of cleanup.
+
+On relogin an existing trust token is offered only for the same account
+binding. A rejected cookie on contract-check permits one token exchange,
+without forwarding the failed cookie. The first query exposes a bounded
+summary of known field types alongside the HTTP trace. No values are copied.

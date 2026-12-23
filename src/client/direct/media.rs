@@ -143,6 +143,8 @@ impl Direct<'_> {
             session: self,
             z,
             key,
+            samples: BTreeMap::new(),
+            first_cursor: None,
         };
         if let Some(name) = args.first() {
             id(name)?;
@@ -200,8 +202,13 @@ impl Direct<'_> {
                         .any(|z| z["name"] == zone.as_str() && z["database"] == "private"),
                 )?;
                 lib.probe()?;
+                lib.seeks()?;
                 // This diagnostic must never consume the application's change token.
                 lib.key = hash(format!("live-check/{}", lib.key));
+                if lib.session.state["cursors"][&lib.key].is_null() {
+                    lib.session.state["cursors"][&lib.key] =
+                        json!(lib.first_cursor.take().ok_or(Failure)?);
+                }
                 lib.pages(true)?;
                 let album_count = lib.session.result["collections"]
                     .as_object()
@@ -219,7 +226,7 @@ impl Direct<'_> {
                 Ok(())
             }
             ("contract", []) => lib.probe(),
-            ("contract", items)
+            ("contract" | "upload", items)
                 if items.len() > 3 && items.len() <= 192 && items.len().is_multiple_of(3) =>
             {
                 let mut unique = HashSet::new();
@@ -227,7 +234,9 @@ impl Direct<'_> {
                     check(unique.insert(&item[0]))?;
                     files::Source::open(lib.session, &item[0], &item[1], &item[2])?;
                 }
-                lib.probe()?;
+                if op == "contract" {
+                    lib.probe()?;
+                }
                 lib.session.result["completed"] = json!(0);
                 for (i, item) in items.chunks_exact(3).enumerate() {
                     lib.upload(&item[0], &item[1], &item[2], None)?;
@@ -276,6 +285,8 @@ impl Direct<'_> {
             ("check-cleanup", [asset, master, name]) => {
                 lib.check_copy(asset, id(master)?, name, None)
             }
+            ("verify-write", [group, name, digest]) => lib.audit(group, Some((name, digest))),
+            ("observe-cleanup", [group]) => lib.audit(group, None),
             ("recover-upload", [group, master, asset]) => {
                 lib.recover(group, id(master)?, id(asset)?)
             }
@@ -299,6 +310,8 @@ struct Library<'a, 'b> {
     session: &'a mut Direct<'b>,
     z: V,
     key: String,
+    first_cursor: Option<String>,
+    samples: BTreeMap<&'static str, (String, u64)>,
 }
 impl Library<'_, '_> {
     fn post(&mut self, path: &str, data: V) -> Result<V> {

@@ -10,6 +10,7 @@ import tarfile
 import tomllib
 import review
 import delivery
+import acceptance
 import security
 import compare
 
@@ -186,9 +187,13 @@ def identity():
 
 
 def evidence(root, job, who):
-    require({p.name for p in root.iterdir()} - {"report.json"} == FILES[job])
+    names=FILES[job].copy()
+    extra=acceptance.FILES.get(job)
+    if extra and (root/extra).exists():
+        names.add(extra)
+    require({p.name for p in root.iterdir()} - {"report.json"} == names)
     hashes = {}
-    for name in FILES[job]:
+    for name in names:
         path = root/name
         require(not path.is_symlink() and path.is_file() and path.stat().st_size < 16*1024*1024)
         hashes[name] = digest(path.read_bytes())

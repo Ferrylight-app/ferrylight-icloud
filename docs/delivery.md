@@ -126,3 +126,22 @@ to both preflights. The peer uses synthetic data and a temporary directory.
 The release Android consumer and separate loopback consumer run on x86_64.
 An arm64 ELF in the AAR does not establish physical device behavior.
 The 35 regression groups above and the delivery keys have different scopes.
+
+### Additional installed evidence
+
+The base Direct, gateway, Android package and emulator checks remain mandatory.
+The preview and platform jobs can also seal commands-extra.json and
+android-extra.json respectively. Each additional comparison must bind the run,
+attempt, commit and exact binary or AAR to distinct invocations, input digest,
+reference and candidate outputs, events, observed file state and an observer
+receipt. The workflow report digest covers every supplied file. The base
+31 option comparisons are checked independently before deriving the remaining
+flags from clients/options.json. A malformed argument never counts as a
+positive invocation. See ci/acceptance.py for the scenario list.
+
+The supplemental collectors are incomplete. Missing groups stay blocked.
+The in-memory reachability test in ci/test_acceptance.py never emits artifacts.
+It tests the verifier only. As with other job outputs the evidence depends on
+review of the producing workflow. A digest alone cannot authenticate a run
+outside the producing job. The offline AAR probe and a separate network-enabled
+peer build do not establish cloud behavior of the packaged AAR.

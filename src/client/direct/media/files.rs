@@ -70,6 +70,14 @@ impl<'a> Source<'a> {
                 f.read_exact(&mut end)?;
                 check(head.starts_with(&[255, 216]) && end == [255, 217])?
             }
+            Some("heic") => {
+                let mut brand = [0; 4];
+                f.read_exact(&mut brand)?;
+                check(
+                    &head[4..8] == b"ftyp"
+                        && matches!(&brand, b"heic" | b"heix" | b"hevc" | b"hevx"),
+                )?;
+            }
             Some("mov" | "mp4") => check(&head[4..8] == b"ftyp")?,
             _ => return Err(Failure),
         }
@@ -401,6 +409,158 @@ impl Library<'_, '_> {
             self.session.result[k] = job[k].clone()
         }
         self.session.result["bytes"] = json!(size);
+        Ok(())
+    }
+    // The audit cursor is disjoint from normal sync. Do not retain unrelated
+    // asset changes in the CLI output or advance on a failed verification.
+    fn audit_delta(&mut self, group: &str) -> Result<V> {
+        let key = self.key.clone();
+        self.key = hash(format!("audit/{key}/{group}"));
+        let result = self.pages(false);
+        self.key = key;
+        let object = self.session.result.as_object_mut().ok_or(Failure)?;
+        let changes = object.remove("changes");
+        let reset = object.remove("reset");
+        result?;
+        self.session.stage("audit");
+        check(reset == Some(json!(false)))?;
+        changes.ok_or(Failure)
+    }
+    pub(super) fn audit(&mut self, group: &str, source: Option<(&str, &str)>) -> Result<()> {
+        self.session.stage("audit");
+        check(self.z["zoneName"] == "PrimarySync")?;
+        let cursor = hash(format!("audit/{}/{group}", self.key));
+        let job = self.session.state["imports"][group].clone();
+        if let Some((name, digest)) = source {
+            check(name.to_ascii_lowercase().ends_with(".jpg"))?;
+            Source::open(self.session, group, name, digest)?;
+            if job.is_null() {
+                if self.session.state["cursors"][&cursor].is_null() {
+                    self.audit_delta(group)?;
+                    self.session.save()?;
+                }
+            } else {
+                check(
+                    job["name"] == name
+                        && job["scope"] == self.key
+                        && job["digest"] == digest
+                        && job["movie"].is_null()
+                        && self.session.state["cursors"][&cursor].is_string(),
+                )?;
+                // A missing acknowledgement permits reads only. One delta
+                // candidate is necessary but never sufficient without a
+                // byte-for-byte readback and stable linked record versions.
+                if job["pending"] == true && job.get("phase").is_none() && job["master"].is_null() {
+                    let changes = self.audit_delta(group)?;
+                    let items = changes.as_object().ok_or(Failure)?;
+                    check(items.len() == 1)?;
+                    let (asset, change) = items.iter().next().ok_or(Failure)?;
+                    check(change["trash"] == false && change["hidden"] == false)?;
+                    let rows = self.lookup(&[asset])?;
+                    let row = &rows[0];
+                    check(
+                        row["recordType"] == "CPLAsset"
+                            && change["tag"] == tag(row)?
+                            && !flag(row, "isHidden")?,
+                    )?;
+                    let master = id(text(&field(row, "masterRef")["recordName"])?)?;
+                    return self.recover(group, master, asset);
+                }
+                // Only a known original creation permits the deliberate
+                // duplicate check. A recovered unknown status cannot.
+                check(job["pending"] == true || job["duplicate"] == false)?;
+            }
+            self.upload(group, name, digest, None)?;
+            let saved = self.session.state["imports"][group].clone();
+            let asset = text(&saved["asset"])?;
+            let master = text(&saved["master"])?;
+            self.session.stage("audit");
+            check(saved["duplicate"] == false)?;
+            if self.session.state["audits"][group].is_null() {
+                let changes = self.audit_delta(group)?;
+                check(changes[asset]["trash"] == false && changes[asset]["hidden"] == false)?;
+                let seed = hash(format!("control/{}/{group}", self.key));
+                let control = format!(
+                    "{}-{}-8{}-a{}-{}",
+                    &seed[..8],
+                    &seed[8..12],
+                    &seed[13..16],
+                    &seed[17..20],
+                    &seed[20..32]
+                );
+                check(self.session.state["imports"][&control].is_null())?;
+                self.session.state["audits"][group] =
+                    json!({"control":control,"asset":asset,"master":master});
+                self.session.save()?;
+            }
+            let audit = self.session.state["audits"][group].clone();
+            check(audit["asset"] == asset && audit["master"] == master)?;
+            self.upload(text(&audit["control"])?, name, digest, None)?;
+            self.session.stage("audit");
+            let r = &self.session.result;
+            check(r["duplicate"] == true && r["asset"] == asset && r["master"] == master)?;
+            self.session.state["audits"][group]["confirmed"] = json!(true);
+            self.session.save()?;
+            self.session.stage("duplicate-verified");
+        } else {
+            let audit = self.session.state["audits"][group].clone();
+            let asset = text(&audit["asset"])?;
+            check(job["scope"] == self.key && job["asset"] == asset && audit["confirmed"] == true)?;
+            let changes = self.audit_delta(group)?;
+            let change = changes.get(asset).ok_or(Failure)?;
+            check(change.is_null() || change["trash"] == true)?;
+            let row = &self.lookup(&[asset])?[0];
+            check(
+                row["recordType"] == "CPLAsset"
+                    && field(row, "masterRef")["recordName"] == job["master"]
+                    && (flag(row, "isDeleted")? || flag(row, "isExpunged")?),
+            )?;
+            self.session.stage("cleanup-observed");
+        }
+        Ok(())
+    }
+    pub(super) fn seeks(&mut self) -> Result<()> {
+        let mut results = json!({});
+        for (kind, (master, size)) in std::mem::take(&mut self.samples) {
+            let rows = self.lookup(&[&master])?;
+            let row = &rows[0];
+            check(
+                row["recordType"] == "CPLMaster"
+                    && !flag(row, "isDeleted")?
+                    && !flag(row, "isExpunged")?,
+            )?;
+            let res = field(
+                row,
+                if kind == "live" {
+                    "resOriginalVidComplRes"
+                } else {
+                    "resOriginalRes"
+                },
+            );
+            self.session.stage("seek");
+            check(size > 1024 && number(&res["size"])? == size)?;
+            let (host, path) = signed(&res["downloadURL"])?;
+            let mut r = self.session.send(
+                self.session
+                    .request("GET", host, path)
+                    .header("Range", "bytes=1024-2047"),
+                &[],
+            )?;
+            let end = (size - 1).min(2047);
+            check(
+                r.status().as_u16() == 206
+                    && r.headers().get_all("content-range").iter().count() == 1
+                    && r.headers()["content-range"] == format!("bytes 1024-{end}/{size}"),
+            )?;
+            let mut bytes = Zeroizing::new(Vec::new());
+            r.body_mut()
+                .as_reader()
+                .take(1025)
+                .read_to_end(&mut bytes)?;
+            check(bytes.len() as u64 == end - 1023)?;
+            results[kind] = json!({"offset":1024,"bytes":bytes.len(),"sha256":hash(&*bytes)});
+        }
+        self.session.result["ranges"] = results;
         Ok(())
     }
     pub(super) fn probe(&mut self) -> Result<()> {

@@ -750,6 +750,25 @@ fn mobile_direct(args: &[String]) -> Option<ExitCode> {
         return None;
     }
     let mut profile = named.unwrap_or("default");
+    // With an explicit protected profile the historical directory syntax
+    // can confirm on stdin. Never interpret a session argument as a path.
+    let mut words = words;
+    if named.is_some()
+        && matches!(
+            words.as_slice(),
+            ["live-check", "--write", _] | ["contract-check", "--session", _, "--upload", _]
+        )
+    {
+        use std::io::Read;
+        let mut consent = [0; 6];
+        if std::io::stdin().is_terminal() {
+            eprintln!("Type WRITE to confirm this directory upload.");
+        }
+        if std::io::stdin().lock().read_exact(&mut consent).is_err() || &consent != b"WRITE\n" {
+            return None;
+        }
+        words.push("--confirm-write");
+    }
     let op = match words.as_slice() {
         ["session", "login"] => vec!["login"],
         ["session", "status"] => vec!["restore"],
@@ -775,6 +794,10 @@ fn mobile_direct(args: &[String]) -> Option<ExitCode> {
                 movie,
             ]
         }
+        ["live-check", "--verify-write", name, group, digest, "--confirm-write"] => {
+            vec!["verify-write", "PrimarySync", group, name, digest]
+        }
+        ["live-check", "--observe-cleanup", group] => vec!["observe-cleanup", "PrimarySync", group],
         ["live-check", "--recover-upload", job, master, asset, "--confirm-write"] => {
             vec!["recover-upload", "PrimarySync", job, master, asset]
         }
@@ -924,7 +947,7 @@ fn directory_job(dir: &str, probe: bool) -> Option<Vec<String>> {
         .take(65)
         .map(|entry| entry.ok()?.file_name().into_string().ok())
         .collect::<Option<Vec<_>>>()?;
-    if names.is_empty() || names.len() > 64 || !probe && names.len() != 1 {
+    if names.is_empty() || names.len() > 64 {
         return None;
     }
     names.sort();
@@ -932,11 +955,17 @@ fn directory_job(dir: &str, probe: bool) -> Option<Vec<String>> {
         if probe { "contract" } else { "upload" }.into(),
         "PrimarySync".into(),
     ];
+    let mut contents = std::collections::HashSet::new();
     for name in names {
         if !matches!(
             name.to_ascii_lowercase().rsplit('.').next(),
             Some("jpg" | "jpeg" | "mp4")
-        ) {
+        ) && (probe
+            || !matches!(
+                name.to_ascii_lowercase().rsplit('.').next(),
+                Some("heic" | "mov")
+            ))
+        {
             return None;
         }
         let f = OpenOptions::new()
@@ -964,6 +993,9 @@ fn directory_job(dir: &str, probe: bool) -> Option<Vec<String>> {
             return None;
         }
         let digest = ferrylight_icloud::hex(&h.finalize());
+        if !contents.insert(digest.clone()) {
+            return None;
+        }
         let hex = ferrylight_icloud::hex(&Sha256::digest(format!("mobile-v1/{name}/{digest}")));
         let job = format!(
             "{}-{}-8{}-a{}-{}",

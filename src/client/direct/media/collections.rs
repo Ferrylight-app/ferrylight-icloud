@@ -124,11 +124,49 @@ impl Library<'_, '_> {
                 filters.push(eq("smartAlbum", "STRING", json!(kind)));
             }
             let page=self.post("records/query",json!({"zoneID":self.z,"query":{"recordType":query,"filterBy":filters},
-                "desiredKeys":["masterRef","isExpunged","isHidden","isDeleted","assetDate","filenameEnc","resOriginalRes"],"resultsLimit":200}))?;
+                "desiredKeys":["masterRef","isExpunged","isHidden","isDeleted","assetDate","filenameEnc","resOriginalRes","resOriginalVidComplRes"],"resultsLimit":200}))?;
             let records = array(&page["records"])?;
             check(records.len() <= 200)?;
-            if items.is_empty() && probe {
+            if probe && !records.is_empty() {
                 validate_snapshot(&page, records)?;
+                if items.is_empty() {
+                    let token = text(&page["syncToken"])?;
+                    check(token.len() <= 4096)?;
+                    self.first_cursor = Some(token.into());
+                }
+                let linked: HashSet<_> = records
+                    .iter()
+                    .filter(|r| r["recordType"] == "CPLAsset")
+                    .filter_map(|r| field(r, "masterRef")["recordName"].as_str())
+                    .collect();
+                for r in records.iter().filter(|r| r["recordType"] == "CPLMaster") {
+                    let master = id(text(&r["recordName"])?)?;
+                    if !linked.contains(master) {
+                        continue;
+                    }
+                    let name = String::from_utf8(
+                        B64.decode(text(field(r, "filenameEnc"))?)
+                            .map_err(|_| Failure)?,
+                    )
+                    .map_err(|_| Failure)?;
+                    let kind = match name.to_ascii_lowercase().rsplit('.').next() {
+                        Some("heic") => Some("heic"),
+                        Some("mp4" | "mov" | "m4v") => Some("video"),
+                        _ => None,
+                    };
+                    let motion = field(r, "resOriginalVidComplRes");
+                    for (label, res) in [
+                        (kind, field(r, "resOriginalRes")),
+                        ((!motion.is_null()).then_some("live"), motion),
+                    ] {
+                        if let Some(label) = label {
+                            let size = number(&res["size"])?;
+                            self.samples
+                                .entry(label)
+                                .or_insert_with(|| (master.into(), size));
+                        }
+                    }
+                }
             }
             if records.is_empty() {
                 self.session.stage("smart");

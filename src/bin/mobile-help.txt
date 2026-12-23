@@ -8,9 +8,13 @@ Never pass credentials as arguments. Linux Direct reads prompts from stdin.
   live-check --album-create FOLDER JOB --since-stdin --confirm-write   (title then change token on stdin, reconcile only)
   live-check --folder-create JOB --confirm-write   (title on stdin)
   live-check --album-add ALBUM ASSET [ASSET ...] --confirm-write
-  live-check --write DIR --confirm-write   (private relative directory, one JPEG or MP4)
+  live-check --write DIR --confirm-write   (private relative directory, 1 to 64 distinct JPEG, HEIC, MOV or MP4 files)
   contract-check --session PROFILE --upload DIR --confirm-write   (private relative directory, 1 to 64 JPEG or MP4 files)
   live-check --write FILE JOB SHA256 --confirm-write
+  live-check --verify-write FILE.jpg JOB SHA256 --confirm-write (intentional second upload to verify 409)
+  live-check --observe-cleanup JOB (read only, after external cleanup)
+With explicit --profile, directory writes can instead confirm with WRITE on a line on stdin.
+Live checks sample HEIC, video and Live video from offset 1024 when present.
   live-check --write-live JOB JPG SHA256 SLOT MOV SHA256 --confirm-write (loopback only)
   live-check --recover-upload JOB MASTER ASSET --confirm-write
   fixtures <dir>

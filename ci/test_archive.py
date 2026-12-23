@@ -41,7 +41,8 @@ def test(source, sha):
                 dict(direct,commands=[[c,"session login",*r] for c,_,*r in direct["commands"]]),
                 dict(direct,commands=[[*r[:3],None,r[4]] for r in direct["commands"]]),
                 dict(direct,contracts=direct["contracts"][:-1]),
-                dict(direct,contracts=[[*r[:5],r[5][:-1],r[6]] for r in direct["contracts"]]),
+                dict(direct,contracts=[[*r[:-1],None] for r in direct["contracts"]]),
+                dict(direct,contracts=[[*r[:5],r[5][:-1],*r[6:]] for r in direct["contracts"]]),
                 dict(direct,contracts=[[r[0],"ok",0,"done","",*r[5:]] for r in direct["contracts"]]),
                 dict(direct,server=[e for e in direct["server"] if e[4]!=206]),
                 dict(direct,profiles=direct["profiles"][::-1]),
@@ -51,6 +52,10 @@ def test(source, sha):
                 dict(direct,registrations=direct["registrations"]+[direct["registrations"][0]]),
                 dict(direct,registrations=[[name,direct["registrations"][0][1],linked,digest]
                                            for name,_,linked,digest in direct["registrations"]]),
+                dict(direct,audit=direct["audit"][:-1]),
+                dict(direct,audit=[[*r[:4],200] for r in direct["audit"]]),
+                dict(direct,server=[e for e in direct["server"] if e[0]!=next(c[0] for c in direct["cases"] if c[1]=="mobile-resolve")]),
+                dict(direct,server=[e for e in direct["server"] if e[3]!="/heic"]),
                 dict(direct,readbacks=direct["readbacks"][:-1]),
                 dict(direct,readbacks=[[*direct["readbacks"][0][:2],direct["clip"]],*direct["readbacks"][1:]]),
                 dict(direct,readbacks=[[name,linked,direct["original"] if name==next(c[0] for c in direct["cases"] if c[1]=="index-corrupt") else h]
@@ -121,3 +126,10 @@ def test(source, sha):
 
 if __name__ == "__main__":
     test(Path(sys.argv[1]), sys.argv[2])
+    from test_acceptance import exercise
+    import delivery
+    folder=Path(sys.argv[1])
+    blob=folder/(gate.CRATE+".crate")
+    gw=gate.decode((folder/"delivery.json").read_bytes())
+    native=gate.decode((folder/"direct.json").read_bytes())
+    exercise(delivery.gateway(gw,sys.argv[2],blob)|delivery.direct(native,sys.argv[2],blob),gw["effects"])

@@ -313,6 +313,34 @@ impl<'a> Direct<'a> {
             }
         }
         let v = Self::parse(r)?;
+        if self.trace.is_some() && stage == "records/query" && self.result.get("schema").is_none() {
+            // Only fixed field names and JSON types cross the diagnostic boundary.
+            fn kind(v: &V) -> &'static str {
+                match v {
+                    V::Null => "null",
+                    V::String(_) => "string",
+                    V::Bool(_) => "boolean",
+                    V::Number(_) => "number",
+                    V::Array(_) => "array",
+                    V::Object(_) => "object",
+                }
+            }
+            let mut types = std::collections::BTreeSet::new();
+            for record in v["records"].as_array().into_iter().flatten() {
+                let name = match record["recordType"].as_str() {
+                    Some("CPLAsset") => "asset",
+                    Some("CPLMaster") => "master",
+                    _ => "other",
+                };
+                for key in ["assetDate", "masterRef", "filenameEnc", "resOriginalRes"] {
+                    if let Some(value) = record["fields"].get(key) {
+                        types.insert(format!("{name}.{key}.{}", kind(&value["value"])));
+                    }
+                }
+            }
+            self.result["schema"] =
+                json!({"records":kind(&v["records"]),"token":kind(&v["syncToken"]),"fields":types});
+        }
         if stage == "commit" {
             check(v.as_array().is_some_and(|a| a.len() == 1))?
         } else {
@@ -327,6 +355,16 @@ impl<'a> Direct<'a> {
     fn signin(&mut self, ask: &mut dyn FnMut(&str) -> Option<String>) -> Result<bool> {
         let user = self.prompt(ask, "Apple ID")?;
         check(self.port.is_none() || user.ends_with("@example.invalid"))?;
+        let binding = hash(format!("{}:{}", self.binding, &*user));
+        if let Some(previous) = self.state.get("accountBinding") {
+            check(previous == &binding)?;
+        }
+        self.state["accountBinding"] = json!(binding);
+        let tokens: Vec<_> = self.state["X-Apple-TwoSV-Trust-Token"]
+            .as_str()
+            .map(str::to_owned)
+            .into_iter()
+            .collect();
         let s = SignIn::begin(&user).map_err(|_| Failure)?;
         let (_,r)=self.call("init",AUTH,"/signin/init","POST",json!({"accountName":&*user,"a":B64.encode(s.public_value()),"protocols":["s2k","s2k_fo"]}),&[200])?;
         let decode = |key: &str| B64.decode(text(&r[key])?).map_err(|_| Failure);
@@ -342,7 +380,7 @@ impl<'a> Direct<'a> {
             )
             .map_err(|_| Failure)?;
         drop(pw);
-        Ok(self.call("complete",AUTH,"/signin/complete?isRememberMeEnabled=true","POST",json!({"accountName":&*user,"m1":B64.encode(&p.m1[..]),"m2":B64.encode(&p.m2[..]),"c":text(&r["c"])?,"rememberMe":true,"trustTokens":[]}),&[200,409])?.0==409)
+        Ok(self.call("complete",AUTH,"/signin/complete?isRememberMeEnabled=true","POST",json!({"accountName":&*user,"m1":B64.encode(&p.m1[..]),"m2":B64.encode(&p.m2[..]),"c":text(&r["c"])?,"rememberMe":true,"trustTokens":tokens}),&[200,409])?.0==409)
     }
     fn challenge(
         &mut self,
@@ -425,8 +463,14 @@ impl<'a> Direct<'a> {
                 self.owner = text(&previous["owner"])?.to_owned();
                 // Do not mix authentication cookies or challenge tokens. Keep
                 // owner-bound data only if the new login authenticates that DSID.
+                if previous["accountBinding"].is_string() {
+                    self.state["accountBinding"] = previous["accountBinding"].take();
+                    self.state["X-Apple-TwoSV-Trust-Token"] =
+                        previous["X-Apple-TwoSV-Trust-Token"].take();
+                }
                 for k in [
                     "imports",
+                    "audits",
                     "unverified",
                     "copies",
                     "heldCopies",
@@ -491,7 +535,21 @@ impl<'a> Direct<'a> {
                 return Ok(());
             }
             text(&self.state["cookie"])?;
-            check(self.account(op == "renew")?)?;
+            match self.account(op == "renew") {
+                Err(_)
+                    if op == "contract"
+                        && matches!(self.last_status, Some(401 | 421))
+                        && self.result["stage"] == "validate" =>
+                {
+                    self.state["cookie"] = V::Null;
+                    check(self.account(true)?)?;
+                    self.result
+                        .as_object_mut()
+                        .ok_or(Failure)?
+                        .remove("reauthRequired");
+                }
+                valid => check(valid?)?,
+            }
         }
         self.save()?;
         self.result["authenticated"] = json!(true);
