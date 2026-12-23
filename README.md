@@ -1,6 +1,6 @@
 # Ferrylight iCloud
 
-A small Rust experiment for reading **one synthetic photo library page** offline.
+A small Rust experiment for reading **one normalized photo library page** offline.
 It joins photo records to their masters, identifies Live Photo pairs and computes the next cursor.
 There is no sign-in, session storage, network transport or access to a photo library.
 This unofficial experiment is independent of Apple.
@@ -24,7 +24,7 @@ assert_eq!(page, r#"{"items":[],"next":null}"#);
 ~~~
 
 See [the fixtures](fixtures/pages.json) for complete input and output examples.
-Only pass bounded, trusted synthetic input. The envelope is a test contract and does not model an entire service response.
+The caller supplies normalized JSON. Keep credentials and personal information out of test data.
 
 * A successful page has status 200, a nonempty zone, records and optional cursor and continuationMarker strings.
   A CPLAsset refers to a CPLMaster by fields.masterRef.value.recordName. Both must be on the page for a visible photo.
@@ -42,9 +42,31 @@ hidden and deleted collections, thumbnail retrieval and account workflows are ou
 ## MCP for agents
 
 [Run the read-only stdio example](docs/mcp.md) with Codex or another MCP client.
-It accepts only a built-in sample name and calls the same Rust function.
+It accepts a named fixture or an inline page and calls the same Rust function.
 
 ## License
 
 [MIT](LICENSE). See [protocol attribution](NOTICE.md) and [dependency declarations](DEPENDENCIES.md).
 To check the inventory with Python 3.11 or later run `python3 licenses.py | diff - DEPENDENCIES.md`.
+
+## Offline CLI preview
+
+~~~sh
+cargo install --locked --path .
+printf '%s\n' '{"status":200,"zone":"mine","records":[]}' | ferrylight-page
+~~~
+
+Supply one UTF-8 JSON object on stdin, at most 65,536 bytes including whitespace.
+Exit status is 0 for a page, 1 for an error object, 2 for unexpected arguments.
+Use integer HTTP status 100–599. For 200 use only CPLAsset and CPLMaster records.
+Give each a recordName. Master names must be unique and masters require a fields object.
+Asset deleted is an optional boolean. Deleted rows need no reference. Zone, names and
+non-null companion types are nonblank strings without control characters up to 256 UTF-8 bytes.
+Cursor defaults to null. Use r:N or c:N:token with unsigned decimal N through 2147483647
+and a nonblank token. An identical next cursor fails. Callers must bound retries and detect longer cycles.
+Unknown properties are ignored. Duplicate object keys resolve to the last value.
+Only send data you intend to return to the caller, including IDs, zone and continuation markers.
+
+This preview implements a subset of the [release contract](docs/contract.md).
+It cannot authenticate, synchronize, download, upload, delete or restore photos.
+No release is approved while any acceptance evidence is missing.

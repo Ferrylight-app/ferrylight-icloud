@@ -2,7 +2,23 @@
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
+/// Maximum UTF-8 bytes accepted per page.
+pub const MAX_PAGE: usize = 65536;
+
+fn label(v: &Value) -> Option<&str> {
+    v.as_str()
+        .filter(|s| !s.trim().is_empty() && s.len() <= 256 && !s.chars().any(char::is_control))
+}
+
+/// Project one normalized photo page. Failures contain only a fixed error label.
+///
+/// ```
+/// assert_eq!(ferrylight_icloud::read_page("{}".into()), r#"{"error":"invalid"}"#);
+/// ```
 pub fn read_page(input: String) -> String {
+    if input.len() > MAX_PAGE {
+        return json!({"error":"invalid"}).to_string();
+    }
     serde_json::from_str::<Value>(&input)
         .ok()
         .and_then(|v| project(&v))
@@ -12,6 +28,9 @@ pub fn read_page(input: String) -> String {
 
 fn project(v: &Value) -> Option<Value> {
     let status = v["status"].as_u64()?;
+    if !(100..=599).contains(&status) {
+        return None;
+    }
     if status != 200 {
         let error = match status {
             401 | 421 => "expired",
@@ -20,14 +39,17 @@ fn project(v: &Value) -> Option<Value> {
         };
         return Some(json!({"error":error}));
     }
-    let zone = v["zone"].as_str().filter(|z| !z.is_empty())?;
+    let zone = label(&v["zone"])?;
     let rank = match &v["cursor"] {
         Value::Null => 0,
         Value::String(s) => {
             let number = s.strip_prefix("r:").or_else(|| {
                 let (rank, token) = s.strip_prefix("c:")?.split_once(':')?;
-                (!token.is_empty()).then_some(rank)
+                (!token.trim().is_empty()).then_some(rank)
             })?;
+            if !number.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
             number.parse::<u32>().ok()?
         }
         _ => return None,
@@ -35,8 +57,30 @@ fn project(v: &Value) -> Option<Value> {
     let records = v["records"].as_array()?;
     let mut masters = HashMap::new();
     for row in records {
-        if row["recordType"].as_str()? == "CPLMaster" {
-            masters.insert(row["recordName"].as_str()?, row);
+        let id = label(&row["recordName"])?;
+        match row["recordType"].as_str()? {
+            "CPLMaster" => {
+                let fields = row["fields"].as_object()?;
+                let live = match fields.get("resOriginalVidComplFileType") {
+                    None => false,
+                    Some(info) => match info.get("value")? {
+                        Value::Null => false,
+                        value => {
+                            label(value)?;
+                            true
+                        }
+                    },
+                };
+                if masters.insert(id, live).is_some() {
+                    return None;
+                }
+            }
+            "CPLAsset" => {
+                if let Some(flag) = row.get("deleted") {
+                    flag.as_bool()?;
+                }
+            }
+            _ => return None,
         }
     }
     let mut count = 0u32;
@@ -48,8 +92,7 @@ fn project(v: &Value) -> Option<Value> {
         }
         let id = row["recordName"].as_str()?;
         let key = row["fields"]["masterRef"]["value"]["recordName"].as_str()?;
-        let master = masters.get(key)?;
-        let live = !master["fields"]["resOriginalVidComplFileType"]["value"].is_null();
+        let live = masters.get(key)?;
         items.push(json!({"id":id,"zone":zone,"live":live}));
     }
     let end = rank.checked_add(count).filter(|n| *n <= i32::MAX as u32)?;
@@ -58,5 +101,8 @@ fn project(v: &Value) -> Option<Value> {
         Value::Null | Value::String(_) => (count > 0).then(|| format!("r:{end}")),
         _ => return None,
     };
+    if next.is_some() && next.as_deref() == v["cursor"].as_str() {
+        return None;
+    }
     Some(json!({"items":items, "next":next}))
 }
