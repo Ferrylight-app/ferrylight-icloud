@@ -3,6 +3,7 @@
 **Preview only.** The installed product does not implement the full Ferrylight
 or icloudpd contract. Recorded mobile outputs, stubbed engines and protocol
 fixtures are regression evidence only. See the [35-group delivery audit](docs/delivery.md). The [direct Linux preview](docs/direct.md) exercises sign-in, renewal and limited media writes against a synthetic HTTPS peer.
+See the [Android AAR consumer guide](clients/android/README.md) for the standalone UniFFI preview and emulator boundaries.
 
 A Rust library and CLI for normalized photo records.
 Use [library replay](docs/replay.md) for change tokens, media variants, metadata, scoped album edits

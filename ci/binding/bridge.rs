@@ -1,4 +1,4 @@
-//! Standalone probe. Session requests are confined to loopback with a test root.
+//! Android library and JVM comparison bindings. Test roots are compile-time fixtures only.
 uniffi::setup_scaffolding!();
 
 #[uniffi::export]
@@ -21,6 +21,9 @@ use ferrylight_icloud::client::direct::{Direct, Failure, Host};
 
 #[uniffi::export(callback_interface)]
 pub trait Vault: Send + Sync {
+    fn receive_media(&self, bytes: Vec<u8>) -> bool;
+    fn answer(&self, label: String) -> Option<String>;
+    fn interrupted(&self) -> bool;
     fn load_session(&self) -> String;
     fn save_session(&self, data: String) -> bool;
     fn clear_session(&self) -> bool;
@@ -28,6 +31,12 @@ pub trait Vault: Send + Sync {
 }
 struct Store(Box<dyn Vault>);
 impl Host for Store {
+    fn receive_media(&self, bytes: Vec<u8>) -> bool {
+        self.0.receive_media(bytes)
+    }
+    fn cancelled(&self) -> bool {
+        self.0.interrupted()
+    }
     fn load(&self) -> StoreResult<Option<String>> {
         match self.0.load_session() {
             s if s.is_empty() => Ok(None),
@@ -46,26 +55,42 @@ impl Host for Store {
     }
 }
 #[uniffi::export]
-pub fn direct_session(
-    port: u16,
-    ca: String,
-    profile: String,
-    args: Vec<String>,
-    answers: Vec<String>,
-    vault: Box<dyn Vault>,
-) -> u8 {
+pub fn direct_session(profile: String, args: Vec<String>, vault: Box<dyn Vault>) -> u8 {
     if !matches!(
         args.first().map(String::as_str),
-        Some("login" | "restore" | "account" | "delta" | "local-logout")
+        Some(
+            "login"
+                | "restore"
+                | "renew"
+                | "original"
+                | "account"
+                | "delta"
+                | "catalog"
+                | "local-logout"
+                | "favorite"
+                | "plan-restore"
+                | "restore-asset"
+                | "rename-album"
+        )
     ) {
         return 1;
     }
     let store = Store(vault);
-    let Ok(session) = Direct::new(&store, &profile, Some((port, ca.as_bytes()))) else {
+    #[cfg(feature = "peer")]
+    static FERRY_PEER_BUILD: &[u8] = include_bytes!(env!("FERRY_TEST_ROOT"));
+    #[cfg(feature = "peer")]
+    let endpoint = Some((
+        env!("FERRY_TEST_PORT").parse::<u16>().expect("test port"),
+        FERRY_PEER_BUILD,
+    ));
+    #[cfg(not(feature = "peer"))]
+    let endpoint = None;
+    let Ok(session) = Direct::new(&store, &profile, endpoint) else {
         return 1;
     };
-    let mut answers = answers.into_iter();
-    session.execute(&args, &mut |_| answers.next(), &mut |data| {
-        store.0.deliver(data.to_owned())
-    })
+    session.execute(
+        &args,
+        &mut |label| store.0.answer(label.to_owned()),
+        &mut |data| store.0.deliver(data.to_owned()),
+    )
 }

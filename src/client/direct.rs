@@ -64,6 +64,10 @@ fn service(url: &str, names: &[&str]) -> Result<String> {
     Ok(host.into())
 }
 pub trait Host {
+    /// Receive a verified small original. Hosts without a destination fail closed.
+    fn receive_media(&self, _bytes: Vec<u8>) -> bool {
+        false
+    }
     fn load(&self) -> Result<Option<String>>;
     fn store(&self, data: &str) -> Result<()>;
     fn clear(&self) -> Result<()>;

@@ -8,14 +8,14 @@ for one serialized profile. The Linux adapter uses the libsecret-1 shared
 library with no plaintext fallback. Earlier Python preview sessions must be
 cleared and recreated. Neither gateway nor MCP receives these credentials.
 
-The standalone `ci/binding` probe exposes a loopback-only subset through
+The [Android AAR](../clients/android/README.md) exposes a scoped subset through
 UniFFI. It encrypts state with Android Keystore AES-GCM, with the profile as
 authenticated data. CI creates a test CA, disposable synthetic inputs and
 a peer accessible via adb reverse, checks cancellation and trust denial,
 rejects one delta delivery, accepts the replay, force-stops the probe and
 checks restore, quota, the next delta and local logout. The test APK needs
 INTERNET and is discarded. This is separate from the offline kit and Gallery.
-No production Android SDK or phone compatibility is claimed.
+The production-flavor AAR has no test root. Phone compatibility is unverified.
 
 ## Installation and verification
 

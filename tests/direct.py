@@ -221,7 +221,7 @@ class Peer(BaseHTTPRequestHandler):
                 elif cursor==tokens[1]:
                     next_id=2
                     rows=[entry(record,"CPLAsset",isExpunged=0)]
-                elif cursor==tokens[3] and favorite:
+                elif (cursor==tokens[3] or android and cursor==tokens[2]) and favorite:
                     next_id=4
                     rows=[entry(record,"CPLAsset",isExpunged=0)]
                 elif cursor==tokens[4] and restored:
@@ -274,7 +274,9 @@ class Peer(BaseHTTPRequestHandler):
                 assert path.endswith("/lookup")
                 item,=data["records"]
                 name=item["recordName"]
-            if mode in ("media","cut","bad-range","resume","restart-video"):
+            if android and name==master:
+                row=entry(master,"CPLMaster",resOriginalRes=dict(size=len(payload),downloadURL="https://"+cdn+"/media?sig="+flow))
+            elif mode in ("media","cut","bad-range","resume","restart-video"):
                 row=entry(record,"CPLMaster",resOriginalRes=dict(size=len(payload),downloadURL="https://"+cdn+"/media?sig="+flow),
                           resOriginalVidComplRes=dict(size=len(video),downloadURL="https://"+cdn+"/video?sig="+flow))
             else:
@@ -330,7 +332,8 @@ class Peer(BaseHTTPRequestHandler):
                     return self.send(200,{"storageUsageInfo":{"usedStorageInBytes":used},"familyStorageUsageInfo":{"familyMembers":[{"fullName":user,"usageInBytes":used}]}})
                 return self.send(200, {"storageUsageInfo":{"totalStorageInBytes":10000,"usedStorageInBytes":used},"familyStorageUsageInfo":{"familyMembers":[{"fullName":user,"usageInBytes":used}]}})
             assert path.endswith("/validate")
-        return self.send(200, dict(dsInfo={"dsid":other if mode == "switch" else owner,"hsaVersion":2},
+        switch=android and path.endswith("/validate") and sum(e[3].endswith("/validate") for e in events)==2
+        return self.send(200, dict(dsInfo={"dsid":other if mode == "switch" or switch else owner,"hsaVersion":2},
             hsaChallengeRequired=not trusted,hsaTrustedBrowser=trusted,isADPEnabled=mode=="adp",
             webservices={"photosupload":{"url":"https://"+photos},"ckdatabasews":{"url":"https://"+cloud}}), **headers)
 
@@ -369,7 +372,8 @@ with tempfile.TemporaryDirectory() as tmp:
         case,mode=rnd(),"android"
         out=Path(sys.argv[2])
         (out/"local.json").write_text(json.dumps(dict(profile=profile,user=user,password=password,code=code,
-            port=server.server_port,ca=ca.read_text(),record=record,removed=removed,tag=tag,used=used)))
+            record=record,removed=removed,tag=tag,used=used,master=master,digest=sha(payload))))
+        (out.parent/"peer.pem").write_bytes(ca.read_bytes())
         (out.parent/"port").write_text(str(server.server_port))
         for _ in range(1200):
             if (out.parent/"done").exists():
@@ -380,9 +384,12 @@ with tempfile.TemporaryDirectory() as tmp:
         start=["init","complete","accountLogin"]
         assert [e[3].split("/")[-1] for e in events]==start+start+["securitycode","trust"]+start+[
             "securitycode","trust","accountLogin","validate","zone","lookup","validate","zone","lookup",
-            "validate","validate","storageUsageInfo","validate","zone","zone","lookup"]
+            "validate","validate","validate","storageUsageInfo","validate","zone","zone","lookup",
+            "validate","lookup","media","validate","lookup","media","validate","lookup","modify","zone","lookup",
+            "validate","lookup"]
+        assert favorite and writes==[[case,"CPLAsset","isFavorite",1]]
         assert [e[-1] for e in events if e[3].endswith("/trust")]==[403,200]
-        assert [x[1] for x in observed]==[None,None,sha(tokens[0].encode()),sha(tokens[1].encode())]
+        assert [x[1] for x in observed]==[None,None,sha(tokens[0].encode()),sha(tokens[1].encode()),sha(tokens[2].encode())]
         sys.exit(0)
     fixture = subprocess.run([exe,"--mobile","fixtures","sample"],cwd=root,capture_output=True,check=True)
     photo = (root/"sample"/fixture.stdout.decode().strip()).read_bytes()

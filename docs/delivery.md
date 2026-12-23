@@ -42,7 +42,7 @@ the entire mobile and automation contract. No production service was contacted.
 | integrity | Transfer digest, readback and recovery | Direct remote write verification |
 | fuzz | Separate parser and process campaigns | No exhaustive coverage claim |
 | security | Independent scan producers and revision-specific disposition | Fresh scans and independent review per release |
-| platform | Linux JVM subprocess adapter and isolated Android direct UniFFI probe | Distributable Android cloud API and full app integration |
+| platform | Linux JVM subprocess adapter and two-ABI AAR with isolated Android consumer | Physical ARM64 cloud checks and full app integration |
 | performance | Release benchmark drivers, paired and cross controls | Three passing series, stable CVs and device budgets |
 | package | Six executables plus Rust examples and Kotlin source | No complete cloud SDK or end-user release |
 

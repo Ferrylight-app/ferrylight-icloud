@@ -121,6 +121,7 @@ jobs:
   platform:
     outputs:
       bindings: ${{ steps.bundle.outputs.bindings }}
+      sdk: ${{ steps.seal.outputs.sdk }}
       digest: ${{ steps.seal.outputs.digest }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -138,6 +139,13 @@ jobs:
           bash ci/platform.sh | tee target/platform.log
           grep '^PASS ' target/platform.log > target/platform/platform.log
           python3 -B ci/gate.py record platform target/platform
+          echo "sdk=$(sha256sum target/android/ferrylight-icloud.aar | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: android-sdk-${{ env.EXPECTED_SHA }}-${{ github.run_attempt }}
+          path: target/android/
+          if-no-files-found: error
+          retention-days: 7
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: platform-${{ env.EXPECTED_SHA }}-${{ github.run_attempt }}
@@ -302,7 +310,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
   delivery:
-    needs: preview
+    needs: [preview, platform]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -314,6 +322,14 @@ jobs:
         with:
           name: preview-${{ env.EXPECTED_SHA }}-${{ github.run_attempt }}
           path: installed
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: android-sdk-${{ env.EXPECTED_SHA }}-${{ github.run_attempt }}
+          path: sdk
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: platform-${{ env.EXPECTED_SHA }}-${{ github.run_attempt }}
+          path: platform
       - name: Require installed product coverage beyond regression results
         run: python3 -B ci/delivery.py
         env:

@@ -119,7 +119,7 @@ REQUIRE = {
                   "corrupt_partial_cannot_commit publish_only_verified_bytes_without_clobbering network"),
     "fuzz": "edge_corpus cli_corpus mutations_are_deterministic_and_fail_atomically truncated_and_mutated_inputs_are_total",
     "security": "android_vault jvm_scan security_reports guards tls package_scan reference_scan",
-    "platform": "device_direct device_ffi jvm_ffi offline_apk chromium android webview replay_device",
+    "platform": "device_aar device_direct device_ffi jvm_ffi offline_apk chromium android webview replay_device",
     "performance": "paired four_runtimes stable_cross device_budget",
     "package": "archive installed installed_host installed_direct installed_gateway network guards tls sdk mcp sync",
 }

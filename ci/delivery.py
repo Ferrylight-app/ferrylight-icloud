@@ -242,6 +242,17 @@ if __name__=="__main__":
     print("Installed gateway operations",sorted(observed))
     require("installed_direct" in cases)
     observed |= direct(gate.decode((root/"direct.json").read_bytes()),who["sha"],root/(gate.CRATE+".crate"))
+    from binding import aar
+    platform=gate.consume(Path("platform"),"platform",who,needs)
+    require({"device_aar","device_direct","device_ffi"}<=set(platform))
+    folder=Path("sdk")
+    require({x.name for x in folder.iterdir()}=={"SHA256SUMS",aar.AAR})
+    sdk=folder/aar.AAR
+    digest=hashlib.sha256(sdk.read_bytes()).hexdigest()
+    require(digest==needs["platform"]["outputs"]["sdk"])
+    require((folder/"SHA256SUMS").read_text()==f"{digest}  {aar.AAR}\n")
+    aar.inspect(sdk,who["sha"])
+    print("Verified Android release AAR, two ABIs and x86_64 consumer. Physical arm64 execution outstanding.")
     print("Validated installed operations", sorted(observed))
     absent=missing(observed)
     for operation in absent:

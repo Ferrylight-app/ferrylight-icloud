@@ -23,19 +23,68 @@ for mode in verify missing; do
 done
 echo 'PASS JVM Kotlin and direct UniFFI, disabled bridge and missing library'
 if [[ ${1:-host} == host ]]; then exit 0; fi
+jar="$ANDROID_HOME/platforms/android-35/android.jar"
+libcp="$jar:$j/kotlin-stdlib.jar:$j/jna.jar"
+# Compile the library once. The sample app must resolve it through the AAR.
+java -Xmx1g -cp "$j/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect \
+    -cp "$libcp" -module-name ferrylight_icloud "$out/generated" clients/android/CloudClient.kt -d "$out/classes.jar"
+consumer() {
+    java -Xmx1g -cp "$j/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect \
+        -cp "$jar:$j/kotlin-stdlib.jar:$1:$2" ci/binding/{Projection,Android}.kt -d "$out/android.jar"
+}
 if [[ $1 == scan ]]; then
-    jar="$ANDROID_HOME/platforms/android-35/android.jar"
     mkdir -p "$out/java"
     javac --release 11 -cp "$jar" -d "$out/java" tests/offline/*.java tests/webview/*.java
-    compile -cp "$jar:$j/kotlin-stdlib.jar:$j/jna.jar" ci/binding/Android.kt -d "$out/android.jar"
+    consumer "$j/jna.jar" "$out/classes.jar"
     exit 0
 fi
 test "$1" = android
-cargo build "${opts[@]}" --release --lib --target x86_64-linux-android --target aarch64-linux-android
+test "${GITHUB_ACTIONS:-}" = true
+test "$(adb shell getprop ro.boot.qemu | tr -d '\r')" = 1
+export CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="$CARGO_TARGET_X86_64_LINUX_ANDROID_RUSTFLAGS"
 export PATH="$ANDROID_HOME/build-tools/35.0.0:$PATH"
-jar="$ANDROID_HOME/platforms/android-35/android.jar"
+native=(cargo build "${opts[@]}" --release --lib --target x86_64-linux-android --target aarch64-linux-android)
+"${native[@]}"
+python3 -B ci/binding/aar.py pack "$out" release
+python3 -B ci/binding/test_aar.py
 mkdir -p "$out/assets"
 cp fixtures/pages.json "$out/assets/"
+export SIGN_PASS
+SIGN_PASS=$(openssl rand -hex 20)
+keytool -genkeypair -keystore "$out/test.jks" -alias bridge -keyalg RSA -validity 1 -dname CN=Bridge -storepass:env SIGN_PASS
+# No network permission for the shipping library smoke test.
+sed '/android.permission.INTERNET/d' ci/binding/AndroidManifest.xml > "$out/AndroidManifest.xml"
+install_consumer() {
+    rm -f "$out"/{check.apk,classes.dex,aligned.apk,probe.apk,probe.apk.idsig}
+    aapt2 link -I "$jar" --manifest "$2" -A "$out/assets" -o "$out/check.apk"
+    python3 -B ci/binding/aar.py consumer "$out" "$1"
+    consumer "$out/jna-android.jar" "$out/consumer-api.jar"
+    (
+        cd "$out"
+        d8 --min-api 26 --lib "$jar" --output . android.jar consumer-api.jar jna-android.jar jvm/kotlin-stdlib.jar
+        zip -q check.apk classes.dex
+        zipalign -P 16 4 check.apk aligned.apk
+        apksigner sign --ks test.jks --ks-pass env:SIGN_PASS --out probe.apk aligned.apk
+        adb install probe.apk
+    )
+}
+launch() {
+    adb shell am force-stop probe.bridge
+    adb logcat -c
+    adb shell am start -W -n probe.bridge/probe.BridgeActivity --ez again "$1"
+    for _ in {1..90}; do
+        result=$(adb logcat -d -v raw -s ProjectionProbe:I)
+        if grep -qx 'OK' <<<"$result"; then return 0; fi
+        if grep -q '^FAILED' <<<"$result"; then echo "$result"; exit 1; fi
+        sleep 1
+    done
+    exit 1
+}
+install_consumer release "$out/AndroidManifest.xml"
+launch false
+adb uninstall probe.bridge
+echo 'PASS Isolated Android consumer of release AAR without network permission'
 export FL_SRP_WHEELS="$out/testdeps"
 python3 -m pip download --only-binary=:all: --require-hashes --no-deps -r tests/direct.lock -d "$FL_SRP_WHEELS"
 rm -f "$out/port" "$out/done"
@@ -44,49 +93,18 @@ peer=$!
 trap 'kill "$peer" 2>/dev/null || true' EXIT
 for _ in {1..30}; do test -s "$out/port" && break; sleep 1; done
 test -s "$out/port"
-aapt2 link -I "$jar" --manifest ci/binding/AndroidManifest.xml -A "$out/assets" -o "$out/check.apk"
-cd "$out"
-python3 - <<'PY'
-import zipfile
-from pathlib import Path
-with zipfile.ZipFile("jvm/jna.aar") as aar, zipfile.ZipFile("check.apk","a") as apk:
-    Path("jna-android.jar").write_bytes(aar.read("classes.jar"))
-    for abi,arch in [("arm64-v8a","aarch64"),("x86_64","x86_64")]:
-        apk.writestr(f"lib/{abi}/libjnidispatch.so",aar.read(f"jni/{abi}/libjnidispatch.so"))
-        apk.write(f"../bridge/{arch}-linux-android/release/libprojection_probe.so",f"lib/{abi}/libprojection_probe.so")
-PY
-cd - >/dev/null
-compile -cp "$jar:$j/kotlin-stdlib.jar:$out/jna-android.jar" ci/binding/Android.kt -d "$out/android.jar"
-cd "$out"
-d8 --min-api 26 --lib "$jar" --output . android.jar jna-android.jar jvm/kotlin-stdlib.jar
-zip -q check.apk classes.dex
-zipalign -P 16 4 check.apk aligned.apk
-export SIGN_PASS
-SIGN_PASS=$(openssl rand -hex 20)
-keytool -genkeypair -keystore test.jks -alias bridge -keyalg RSA -validity 1 -dname CN=Bridge -storepass:env SIGN_PASS
-apksigner sign --ks test.jks --ks-pass env:SIGN_PASS --out probe.apk aligned.apk
+port=$(cat "$out/port")
+FERRY_TEST_PORT="$port" FERRY_TEST_ROOT="$out/peer.pem" "${native[@]}" --features peer
+python3 -B ci/binding/aar.py pack "$out" peer
+install_consumer peer ci/binding/AndroidManifest.xml
 unset SIGN_PASS
-rm test.jks
-test "${GITHUB_ACTIONS:-}" = true
-test "$(adb shell getprop ro.boot.qemu | tr -d '\r')" = 1
-adb install probe.apk
-port=$(cat port)
+rm "$out/test.jks"
 adb reverse "tcp:$port" "tcp:$port"
-for again in false true; do
-    adb shell am force-stop probe.bridge
-    adb logcat -c
-    adb shell am start -W -n probe.bridge/probe.BridgeActivity --ez again "$again"
-    for _ in {1..90}; do
-        result=$(adb logcat -d -v raw -s ProjectionProbe:I)
-        if grep -qx 'OK' <<<"$result"; then break; fi
-        if grep -q '^FAILED' <<<"$result"; then echo "$result"; exit 1; fi
-        sleep 1
-    done
-    grep -qx 'OK' <<<"$result"
-done
+launch false
+launch true
 adb reverse --remove "tcp:$port"
-touch done
+touch "$out/done"
 wait "$peer"
-echo "PASS Android direct HTTPS and Keystore restart with UniFFI"
 trap - EXIT
+echo "PASS Android direct HTTPS and Keystore restart with UniFFI"
 echo 'PASS Android Kotlin and direct UniFFI on x86_64 with default-off and fallback'

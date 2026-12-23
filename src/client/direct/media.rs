@@ -123,6 +123,7 @@ impl Direct<'_> {
                 lib.rename(name, version, label.trim())
             }
             ("upload", [group, name, digest]) => lib.upload(group, name, digest),
+            ("original", [record, digest]) => lib.original(record, digest),
             ("download", [record, name, digest]) => lib.download(record, name, digest, None),
             ("download", [record, name, digest, opt, motion]) if opt == "--motion" => {
                 lib.download(record, name, digest, Some(motion))

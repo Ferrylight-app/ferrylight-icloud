@@ -160,6 +160,40 @@ impl Library<'_, '_> {
         self.session.result["bytes"] = json!(size);
         Ok(())
     }
+    pub(super) fn original(&mut self, record: &str, digest: &str) -> Result<()> {
+        let row = &self.lookup(&[record])?[0];
+        check(row["recordType"] == "CPLMaster")?;
+        self.session.stage("original");
+        let res = field(row, "resOriginalRes");
+        let size = number(&res["size"])?;
+        check(
+            (1..=8 * LIMIT as u64).contains(&size)
+                && digest.len() == 64
+                && digest.bytes().all(|c| c.is_ascii_hexdigit()),
+        )?;
+        let (cdn, path) = signed(&res["downloadURL"])?;
+        let req = self.session.request("GET", cdn, path);
+        let mut r = self.session.send(req, &[])?;
+        check(
+            r.status().as_u16() == 200
+                && r.headers()
+                    .get("content-length")
+                    .is_some_and(|x| x == size.to_string().as_str()),
+        )?;
+        let mut bytes = Vec::with_capacity(size as usize);
+        r.body_mut()
+            .as_reader()
+            .take(size + 1)
+            .read_to_end(&mut bytes)?;
+        self.session.active()?;
+        check(
+            bytes.len() as u64 == size
+                && hash(&bytes) == digest
+                && self.session.host.receive_media(bytes),
+        )?;
+        self.session.result["bytes"] = json!(size);
+        Ok(())
+    }
     pub(super) fn download(
         &mut self,
         record: &str,
