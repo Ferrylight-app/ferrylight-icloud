@@ -154,12 +154,17 @@ creating a file or making a request. Explicit profile consent remains a separate
 path. Contract checks distinguish a non-array records field, a truncated 200
 response and a 503 from the index. The transport trace retains the HTTP status
 even when reading the body fails. Live summaries count nonempty pages and
-missing fingerprints per asset. Duplicate identifiers abort traversal.
+missing fingerprints per asset. The read-only live diagnostic counts repeated identifiers
+across the main, hidden and deleted queries. Operational and contract
+queries continue to reject ambiguous IDs. Album diagnostics count indexed
+and out-of-index members without treating an absent asset as deleted.
 
 The write audit compares capture timestamps and the presence of a location
 field across server reads surrounding the duplicate check. It never outputs
-coordinates. This checks stability of returned metadata only. It does not prove
-EXIF preservation. Quota reporting excludes provider labels and family names.
+coordinates. The explicit file audit checks returned metadata stability.
+The two-file directory diagnostic also verifies the source fixture's EXIF,
+epoch marker and server time within two seconds. It does not cover arbitrary
+EXIF layouts. MP4 location polling observes changes without writing data. Quota reporting excludes provider labels and family names.
 The installed CLI reports category sizes in media-key order, without the keys.
 
 Direct profile reauthentication explicitly selects the console provider for a
@@ -200,3 +205,17 @@ network, provider, recipient, browser, console and interval observations.
 Matching declarations alone cannot authenticate execution. Independent
 collectors for all those channels and the reference are still outstanding.
 Their in-memory unit controls cannot contribute to the installed count.
+
+
+### Paired evidence limits
+
+See [Direct diagnostics](direct.md#deterministic-mobile-diagnostics) for the
+installed observer. The ten generated cases require a fresh mobile-installed.json
+even when the private comparison job is unavailable. The public workflow
+checks raw candidate stream hashes, the file manifest, exact service trace
+and simulated server state. Identical inputs alone are insufficient.
+The supplemental observer compares normalized commands, outcomes and
+observer channels. For mobile, the installed run ID and input digest must
+also match the corresponding sealed case. Normalized automation and Android
+channels describe the verifier contract. They do not demonstrate that
+independent producers have executed. Unavailable comparisons stay open.
