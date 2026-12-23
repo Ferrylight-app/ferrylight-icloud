@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -euo pipefail
+ref=7c6eb78437be996e15adb8716e23d187387dc518
+dir=$(mktemp -d)
+trap 'rm -rf "$dir"' EXIT
+git init -q "$dir/upstream"
+git -C "$dir/upstream" fetch --no-tags --depth=1 https://github.com/icloud-photos-downloader/icloud_photos_downloader.git "$ref"
+git -C "$dir/upstream" checkout --detach "$ref"
+python3 -m venv "$dir/venv"
+source "$dir/venv/bin/activate"
+python -m pip install --only-binary=:all: --no-deps -r tests/reference.lock
+export PYTHONPATH="$dir/upstream/src"
+python -B tests/reference.py target/debug/ferrylight-replay
+python -B tests/cli_reference.py target/debug/ferrylight-fetch

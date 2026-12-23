@@ -1,0 +1,54 @@
+name: Verify
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - run: bash ci/secrets.sh
+      - run: python3 ci/gate.py --check
+      - name: Locked checks
+        run: |
+          rustup toolchain install 1.91.1 --profile minimal --component rustfmt,clippy
+          rustup override set 1.91.1
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
+          python3 licenses.py | diff - DEPENDENCIES.md
+      - run: bash ci/dependencies.sh
+      - name: Reference comparisons
+        run: bash ci/reference.sh
+      - name: Offline installation and smoke tests
+        run: |
+          python3 -m venv "$RUNNER_TEMP/client"
+          source "$RUNNER_TEMP/client/bin/activate"
+          python -m pip install --only-binary=:all: --no-deps -r tests/client.lock
+          bash ci/package.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: source-preview-${{ github.event.pull_request.head.sha || github.sha }}
+          path: target/preview-*/
+          if-no-files-found: error
+          retention-days: 7
+  release-contract:
+    needs: preview
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - run: python3 ci/gate.py
