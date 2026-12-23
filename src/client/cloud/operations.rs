@@ -68,7 +68,7 @@ struct Probe<'a, S> {
 }
 
 fn hash(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    crate::hex(&Sha256::digest(bytes))
 }
 
 impl<S: Store> Cloud<S> {
@@ -740,7 +740,7 @@ impl<S: Store> Probe<'_, S> {
         }
         Ok(Backup {
             dir,
-            scope: format!("{scope:x}"),
+            scope: crate::hex(&scope),
         })
     }
     fn retention(

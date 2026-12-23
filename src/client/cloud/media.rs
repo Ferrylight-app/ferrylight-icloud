@@ -63,7 +63,7 @@ impl<S: Store> Cloud<S> {
         }
         self.client.check()?;
         if response.body.len() != size
-            || format!("{:x}", Sha256::digest(&response.body)) != plan.resource.sha256
+            || crate::hex(&Sha256::digest(&response.body)) != plan.resource.sha256
         {
             return Err(Error::Conflict);
         }
@@ -223,7 +223,7 @@ impl<S: Store> Cloud<S> {
                 "ferrylight.scope",
                 &Resource {
                     size: 32,
-                    sha256: format!("{:x}", Sha256::digest(scope)),
+                    sha256: crate::hex(&Sha256::digest(scope)),
                 },
                 &scope,
             )?,
@@ -234,19 +234,16 @@ impl<S: Store> Cloud<S> {
         for (id, plan) in ids.iter().zip(plans) {
             self.client.check()?;
             let resource = plan.resource;
-            let key = format!(
-                "{:x}",
-                Sha256::digest(
-                    json!([
-                        format!("{scope:x}"),
-                        id,
-                        version,
-                        resource.sha256,
-                        resource.size
-                    ])
-                    .to_string()
-                )
-            );
+            let key = crate::hex(&Sha256::digest(
+                json!([
+                    crate::hex(&scope),
+                    id,
+                    version,
+                    resource.sha256,
+                    resource.size
+                ])
+                .to_string(),
+            ));
             let names = if policy == "name-id7" {
                 let encoded = STANDARD.encode(id);
                 vec![suffix(

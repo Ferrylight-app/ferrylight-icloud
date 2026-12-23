@@ -139,3 +139,13 @@ fn project(v: &Value) -> Option<Projection<'_>> {
     }
     Some(Projection::Page { items, next })
 }
+
+/// Lowercase hexadecimal representation of a digest.
+pub fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    let mut result = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        write!(result, "{b:02x}").expect("writing to a String");
+    }
+    result
+}

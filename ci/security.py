@@ -101,7 +101,7 @@ def render(code, commit):
     return json.dumps(projection(code, commit), sort_keys=True, allow_nan=False, separators=(",", ":")).encode()
 
 
-def sarif(report):
+def sarif(report, on_block=None):
     require(report["version"] == "2.1.0")
     run, = report["runs"]
     commit = head()
@@ -137,10 +137,13 @@ def sarif(report):
             alerts.append([hit["ruleId"], score, level, positions])
         blocked |= not (math.isfinite(score) and 0 <= score < 7)
         blocked |= "security" in props.get("tags", []) and "security-severity" not in props
-    require(not blocked)
     require(len(alerts) == len(run["results"]))
-    return dict(rules=len(rules), findings=len(alerts), alerts=sorted(alerts),
+    summary = dict(rules=len(rules), findings=len(alerts), alerts=sorted(alerts),
                 revisionSource="sarif" if revisions else "checkout")
+    if blocked and on_block is not None:
+        on_block(summary)
+    require(not blocked)
+    return summary
 
 
 def collect(root, jvm=False):
@@ -149,7 +152,13 @@ def collect(root, jvm=False):
         name = path.stem
         require(name in ({"java"} if jvm else LANGUAGES) and name not in reports)
         print("Checking", name)
-        reports[name] = dict(sha256=sha(path), **sarif(json.loads(path.read_bytes())))
+        def diagnostic(summary):
+            # A failure artifact is never accepted as a sealed report.
+            out=Path("target/blocked")
+            out.mkdir(parents=True,exist_ok=True)
+            data={name:dict(sha256=sha(path), **summary)}
+            (out/(name+".sarif")).write_bytes(render(data,head()))
+        reports[name] = dict(sha256=sha(path), **sarif(json.loads(path.read_bytes()),diagnostic))
     if jvm:
         return dict(code=reports)
     scan = root / "leaks.json"

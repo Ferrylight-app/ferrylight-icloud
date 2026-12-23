@@ -784,6 +784,53 @@ fn mobile(args: &[String]) -> ExitCode {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn signin_socket() -> Option<()> {
+    use ferrylight_icloud::client::signin::SignIn;
+    use std::{
+        io::{Read, Write},
+        os::{fd::AsFd, unix::net::UnixStream},
+    };
+    use zeroize::Zeroizing;
+    let mut pipe = UnixStream::from(std::io::stdin().as_fd().try_clone_to_owned().ok()?);
+    pipe.peer_addr().ok()?;
+    pipe.set_read_timeout(Some(std::time::Duration::from_secs(120)))
+        .ok()?;
+    fn frame(pipe: &mut UnixStream, max: usize) -> Option<Zeroizing<Vec<u8>>> {
+        let mut size = [0; 4];
+        pipe.read_exact(&mut size).ok()?;
+        let n = u32::from_be_bytes(size) as usize;
+        if n > max {
+            return None;
+        }
+        let mut data = Zeroizing::new(vec![0; n]);
+        pipe.read_exact(&mut data).ok()?;
+        Some(data)
+    }
+    let identity = frame(&mut pipe, 4096)?;
+    let start = SignIn::begin(std::str::from_utf8(&identity).ok()?).ok()?;
+    pipe.write_all(&(start.public_value().len() as u32).to_be_bytes())
+        .ok()?;
+    pipe.write_all(start.public_value()).ok()?;
+    let scheme = frame(&mut pipe, 6)?;
+    let salt = frame(&mut pipe, 128)?;
+    let server = frame(&mut pipe, 256)?;
+    let mut rounds = [0; 4];
+    pipe.read_exact(&mut rounds).ok()?;
+    let password = frame(&mut pipe, 16384)?;
+    let proof = start
+        .complete(
+            std::str::from_utf8(&scheme).ok()?,
+            &salt,
+            u32::from_be_bytes(rounds),
+            &server,
+            &password,
+        )
+        .ok()?;
+    pipe.write_all(&proof.m1[..]).ok()?;
+    pipe.write_all(&proof.m2[..]).ok()
+}
+
 fn main() -> ExitCode {
     let Ok(args) = std::env::args_os()
         .skip(1)
@@ -793,23 +840,28 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     };
     #[cfg(target_os = "linux")]
+    if args == ["--signin-socket"] {
+        return if signin_socket().is_some() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
+    #[cfg(target_os = "linux")]
     if args.first().is_some_and(|s| s == "direct") {
         use std::os::unix::process::CommandExt;
         if let Ok(exe) = std::env::current_exe() {
-            if let Some(prefix) = exe.parent().and_then(|p| p.parent()) {
-                let _ = std::process::Command::new("/usr/bin/python3")
-                    .args([
-                        "-I",
-                        "-S",
-                        "-B",
-                        "-c",
-                        include_str!("../../clients/direct.py"),
-                    ])
-                    .arg(prefix.join("lib/ferrylight-direct"))
-                    .arg(include_str!("../../clients/direct.lock"))
-                    .args(&args[1..])
-                    .exec();
-            }
+            let _ = std::process::Command::new("/usr/bin/python3")
+                .args([
+                    "-I",
+                    "-S",
+                    "-B",
+                    "-c",
+                    include_str!("../../clients/direct.py"),
+                ])
+                .arg(exe)
+                .args(&args[1..])
+                .exec();
         }
         return ExitCode::FAILURE;
     }

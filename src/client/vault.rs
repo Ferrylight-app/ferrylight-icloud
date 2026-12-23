@@ -60,9 +60,9 @@ impl Vault {
                 unix::net::{SocketAddr, UnixListener},
             };
             let scope = format!(
-                "{}-{:x}",
+                "{}-{}",
                 self.application,
-                Sha256::digest(self.profile(owner)?)
+                crate::hex(&Sha256::digest(self.profile(owner)?))
             );
             let addr = SocketAddr::from_abstract_name(scope).map_err(|_| Error::Invalid)?;
             self.lease = Some(UnixListener::bind_addr(&addr).map_err(|_| Error::Conflict)?);

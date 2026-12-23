@@ -155,7 +155,7 @@ fn run() -> Result<Value, Error> {
         let name = format!("{}.{format}", get("--name").ok_or(Error::Invalid)?);
         let spec = ferrylight_icloud::library::Resource {
             size: data.len(),
-            sha256: format!("{:x}", Sha256::digest(&data)),
+            sha256: ferrylight_icloud::hex(&Sha256::digest(&data)),
         };
         publish(
             Path::new(get("--directory").ok_or(Error::Invalid)?),

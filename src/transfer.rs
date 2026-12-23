@@ -13,7 +13,7 @@ pub struct Reply {
 }
 
 pub(crate) fn verify(expected: &Resource, data: &[u8]) -> Result<(), Error> {
-    if data.len() != expected.size || format!("{:x}", Sha256::digest(data)) != expected.sha256 {
+    if data.len() != expected.size || crate::hex(&Sha256::digest(data)) != expected.sha256 {
         return Err(Error::Integrity);
     }
     Ok(())
@@ -142,7 +142,7 @@ pub fn write_fixture(root: &Path) -> Result<String, Error> {
             file,
             &Resource {
                 size: bytes.len(),
-                sha256: format!("{:x}", Sha256::digest(bytes)),
+                sha256: crate::hex(&Sha256::digest(bytes)),
             },
             bytes,
         )

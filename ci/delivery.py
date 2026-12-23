@@ -43,7 +43,7 @@ def gateway(row, revision, archive):
 def direct(row, revision, archive):
     """Check each observed operation against the installed product, never a gateway trace."""
     import os
-    require(set(row) == set("revision run attempt archive program cases server files source original uploaded".split()))
+    require(set(row) == set("revision run attempt archive program cases server files source original uploaded writes ranges motion prefix cursors chain vectors".split()))
     require(row["revision"] == revision and row["run"] == os.environ["GITHUB_RUN_ID"]
             and row["attempt"] == os.environ["GITHUB_RUN_ATTEMPT"])
     require(row["archive"] == hashlib.sha256(archive.read_bytes()).hexdigest())
@@ -108,17 +108,60 @@ def direct(row, revision, archive):
         expect("rotated",0,"restore",[validate],authenticated=True)
 
     def media():
-        expect("quota",0,"quota",[validate,s("getStorageUsage")],authenticated=True)
-        lookup, modify = c("records/lookup"), c("records/modify")
-        download = [validate,lookup,["GET",cdn,"/media",200]]
+        quota = [validate,s("storageUsageInfo")]
+        expect("invalid-quota",1,"quota",quota,authenticated=True)
+        expect("quota",0,"quota",quota,authenticated=True)
+        shared = quota+[["POST",cloud,db.replace("/private/","/shared/")+"records/lookup",200]]
+        expect("missing-person",1,"participants",shared,authenticated=True)
+        expect("shared",0,"participants",shared,authenticated=True)
+        lookup, modify, delta = c("records/lookup"), c("records/modify"),c("changes/zone")
+        read = [validate,lookup]
+        download = read+[["GET",cdn,"/media",200]]
         expect("corrupt",1,"download",download,authenticated=True)
         expected_files.append(row["source"])
         expect("bytes",0,"download",download,authenticated=True)
-        expect("exists",1,"download",download,authenticated=True)
+        expect("exists",1,"download",read,authenticated=True)
+        expected_files.extend([row["source"],row["prefix"]])
+        expect("cut",1,"download",download+[["GET",cdn,"/video",200]],authenticated=True)
+        resumed = read+[["GET",cdn,"/video",206]]
+        expect("bad-range",1,"download",resumed,authenticated=True)
+        expected_files[-1]=row["motion"]
+        expect("resume",0,"download",resumed,authenticated=True)
         expect("upload-digest",1,"source",[validate],authenticated=True)
-        expect("upload",0,"readback",[validate,c("assets/upload"),["POST",cdn,"/upload",200],modify,lookup],authenticated=True)
-        expect("favorite",0,"records/lookup",[validate,lookup,modify,lookup],authenticated=True)
-        expect("stale",1,"records/lookup",[validate,lookup],authenticated=True)
+        upload="p99-photosupload.icloud.com"
+        expect("upload",0,"readback",[validate,["POST",upload,"/photosupload/createUploadUrl",200],
+            ["POST",cdn,"/upload",200],["POST",upload,"/photosupload/putAsset",200],lookup],authenticated=True)
+        expect("repeat-upload",0,"readback",read,authenticated=True)
+        expect("initial",0,"delta",[validate,delta,lookup],authenticated=True)
+        expect("cut-page",1,"changes/zone",[validate,delta,delta[:-1]+[503]],authenticated=True)
+        expect("alien",1,"validate",[validate])
+        expect("restart",0,"delta",[validate,delta,delta,lookup],authenticated=True)
+        expect("idle",0,"delta",[validate,delta],authenticated=True)
+        expect("reset",0,"delta",[validate,delta,delta,lookup],authenticated=True)
+        expect("catalog",0,"catalog",[validate,delta],authenticated=True)
+        expect("wrong-tag",1,"records/lookup",read,authenticated=True)
+        expect("rename",0,"rename",read+[modify,lookup],authenticated=True)
+        expect("repeat-rename",0,"rename",read,authenticated=True)
+        expect("conflict",1,"records/modify",read+[modify[:-1]+[409]],authenticated=True)
+        expect("favorite",0,"delta",read+[modify,delta,lookup],authenticated=True)
+        expect("stale",1,"records/lookup",read,authenticated=True)
+        expect("plan",0,"plan",read,authenticated=True)
+        expect("bad-proof",1,"records/lookup",read,authenticated=True)
+        expect("recover",0,"delta",read+[modify,delta,lookup],authenticated=True)
+        expect("again",1,"records/lookup",read,authenticated=True)
+        by_name = {r[1]:r[0] for r in row["cases"]}
+        require(row["ranges"]==[[by_name[k],65536] for k in ("bad-range","resume")])
+        require(row["writes"]==[[by_name["rename"],"CPLAlbum","albumNameEnc"],
+                                [by_name["favorite"],"CPLAsset","isFavorite",1],
+                                [by_name["recover"],"CPLAsset","isDeleted",0]])
+        hashes = [row[k] for k in ("motion","prefix","original","source")]+row["chain"]
+        require(len(hashes)==len(set(hashes))==10 and all(re.fullmatch("[a-f0-9]{64}",v) for v in hashes))
+        before, partial, checkpoint, rebuilt, changed, restored = row["chain"]
+        require(row["cursors"]==[[by_name[k],token] for k,sequence in (
+            ("initial",[None]),("cut-page",[before,partial]),("restart",[before,partial]),
+            ("idle",[checkpoint]),("reset",[checkpoint,None]),("favorite",[rebuilt]),("recover",[changed]),
+            ("confirmed",[restored])) for token in sequence])
+        expect("confirmed",0,"delta",[validate,delta],authenticated=True)
 
     def logout():
         expect("logout",0,"logout",[s("logout")])
@@ -138,9 +181,18 @@ def direct(row, revision, archive):
 
     for operation in (login,challenge,restore,renewal,media,logout,failed_persistence):
         operation()
+    vectors=[]
+    for protocol in ("s2k","s2k_fo"):
+        for count in (12000,17001):
+            for ascii_only in (True,False):
+                expect("interop",0,"login",[init,a("signin/complete"),account],authenticated=True)
+                vectors.append([records[-1],protocol,count,ascii_only])
+                expect("forget",0,"logout",[s("logout")])
+    require(row["vectors"]==vectors)
     require(len(records)==len(row["cases"]) and row["server"]==network and row["files"]==snapshots)
-    # Quota, single JPEG creation and a favorite readback cover only parts of their groups.
-    return {"direct.login","direct.challenge","direct.restore","direct.renewal","direct.logout"}
+    # Separate media components and catalog reads cannot establish upload or album write parity.
+    return {"direct.login","direct.challenge","direct.restore","direct.renewal",
+            "direct.account","direct.delta","direct.mutation","direct.restore_deleted"}
 
 
 def missing(observed):

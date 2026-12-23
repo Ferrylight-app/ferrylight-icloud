@@ -35,3 +35,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+The direct sign-in API uses RustCrypto SRP, SHA-2, PBKDF2 and zeroize.
+Redistributions must retain the [BSD-3-Clause notice for subtle](clients/subtle-LICENSE).
+The independent Python SRP test peer uses the packages in tests/direct.lock only.

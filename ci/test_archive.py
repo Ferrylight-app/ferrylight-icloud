@@ -28,7 +28,9 @@ def test(source, sha):
                 dict(direct,program=row["program"]),dict(direct,archive="other"),
                 dict(direct,cases=[direct["cases"][0]]+direct["cases"][:-1]),
                 dict(direct,server=direct["server"][1:]),dict(direct,files=direct["files"][::-1]),
-                dict(direct,uploaded=[direct["source"]])):
+                dict(direct,cursors=direct["cursors"][1:]),dict(direct,chain=direct["chain"][::-1]),
+                dict(direct,writes=direct["writes"][:-1]),dict(direct,ranges=[]),dict(direct,vectors=direct["vectors"][:-1]),
+                dict(direct,motion=direct["prefix"]),dict(direct,uploaded=[direct["source"]])):
         try:
             delivery.direct(bad,sha,package)
         except (ValueError,TypeError,IndexError):

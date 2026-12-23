@@ -13,11 +13,12 @@ import sys
 import tempfile
 import threading
 import urllib.parse
+import uuid
 
 if not __debug__ or os.getenv("FERRYLIGHT_TEST_VAULT") != "disposable":
     sys.exit("Requires disposable Secret Service")
 exe = Path(sys.argv[1]).resolve()
-sys.path.extend(map(str, (exe.parents[1] / "lib/ferrylight-direct").glob("*.whl")))
+sys.path.extend(map(str, Path(os.environ["FL_SRP_WHEELS"]).glob("*.whl")))
 from srp import _pysrp as srp
 
 srp.rfc5054_enable()
@@ -26,7 +27,34 @@ rnd = lambda: secrets.token_hex(16)
 sha = lambda data: hashlib.sha256(data).hexdigest()
 user, password, code = rnd()+"@example.invalid", rnd(), str(secrets.randbelow(900000)+100000)
 owner, other = str(secrets.randbits(62)), str(2**62 + secrets.randbits(61))
-zone, record, tag = rnd(), rnd(), rnd()
+zone, record, tag = "PrimarySync", rnd(), rnd()
+scope=dict(zoneName=zone,zoneType="REGULAR_CUSTOM_ZONE")
+master,asset,album,person,face,trash,removed=[rnd() for _ in range(7)]
+restored=False
+photos="p99-photosupload.icloud.com"
+tokens=[rnd() for _ in range(6)]
+observed=[]
+sensitive=set()
+vectors=[]
+
+def guard(raw):
+    for value in (raw,raw.hex().encode(),base64.b64encode(raw)):
+        sensitive.add(value)
+
+def confidential(raw):
+    assert not any(token in raw for token in sensitive), "credential exposure"
+
+shared=["SharedSync-"+rnd(),rnd()]
+label,prior=rnd(),rnd()
+writes=[]
+ranges=[]
+album_state={"name":prior,"tag":tag}
+video=b"\x00\x00\x00\x14ftypqt  "+secrets.token_bytes(138000)
+
+def entry(name,kind,**fields):
+    return dict(zoneID=scope,recordName=name,recordType=kind,recordChangeTag=tag,
+                fields={k:{"value":v} for k,v in fields.items()})
+
 payload = secrets.token_bytes(137957)
 events, cases, files, errors = [], [], [], []
 auth = "idmsa.apple.com"
@@ -52,19 +80,13 @@ class Peer(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def serve(self):
-        global token, cookie, trust, flow, verifier, trusted, favorite
+        global token, cookie, trust, flow, verifier, trusted, favorite, restored
         host = self.headers["Host"]
         path = self.path.split("?")[0]
         body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        confidential(body+bytes(self.headers))
         assert password.encode() not in body
-        if host == cdn and self.command == "POST":
-            assert self.path == "/upload?sig="+flow and not self.headers.get("Cookie")
-            boundary = self.headers["Content-Type"].split("boundary=")[1].encode()
-            part = body.split(b"\r\n\r\n",1)[1]
-            assert part == jpeg+b"\r\n--"+boundary+b"--\r\n"
-            received.append(sha(part[:len(jpeg)]))
-            return self.send(200, {"singleFile":dict(size=len(jpeg),receipt=flow,fileChecksum=received[-1])})
-        data = json.loads(body or b"null")
+        data = json.loads(body or b"null") if host!=cdn else None
         if host == auth:
             assert path.startswith("/appleauth/auth/") and not self.headers.get("Cookie")
             assert self.headers["X-Apple-Frame-Id"] == self.headers["X-Apple-OAuth-State"]
@@ -77,20 +99,26 @@ class Peer(BaseHTTPRequestHandler):
                 flow, token, trust, trusted = rnd(), rnd(), rnd(), False
                 salt = secrets.token_bytes(16)
                 digest = hashlib.sha256(password.encode())
-                material = digest.hexdigest().encode() if mode == "sms" else digest.digest()
-                key = hashlib.pbkdf2_hmac("sha256", material, salt, 12000, 32)
+                selected = protocol if mode=="vector" else ("s2k_fo" if mode=="sms" else "s2k")
+                rounds = count if mode=="vector" else 12000
+                material = digest.hexdigest().encode() if selected == "s2k_fo" else digest.digest()
+                key = hashlib.pbkdf2_hmac("sha256", material, salt, rounds, 32)
+                for marker in (password.encode(),digest.digest(),material,key):
+                    guard(marker)
+                if mode=="vector":
+                    vectors.append([case,selected,rounds,password.isascii()])
                 n,g = srp.get_ng(srp.NG_2048, None, None)
                 v = srp.long_to_bytes(pow(g, srp.gen_x(hashlib.sha256, salt, user, key), n))
                 verifier = srp.Verifier(user, salt, v, base64.b64decode(data["a"]), srp.SHA256, srp.NG_2048)
-                return self.send(200, dict(salt=base64.b64encode(salt).decode(), c=flow, iteration=12000,
+                return self.send(200, dict(salt=base64.b64encode(salt).decode(), c=flow, iteration=rounds,
                     b=base64.b64encode(verifier.get_challenge()[1]).decode(),
-                    protocol="s2k_fo" if mode == "sms" else "s2k"), scnt=flow, **{"X-Apple-ID-Session-Id":flow})
+                    protocol=selected), scnt=flow, **{"X-Apple-ID-Session-Id":flow})
             assert self.headers["scnt"] == self.headers["X-Apple-ID-Session-Id"] == flow
             if path.endswith("/signin/complete"):
                 assert data["c"] == flow and data["accountName"] == user and not data["trustTokens"]
                 if verifier.verify_session(base64.b64decode(data["m1"])) != base64.b64decode(data["m2"]):
                     return self.send(401)
-                trusted = mode == "trusted"
+                trusted = mode in ("trusted","vector")
                 return self.send(200 if trusted else 409, **{"X-Apple-ID-Account-Country":"US","X-Apple-Session-Token":token})
             if path.endswith("/2sv/trust"):
                 if mode == "deny":
@@ -109,47 +137,135 @@ class Peer(BaseHTTPRequestHandler):
 
         if host == cdn:
             assert not self.headers.get("Cookie") and not self.headers.get("Authorization")
+            if self.command=="POST":
+                assert self.path=="/upload?sig="+flow and body==jpeg
+                received.append(sha(body))
+                return self.send(200, {"singleFile":dict(size=len(body),receipt=flow,fileChecksum=received[-1])})
+            if path=="/video":
+                assert self.path=="/video?sig="+flow
+                if mode=="cut":
+                    assert not self.headers.get("Range")
+                    events.append([case,"GET",cdn,path,200])
+                    self.send_response(200)
+                    self.send_header("Content-Length",str(len(video)))
+                    self.end_headers()
+                    self.wfile.write(video[:65536])
+                    self.close_connection=True
+                    return
+                assert self.headers["Range"]=="bytes=65536-"
+                ranges.append([case,65536])
+                offset=65535 if mode=="bad-range" else 65536
+                return self.send(206,video[65536:],**{"Content-Range":f"bytes {offset}-{len(video)-1}/{len(video)}"})
             assert self.path == "/media?sig="+flow
             return self.send(200, payload)
         good = cookie and self.headers.get("Cookie") == "X-APPLE-WEBAUTH-TOKEN="+cookie
+        if host==photos:
+            assert good and self.path.endswith("?dsid="+owner) and data["zoneName"]=="PrimarySync"
+            if path.endswith("/createUploadUrl"):
+                assert data["assets"]=={new:len(jpeg)}
+                return self.send(200,{"uploadUrls":{new:"https://"+cdn+"/upload?sig="+flow}})
+            assert path.endswith("/putAsset") and data["importGroup"]==new and not committed
+            file, = data["files"]
+            assert file["fileName"]=="new.jpg" and file["singleFileUploadRequest"]["receipt"]==flow
+            committed.update({master:entry(master,"CPLMaster",resOriginalRes={"size":len(jpeg)}),
+                              asset:entry(asset,"CPLAsset",masterRef={"recordName":master})})
+            return self.send(200,[dict(cplMaster=master,cplAsset=asset,response={"status":200})])
         if host == cloud:
             assert good and self.path.endswith("?dsid="+owner)
-            assert data["zoneID"] == {"zoneName":zone}
-            if mode == "upload":
-                if path.endswith("/upload"):
-                    slot, = data["tokens"]
-                    assert slot["fieldName"] == "resOriginalRes" and slot["recordType"] == "CPLMaster"
-                    return self.send(200, {"tokens":[dict(slot,url="https://"+cdn+"/upload?sig="+flow)]})
-                if path.endswith("/modify"):
-                    assert data["atomic"] and all(op["operationType"]=="create" for op in data["operations"])
-                    master, asset = [op["record"] for op in data["operations"]]
-                    assert asset["fields"]["masterRef"]["value"]["recordName"] == master["recordName"]
-                    assert master["fields"]["resOriginalRes"]["value"]["fileChecksum"] == received[-1]
-                    assert asset["recordName"] == new
-                    for row in (master,asset):
-                        committed[row["recordName"]] = dict(row,recordChangeTag=rnd(),zoneID=data["zoneID"])
+            if "/shared/" in path:
+                assert data["zoneID"]==dict(zoneName=shared[0],ownerRecordName=shared[1],zoneType="REGULAR_CUSTOM_ZONE")
+                assert data["records"]==[dict(recordName="cloudkit.zoneshare")]
+                participants=[dict(userIdentity=dict(userRecordName=k)) for k in (rnd(),rnd())]
+                return self.send(200,dict(records=[dict(zoneID=data["zoneID"],recordName="cloudkit.zoneshare",
+                                                        participants=participants if mode!="no-identity" else [])]))
+            if path.endswith("/changes/zone"):
+                req,=data["zones"]
+                assert req["zoneID"]==scope and req["reverse"] is False
+                cursor=req.get("syncToken")
+                if "CPLPerson" in req["desiredRecordTypes"]:
+                    assert cursor is None
+                    rows=[entry(album,"CPLAlbum",albumType=0),
+                          entry(rnd(),"CPLContainerRelation",containerId=album,itemId=record),
+                          entry(person,"CPLPerson",isDeleted=0),
+                          entry(face,"CPLFaceCrop",personRef={"recordName":person})]
+                    return self.send(200,{"zones":[dict(zoneID=scope,records=rows,syncToken=rnd(),moreComing=False)]})
+                assert req["desiredRecordTypes"]==["CPLAsset"]
+                observed.append([case,sha(cursor.encode()) if cursor else None])
+                if mode=="reset" and cursor:
+                    assert cursor==tokens[2]
+                    return self.send(200,{"zones":[dict(zoneID=scope,serverErrorCode="CHANGE_TOKEN_EXPIRED")]})
+                if mode=="cut-page" and cursor==tokens[1]:
+                    return self.send(503)
+                if cursor is None:
+                    next_id=3 if mode=="reset" else 0
+                    rows=[entry(record,"CPLAsset",isExpunged=0)]
+                elif cursor==tokens[0]:
+                    next_id=1
+                    rows=[dict(recordName=removed,deleted=True)]
+                elif cursor==tokens[1]:
+                    next_id=2
+                    rows=[entry(record,"CPLAsset",isExpunged=0)]
+                elif cursor==tokens[3] and favorite:
+                    next_id=4
+                    rows=[entry(record,"CPLAsset",isExpunged=0)]
+                elif cursor==tokens[4] and restored:
+                    next_id=5
+                    rows=[entry(trash,"CPLAsset",isExpunged=0)]
                 else:
-                    assert [r["recordName"] for r in data["records"]] == list(committed)
-                return self.send(200, {"records":list(committed.values())})
+                    next_id=tokens.index(cursor)
+                    rows=[]
+                return self.send(200,{"zones":[dict(zoneID=scope,records=rows,syncToken=tokens[next_id],moreComing=next_id==1)]})
+            assert data["zoneID"] == scope
+            if mode=="album":
+                if path.endswith("/modify"):
+                    item,=data["operations"]
+                    assert item["record"]["recordName"]==album and item["record"]["recordChangeTag"]==tag
+                    assert base64.b64decode(item["record"]["fields"]["albumNameEnc"]["value"]).decode()==label
+                    album_state.update(name=label,tag=rnd())
+                    writes.append([case,"CPLAlbum","albumNameEnc"])
+                else:
+                    assert data["records"]==[{"recordName":album}]
+                row=entry(album,"CPLAlbum",albumType=0,albumNameEnc=base64.b64encode(album_state["name"].encode()).decode())
+                row["recordChangeTag"]=album_state["tag"]
+                return self.send(200,dict(records=[row]))
+            if mode=="upload":
+                assert path.endswith("/lookup") and [r["recordName"] for r in data["records"]]==[master,asset]
+                return self.send(200,{"records":list(committed.values())})
             if path.endswith("/modify"):
-                op, = data["operations"]
-                assert op["operationType"] == "update" and op["record"]["recordName"] == record
-                assert op["record"]["recordChangeTag"] == tag and op["record"]["fields"]["isFavorite"]["value"] == 1
-                favorite = True
+                op,=data["operations"]
+                change=op["record"]
+                name=change["recordName"]
+                assert op["operationType"]=="update" and change["recordChangeTag"]==tag
+                if name==trash:
+                    assert change["fields"]=={"isDeleted":{"value":0}} and not restored
+                    writes.append([case,"CPLAsset","isDeleted",0])
+                    restored=True
+                else:
+                    assert name==record and change["fields"]=={"isFavorite":{"value":1}} and not favorite
+                    if mode=="conflict":
+                        return self.send(409)
+                    writes.append([case,"CPLAsset","isFavorite",1])
+                    favorite=True
             else:
-                assert data["records"] == [{"recordName":record}]
-            fields = {"isFavorite":{"value":int(favorite)}}
-            if mode == "media":
-                fields = {"resOriginalRes":{"value":{"size":len(payload),"downloadURL":"https://"+cdn+"/media?sig="+flow}}}
-            return self.send(200, {"records":[dict(zoneID=data["zoneID"], recordName=record,
-                recordType="CPLMaster" if mode == "media" else "CPLAsset", fields=fields,
-                recordChangeTag=tag+"x" if favorite else tag)]})
+                assert path.endswith("/lookup")
+                item,=data["records"]
+                name=item["recordName"]
+            if mode in ("media","cut","bad-range","resume"):
+                row=entry(record,"CPLMaster",resOriginalRes=dict(size=len(payload),downloadURL="https://"+cdn+"/media?sig="+flow),
+                          resOriginalVidComplRes=dict(size=len(video),downloadURL="https://"+cdn+"/video?sig="+flow))
+            else:
+                assert name in (trash,record)
+                row=entry(name,"CPLAsset",isDeleted=int(name==trash and not restored),
+                          isFavorite=int(name==record and favorite),isExpunged=0,isHidden=0)
+                if (name==trash and restored) or (name==record and favorite):
+                    row["recordChangeTag"]=tag+"x"
+            return self.send(200,{"records":[row]})
         assert host == setup and path.startswith("/setup/ws/1/")
         headers = {}
         if path.endswith("/accountLogin"):
             assert data["dsWebAuthToken"] == token and data["extended_login"] is True
             if trusted:
-                assert data["trustToken"] == ("" if mode in ("trusted","lost-store") else trust)
+                assert data["trustToken"] == ("" if mode in ("trusted","lost-store","vector") else trust)
                 if mode == "timeout":
                     return self.send(503)
                 token, cookie = rnd(), rnd()
@@ -169,12 +285,15 @@ class Peer(BaseHTTPRequestHandler):
                     return self.send(503)
                 cookie = token = None
                 return self.send(200)
-            if path.endswith("/getStorageUsage"):
-                return self.send(200, {"storageUsageInfo":{"totalStorageInBytes":10000,"usedStorageInBytes":used}})
+            if path.endswith("/storageUsageInfo"):
+                assert not body and self.path.endswith("?dsid="+owner)
+                if mode=="invalid-quota":
+                    return self.send(200,{"storageUsageInfo":{"usedStorageInBytes":used},"familyStorageUsageInfo":{"familyMembers":[{"fullName":user,"usageInBytes":used}]}})
+                return self.send(200, {"storageUsageInfo":{"totalStorageInBytes":10000,"usedStorageInBytes":used},"familyStorageUsageInfo":{"familyMembers":[{"fullName":user,"usageInBytes":used}]}})
             assert path.endswith("/validate")
         return self.send(200, dict(dsInfo={"dsid":other if mode == "switch" else owner,"hsaVersion":2},
             hsaChallengeRequired=not trusted,hsaTrustedBrowser=trusted,isADPEnabled=mode=="adp",
-            webservices={"ckdatabasews":{"url":"https://"+cloud}}), **headers)
+            webservices={"photosupload":{"url":"https://"+photos},"ckdatabasews":{"url":"https://"+cloud}}), **headers)
 
     def do_GET(self):
         try:
@@ -201,7 +320,7 @@ with tempfile.TemporaryDirectory() as tmp:
     server.socket = tls.wrap_socket(server.socket,server_side=True)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     profile, favorite = rnd(), False
-    new, received, committed = rnd(), [], {}
+    new, received, committed = str(uuid.uuid4()), [], {}
     fixture = subprocess.run([exe,"--mobile","fixtures","sample"],cwd=root,capture_output=True,check=True)
     photo = (root/"sample"/fixture.stdout.decode().strip()).read_bytes()
     shutil.rmtree(root/"sample")
@@ -222,10 +341,17 @@ with tempfile.TemporaryDirectory() as tmp:
         p = subprocess.run([exe,"direct","--local-ca",ca,"--port",str(server.server_port),account,*args],
                            env=env,
                            cwd=root, input=stdin.encode(), capture_output=True, timeout=20)
-        assert not errors and not p.stderr and all(s.encode() not in p.stdout for s in (user,password,code,flow,trust,token or "-",cookie or "-") if s != "-"), name
+        assert not errors and not p.stderr and all(s.encode() not in p.stdout for s in (user,password,code,flow,trust,label,*tokens,token or "-",cookie or "-") if s != "-"), name
+        confidential(p.stdout+p.stderr)
         reply = json.loads(p.stdout)
+        if args[0]=="login" and not expected:
+            stored=subprocess.run(["secret-tool","lookup","application","ferrylight-direct",
+                "scope",sha(ca.read_bytes())+"-"+str(server.server_port),"profile",account],
+                capture_output=True,check=True,timeout=10)
+            confidential(stored.stdout+stored.stderr)
+            assert json.loads(stored.stdout)["owner"]==owner and json.dumps(code).encode() not in stored.stdout
         assert (p.returncode,reply["stage"],reply["codeAccepted"],reply["ok"]) == (expected,stage,accepted,not expected), (name,p.returncode,reply["stage"])
-        assert reply["authenticated"] == (not expected and stage != "logout" or stage in ("source","download","records/lookup") and bool(expected))
+        assert reply["authenticated"] == (not expected and stage != "logout" or stage in ("source","download","records/lookup","quota","participants","changes/zone","records/modify") and bool(expected))
         cases.append([case,name,p.returncode,reply["stage"],reply["codeAccepted"],reply["authenticated"]])
         files.append([case, sorted(sha(x.read_bytes()) for x in root.iterdir() if x not in (ca,key))])
         return reply
@@ -250,19 +376,56 @@ with tempfile.TemporaryDirectory() as tmp:
     run("renew",["renew"],0,"renew")
     assert previous != cookie
     run("rotated",["restore"],0,"restore")
+    run("invalid-quota",["account"],1,"quota",behavior="invalid-quota")
     result = run("quota",["account"],0,"quota")
-    assert result["total"] == 10000 and result["used"] == used
+    assert result["total"] == 10000 and result["used"] == used and result["familyBytes"]==[used]
+    run("missing-person",["account","--shared",*shared],1,"participants",behavior="no-identity")
+    summary=run("shared",["account","--shared",*shared],0,"participants")
+    assert summary["participantCount"]==2 and summary["used"]==used
     download = ["download",zone,record,"image.bin"]
     run("corrupt",download+["0"*64],1,"download",behavior="media")
     run("bytes",download+[sha(payload)],0,"download",behavior="media")
     assert (root/"image.bin").read_bytes() == payload
     run("exists",download+[sha(payload)],1,"download",behavior="media")
+    live=["download",zone,record,"pair.jpg",sha(payload),"--motion",sha(video)]
+    run("cut",live,1,"download",behavior="cut")
+    assert not (root/"pair.jpg").exists() and not (root/"pair.jpg.mov").exists()
+    run("bad-range",live,1,"download",behavior="bad-range")
+    run("resume",live,0,"download",behavior="resume")
+    assert (root/"pair.jpg").read_bytes()==payload and (root/"pair.jpg.mov").read_bytes()==video
     run("upload-digest",["upload",zone,new,"new.jpg","0"*64],1,"source",behavior="upload")
-    run("upload",["upload",zone,new,"new.jpg",sha(jpeg)],0,"readback",behavior="upload")
+    for step in ("upload","repeat-upload"):
+        answer=run(step,["upload",zone,new,"new.jpg",sha(jpeg)],0,"readback",behavior="upload")
+        assert answer["master"]==master and answer["asset"]==asset
     assert received == [sha(jpeg)] and len(committed)==2
-    run("favorite",["favorite",zone,record,tag],0,"records/lookup")
+    sync=["delta",zone]
+    assert run("initial",sync,0,"delta")["changes"][record]["tag"]==tag
+    run("cut-page",sync,1,"changes/zone",behavior="cut-page")
+    run("alien",sync,1,"validate",behavior="switch")
+    diff=run("restart",sync,0,"delta")["changes"]
+    assert set(diff)=={removed,record} and diff[removed] is None
+    assert run("idle",sync,0,"delta")["changes"]=={}
+    assert run("reset",sync,0,"delta",behavior="reset")["reset"] is True
+    listing=run("catalog",["catalog",zone],0,"catalog")
+    assert listing["albums"]=={album:[record]} and listing["people"]=={person:[face]}
+    run("wrong-tag",["rename-album",zone,album,rnd()],1,"records/lookup",label+"\n","album")
+    for step in ("rename","repeat-rename"):
+        run(step,["rename-album",zone,album,tag],0,"rename",label+"\n","album")
+    assert album_state["name"]==label
+    run("conflict",["favorite",zone,record,tag],1,"records/modify",behavior="conflict")
+    assert not favorite
+    assert run("favorite",["favorite",zone,record,tag],0,"delta")["changes"][record]["favorite"] is True
     assert favorite
     run("stale",["favorite",zone,record,tag],1,"records/lookup")
+    plan=run("plan",["plan-restore",zone,trash],0,"plan")
+    request=["restore-asset",zone,trash]
+    run("bad-proof",request+[rnd()],1,"records/lookup")
+    assert not restored
+    check=request+[plan["confirmation"]]
+    assert run("recover",check,0,"delta")["changes"][trash]["trash"] is False
+    assert restored
+    run("again",check,1,"records/lookup")
+    assert run("confirmed",sync,0,"delta")["changes"]=={}
     run("logout",["logout"],0,"logout")
     assert cookie is None and token is None
     run("removed",["restore"],1,"vault")
@@ -278,10 +441,17 @@ with tempfile.TemporaryDirectory() as tmp:
     run("invalidated",["restore"],1,"validate",behavior="invalidated")
     run("stale-logout",["logout"],1,"revocation-uncertain",behavior="invalidated")
     run("stale-clear",["restore"],1,"vault")
+    for protocol in ("s2k","s2k_fo"):
+        for count in (12000,17001):
+            for ascii_only in (True,False):
+                password=rnd()+("" if ascii_only else "-雪-ø")
+                run("interop",["login"],0,"login",user+"\n"+password+"\n","vector")
+                run("forget",["logout"],0,"logout")
     server.shutdown()
     if "FL_DIRECT" in os.environ:
         report = dict(revision=os.environ["EXPECTED_SHA"],run=os.environ["GITHUB_RUN_ID"],
             attempt=os.environ["GITHUB_RUN_ATTEMPT"], archive=sha(Path(os.environ["FL_ARCHIVE"]).read_bytes()),
-            program=sha(exe.read_bytes()), cases=cases, server=events, files=files, source=sha(payload), uploaded=received, original=sha(jpeg))
+            program=sha(exe.read_bytes()), cases=cases, server=events, files=files, source=sha(payload), uploaded=received, original=sha(jpeg),
+            vectors=vectors,writes=writes,ranges=ranges,motion=sha(video),prefix=sha(video[:65536]),cursors=observed,chain=[sha(x.encode()) for x in tokens])
         Path(os.environ["FL_DIRECT"]).write_text(json.dumps(report))
 print("PASS installed direct SRP, device and SMS challenges, session rotation, download and conditional favorite")

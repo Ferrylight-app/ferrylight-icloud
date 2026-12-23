@@ -2,6 +2,7 @@
 pub mod account;
 pub mod cloud;
 mod http;
+pub mod signin;
 mod vault;
 pub use vault::Vault;
 impl Store for Box<dyn Store> {
@@ -421,7 +422,7 @@ impl<S: Store> Client<S> {
             r.size,
             r.sha256
         ]);
-        Ok(format!("{:x}", Sha256::digest(key.to_string())))
+        Ok(crate::hex(&Sha256::digest(key.to_string())))
     }
 
     /// Only a successful result authenticates the completed bytes against the gateway manifest.

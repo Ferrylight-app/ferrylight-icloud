@@ -1,5 +1,6 @@
 [licenses]
 allow = ["MIT", "Apache-2.0", "Unicode-3.0", "Unlicense"]
+exceptions = [{ allow = ["BSD-3-Clause"], crate = "subtle@2.6.1" }]
 [bans]
 multiple-versions = "deny"
 [sources]

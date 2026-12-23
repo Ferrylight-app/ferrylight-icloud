@@ -54,12 +54,9 @@ impl<S: Store> Cloud<S> {
     pub fn cached(&mut self, root: &Path, name: &str, mode: CacheMode) -> Result<Snapshot, Error> {
         self.client.check()?;
         let session = self.client.session.as_ref().ok_or(Error::Expired)?;
-        let scope = format!(
-            "{:x}",
-            Sha256::digest(
-                json!([session.origin, session.owner, name, self.ca.is_some()]).to_string()
-            )
-        );
+        let scope = crate::hex(&Sha256::digest(
+            json!([session.origin, session.owner, name, self.ca.is_some()]).to_string(),
+        ));
         let dir = Directory::private(root)?;
         let state = dir.read("ferrylight.state", 16 * 1024 * 1024)?;
         let mut previous = state.as_deref().map(State::decode).transpose()?;

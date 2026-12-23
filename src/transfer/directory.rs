@@ -259,8 +259,15 @@ mod linux {
             fn hash(file: &mut File) -> Result<String, Error> {
                 file.rewind().map_err(io)?;
                 let mut h = Sha256::new();
-                std::io::copy(file, &mut h).map_err(io)?;
-                Ok(format!("{:x}", h.finalize()))
+                let mut buffer = [0; 65536];
+                loop {
+                    let n = std::io::Read::read(file, &mut buffer).map_err(io)?;
+                    if n == 0 {
+                        break;
+                    }
+                    h.update(&buffer[..n]);
+                }
+                Ok(crate::hex(&h.finalize()))
             }
             if key.len() != 64 || !key.bytes().all(|c| c.is_ascii_hexdigit()) {
                 return Err(Error::Invalid);
@@ -272,7 +279,10 @@ mod linux {
                     return Err(Error::UnsafePath);
                 }
                 let target = root.join(name);
-                let receipt = format!("ferrylight-{:x}.claim", Sha256::digest(name.as_bytes()));
+                let receipt = format!(
+                    "ferrylight-{}.claim",
+                    crate::hex(&Sha256::digest(name.as_bytes()))
+                );
                 match self.read(&receipt, 64)? {
                     Some(owner) if owner != key.as_bytes() => continue,
                     None => {
@@ -286,7 +296,7 @@ mod linux {
                             &receipt,
                             &Resource {
                                 size: key.len(),
-                                sha256: format!("{:x}", Sha256::digest(key)),
+                                sha256: crate::hex(&Sha256::digest(key)),
                             },
                             key.as_bytes(),
                         )?;

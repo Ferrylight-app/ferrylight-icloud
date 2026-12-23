@@ -5,7 +5,7 @@ the installed surface and what a successful regression run still leaves open.
 The separate delivery job requires evidence from a clean install. It verifies
 the sealed archive, actual subprocess exits, gateway calls, uploaded bytes,
 readback, cancellation and logout. It currently refuses full delivery because
-there is incomplete evidence for direct account data, writes and
+there is incomplete evidence for remote logout, writes and
 the entire mobile and automation contract. No production service was contacted.
 
 | Group | Reachable from the package | Unproven or unavailable |
@@ -15,19 +15,19 @@ the entire mobile and automation contract. No production service was contacted.
 | login | Gateway login and direct SRP over TLS | Live compatibility, repair and regional endpoints |
 | challenge | Direct device and SMS challenges with trust failures | Phone selection discovery and hardware keys |
 | sessions | Gateway Secret Service lease, restore, renewal, revoke and local removal | Direct rotation and failed-save cleanup tested, seamless recovery remains open |
-| account | Gateway quota and participant IDs, direct quota | Direct participants and shared-library management |
+| account | Direct storage, family usage and share participant count | Shared-library management |
 | zones | Direct private and shared listing with an existing session | Other provider schemas and production mapping |
 | albums | Direct inventory and gateway membership readback | Complete mobile album behavior |
-| album_writes | Gateway create and append with token checks | Direct writes and complete edit set |
-| people | Gateway person groups and visible covers | Direct people, artwork and edits |
+| album_writes | Gateway create and append with token checks | Direct rename tested, creation, deletion and membership edits open |
+| people | Gateway person groups and visible covers | Direct crop associations tested, artwork and edits open |
 | crawl | Direct paged snapshot and local cache | Complete reference library shapes |
 | delta | Direct cache refresh and gateway change verification | Production checkpoint interoperability |
 | variants | Selected normalized variants and paired resources | All upstream fallback combinations |
 | metadata | Selected sidecars and metadata projection | Complete metadata round trip |
 | download | Real pinned transfer, SHA-256, range restart | Production CDN shapes and redirects |
-| upload | Gateway chunk transfer, duplicate detection and reconciliation | Direct upload, large files and all companion combinations |
+| upload | Gateway chunk transfer, duplicate detection and reconciliation | Single direct file tested, large files, upstream resume and Live registration open |
 | dedup | Gateway manifest identity and local ownership checks | Cross-provider identity reconciliation |
-| mutations | Gateway delta and direct conditional favorite readback | Direct mutation delta, trash and restore |
+| mutations | Gateway delta and direct conditional favorite readback | Direct delta confirmation and restore tested, trash and hard deletion open |
 | retention | Offline planning and disposable protocol | Product deletion approvals and remote confirmation |
 | cleanup | Offline filters and isolated quarantine | End-to-end authorized cleanup against a real provider |
 | offline | Cache read and queue, replay export | Complete offline mutation synchronization |
@@ -67,8 +67,9 @@ subprocess, the peer's ordered host, method, path and status observations,
 and hashes of files after each invocation. The preview seals copies of both
 installed executables for digest comparison. The delivery consumer never
 executes those copies. No request bodies or signed query strings are stored.
-The direct validator grants login, challenge, restore, renewal and logout for the
-synthetic contract alone. Renewal also covers an interrupted keyring connection after remote rotation. Account
-lacks participants. A single JPEG transfer and a conditional favorite
-readback do not cover the full upload or mutation requirements. The table
-also lists surfaces outside the separately enumerated delivery keys.
+The direct validator checks synthetic login, challenge, restore, renewal,
+account, delta, mutation and restore_deleted. The logout route is still
+tested for local removal and failure handling. Remote revocation is
+excluded from credit because the permitted references do not establish
+that endpoint. Partial upload, catalog and rename coverage remains open.
+The 35 regression groups above and the delivery keys have different scopes.

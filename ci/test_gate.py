@@ -134,6 +134,16 @@ class Evidence(unittest.TestCase):
         for kind in bad:
             with self.subTest(python=kind), self.assertRaises(ValueError):
                 security.sarif(mutate(kind))
+        blocked=report()
+        blocked["runs"][0]["tool"]["driver"]["rules"][0]["properties"]["security-severity"]="7.5"
+        blocked["runs"][0]["results"][0]["message"]={"text":"DO_NOT_EXPORT"}
+        captured=[]
+        with self.assertRaises(ValueError):
+            security.sarif(blocked,captured.append)
+        self.assertEqual(captured[0]["alerts"][0][1],7.5)
+        projection=security.render({"python":dict(captured[0],sha256="0"*64)},commit)
+        self.assertNotIn(b"DO_NOT_EXPORT",projection)
+        self.assertIn(commit.encode(),projection)
         clean=security.sarif(report())
         self.assertEqual(clean["revisionSource"],"checkout")
         self.assertEqual(clean["alerts"][0][2],"warning")

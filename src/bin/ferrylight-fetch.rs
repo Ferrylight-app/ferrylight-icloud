@@ -480,7 +480,7 @@ fn existing(dir: &Directory, name: &str, expected: &Resource) -> Result<bool, Er
         None => Ok(false),
         Some(data)
             if data.len() == expected.size
-                && format!("{:x}", Sha256::digest(&data)) == expected.sha256 =>
+                && ferrylight_icloud::hex(&Sha256::digest(&data)) == expected.sha256 =>
         {
             Ok(true)
         }
@@ -547,7 +547,7 @@ fn save(root: &Directory, name: &str, bytes: &[u8]) -> Result<(), Error> {
     raw.extend_from_slice(bytes);
     let expected = Resource {
         size: raw.len(),
-        sha256: format!("{:x}", Sha256::digest(&raw)),
+        sha256: ferrylight_icloud::hex(&Sha256::digest(&raw)),
     };
     root.publish(name, &expected, &raw)
 }
@@ -867,7 +867,7 @@ fn pass(o: &Options, probes: &Probes) -> Result<(), Error> {
                     let expected = catalog.resource(id, version)?;
                     let bytes = dir.read(&name, expected.size)?.ok_or(Error::Missing)?;
                     if bytes.len() != expected.size
-                        || format!("{:x}", Sha256::digest(&bytes)) != expected.sha256
+                        || ferrylight_icloud::hex(&Sha256::digest(&bytes)) != expected.sha256
                     {
                         return Err(Error::Integrity);
                     }
@@ -876,7 +876,7 @@ fn pass(o: &Options, probes: &Probes) -> Result<(), Error> {
                         let key = format!("{name}.dated.jpg");
                         let dated = Resource {
                             size: data.len(),
-                            sha256: format!("{:x}", Sha256::digest(&data)),
+                            sha256: ferrylight_icloud::hex(&Sha256::digest(&data)),
                         };
                         client.check()?;
                         if !existing(dir, &key, &dated)? {
@@ -894,7 +894,7 @@ fn pass(o: &Options, probes: &Probes) -> Result<(), Error> {
                 let key = format!("{name}.xmp");
                 let expected = Resource {
                     size: data.len(),
-                    sha256: format!("{:x}", Sha256::digest(&data)),
+                    sha256: ferrylight_icloud::hex(&Sha256::digest(&data)),
                 };
                 if !existing(dir, &key, &expected)? {
                     dir.publish(&key, &expected, &data)?;
