@@ -38,14 +38,18 @@ connect=smtplib.SMTP._get_socket
 
 
 def relay(self,host,port,timeout):
-    if host not in ("127.0.0.1","smtp.gmail.com") or port not in (587,mail):
+    expected_host="127.0.0.1" if "--smtp-host" in sys.argv else "smtp.gmail.com"
+    expected_port=mail if "--smtp-port" in sys.argv else 587
+    if (host,port)!=(expected_host,expected_port):
         raise RuntimeError("unexpected SMTP")
     self._host="127.0.0.1"
     return connect(self,"127.0.0.1",mail,4)
 
 
 smtplib.SMTP._get_socket=relay
-socket.getfqdn=lambda *args:"localhost"
+# A dotless greeting makes smtplib try to resolve the runner host.
+# Keep the DNS prohibition in force and supply a synthetic EHLO name.
+socket.getfqdn=lambda *args:"localhost.invalid"
 if "--smtp-password" in sys.argv:
     sys.argv[sys.argv.index("--smtp-password")+1]=sys.stdin.readline().strip()
 sys.exit(cli())
