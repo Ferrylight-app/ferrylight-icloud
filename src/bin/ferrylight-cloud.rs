@@ -696,9 +696,14 @@ fn mobile(args: &[String]) -> ExitCode {
         ["contract-check",..] => failure(2,"Usage: icloud-cli contract-check --session <file> [--upload <dir with .jpg/.mp4>]"),
         ["login", path] if operand(path) => interactive(),
         ["live-check"] | ["live-check","--albums"|"--people"|"--storage"|"--relogin"] => interactive(),
-        ["live-check","--album-add",album,asset,rest @ ..]
-            if operand(album) && operand(asset) && rest.iter().all(|s|operand(s)) => interactive(),
-        ["live-check","--album-create",folder,name] if operand(folder) && operand(name) => interactive(),
+        ["live-check","--album-add"|"--album-create",_,..] => interactive(),
+        ["live-check","--write",dir] if operand(dir) && ferrylight_icloud::transfer::Directory::open(dir.as_ref()).is_ok() => interactive(),
+        ["fixtures",dir] if operand(dir) => {
+            match ferrylight_icloud::transfer::write_fixture(dir.as_ref()){
+                Ok(name)=>{println!("{name}");ExitCode::SUCCESS}
+                Err(_)=>failure(1,"Fixture publication failed"),
+            }
+        }
         _ => failure(2,&format!("{usage} (no credential arguments)"))
     }
 }

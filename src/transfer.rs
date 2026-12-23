@@ -114,3 +114,40 @@ pub use directory::Directory;
 pub fn publish(root: &Path, name: &str, expected: &Resource, data: &[u8]) -> Result<(), Error> {
     Directory::open(root)?.publish(name, expected, data)
 }
+
+/// Write a synthetic JPEG and capture epoch into an exclusive private directory.
+/// On Linux a missing single-component directory may be created in the working
+/// directory. Publication never replaces existing entries. The epoch is last.
+pub fn write_fixture(root: &Path) -> Result<String, Error> {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| Error::Invalid)?;
+    let (name, image, epoch) =
+        crate::metadata::fixture(i64::try_from(now.as_secs()).map_err(|_| Error::Invalid)?)?;
+    #[cfg(target_os = "linux")]
+    if root.to_str().is_some_and(safe) {
+        use std::os::unix::fs::DirBuilderExt;
+        match std::fs::DirBuilder::new().mode(0o700).create(root) {
+            Err(e) if e.kind() != ErrorKind::AlreadyExists => return Err(io(e)),
+            _ => (),
+        }
+    }
+    let dir = Directory::private(root)?;
+    if dir.read("capture-epoch", 64)?.is_some() {
+        return Err(Error::Conflict);
+    }
+    let put = |file: &str, bytes: &[u8]| {
+        dir.publish(
+            file,
+            &Resource {
+                size: bytes.len(),
+                sha256: format!("{:x}", Sha256::digest(bytes)),
+            },
+            bytes,
+        )
+    };
+    put(&name, &image)?;
+    put("capture-epoch", epoch.as_bytes())?;
+    Ok(name)
+}

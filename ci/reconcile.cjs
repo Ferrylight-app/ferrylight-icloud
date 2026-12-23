@@ -38,29 +38,45 @@ function main() {
         const lang = name.slice(0,-6);
         const bytes = fs.readFileSync(path.join(input,name));
         const source = JSON.parse(bytes);
-        check(source.runs.length === 1);
+        check(source.version === "2.1.0" && source.runs.length === 1);
         const run = source.runs[0];
+        check(run.tool.driver.name === "CodeQL" && run.invocations.length > 0);
+        for (const inv of run.invocations) {
+            check(inv.executionSuccessful === true);
+            check((inv.toolExecutionNotifications ?? []).every(n=>n.level !== "error"));
+        }
+        const refs = (run.versionControlProvenance ?? []).filter(x=>Object.hasOwn(x,"revisionId"));
+        check(refs.every(x=>x.revisionId === rev));
+        const revisionSource = refs.length ? "sarif" : "checkout";
         const safe = runs.find(row=>row.properties.language === lang);
         check(hash(bytes) === safe.properties.inputSarifSha256 && hash(bytes) === code[lang].sha256);
-        check(safe.versionControlProvenance[0].revisionId === rev);
+        check(safe.versionControlProvenance.length === 1 && safe.versionControlProvenance[0].revisionId === rev);
+        check(safe.properties.revisionSource === revisionSource && code[lang].revisionSource === revisionSource);
         const all = [run.tool.driver,...(run.tool.extensions ?? [])].flatMap(t=>t.rules ?? []);
         const defs = new Map(all.map(r=>[r.id,r]));
         check(all.length === defs.size && defs.size === code[lang].rules);
         const original = run.results.map(hit=>{
-            const props = defs.get(hit.ruleId).properties ?? {};
+            const rule = defs.get(hit.ruleId);
+            const props = rule.properties ?? {};
+            const level = Object.hasOwn(hit,"level") ? hit.level :
+                (Object.hasOwn(rule.defaultConfiguration ?? {},"level") ? rule.defaultConfiguration.level : "warning");
+            check(["note","warning","none"].includes(level));
+            check(!(props.tags ?? []).includes("security") || Object.hasOwn(props,"security-severity"));
+            check(hit.locations.length > 0);
             const score = Number(props["security-severity"] ?? 0);
             check(Number.isFinite(score) && score >= 0 && score < 7);
-            return [hit.ruleId,score,hit.locations.map(loc=>fileLocation(run,loc,rev))];
+            return [hit.ruleId,score,level,hit.locations.map(loc=>fileLocation(run,loc,rev))];
         });
-        const projected = safe.results.map(hit=>[hit.ruleId,Number(hit.properties["security-severity"]),
+        const projected = safe.results.map(hit=>[hit.ruleId,Number(hit.properties["security-severity"]),hit.level,
             hit.locations.map(loc=>[loc.physicalLocation.artifactLocation.uri,
                                     loc.physicalLocation.region.startLine,loc.properties.fileSha256])]);
         const normalize = rows => rows.map(row=>JSON.stringify(row)).sort();
         check(original.length === code[lang].findings);
         check(JSON.stringify(normalize(original)) === JSON.stringify(normalize(projected)));
+        check(JSON.stringify(normalize(original)) === JSON.stringify(normalize(code[lang].alerts)));
         const entries = normalize(original).map(hash);
-        counts[lang] = {source:hash(bytes),rules:defs.size,total:run.results.length,
-                        locations:original.reduce((n,r)=>n+r[2].length,0),entries};
+        counts[lang] = {source:hash(bytes),revisionSource,rules:defs.size,total:run.results.length,
+                        locations:original.reduce((n,r)=>n+r[3].length,0),entries};
     }
     fs.writeFileSync(path.join(dest,"reconciliation.json"),JSON.stringify({revision:rev,counts}));
 }

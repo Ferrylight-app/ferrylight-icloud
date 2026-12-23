@@ -61,11 +61,11 @@ def projection(code, commit):
     runs = []
     for lang, row in sorted(code.items()):
         results = []
-        for rule, severity, positions in row["alerts"]:
+        for rule, severity, level, positions in row["alerts"]:
             locations = [dict(physicalLocation=dict(artifactLocation=dict(uri=path),
                          region=dict(startLine=line)), properties=dict(fileSha256=digest))
                          for path, line, digest in positions]
-            results.append(dict(ruleId=rule, message=dict(text="Security review"),
+            results.append(dict(ruleId=rule, level=level, message=dict(text="Security review"),
                                 properties={"security-severity": str(severity)}, locations=locations))
         runs.append(dict(tool=dict(driver=dict(name="CodeQL")),
                          versionControlProvenance=[dict(revisionId=commit,
@@ -78,10 +78,10 @@ def projection(code, commit):
 def reconciliation(code, commit):
     counts = {}
     for lang, row in code.items():
-        normalized = sorted(json.dumps([rule,int(score) if score == int(score) else score,positions],
-                                       separators=(",",":")) for rule,score,positions in row["alerts"])
-        counts[lang] = dict(source=row["sha256"], rules=row["rules"], total=row["findings"],
-                            locations=sum(len(a[2]) for a in row["alerts"]),
+        normalized = sorted(json.dumps([rule,int(score) if score == int(score) else score,level,positions],
+                                       separators=(",",":")) for rule,score,level,positions in row["alerts"])
+        counts[lang] = dict(source=row["sha256"], revisionSource=row["revisionSource"], rules=row["rules"], total=row["findings"],
+                            locations=sum(len(a[3]) for a in row["alerts"]),
                             entries=[hashlib.sha256(entry.encode()).hexdigest() for entry in normalized])
     return dict(revision=commit, counts=counts)
 
@@ -90,7 +90,7 @@ def check_projection(root, data, commit):
     require(commit == head())
     for row in data["code"].values():
         require(row["revisionSource"] in ("checkout", "sarif"))
-        for _, _, positions in row["alerts"]:
+        for _, _, _, positions in row["alerts"]:
             for path, line, digest in positions:
                 loc = dict(physicalLocation=dict(artifactLocation=dict(uri=path), region=dict(startLine=line)))
                 require(location({}, loc, commit) == [path, line, digest])
@@ -128,13 +128,14 @@ def sarif(report):
         rule = rules[hit["ruleId"]]
         props = rule.get("properties", {})
         score = float(props.get("security-severity", 0))
+        level = hit.get("level", rule.get("defaultConfiguration", {}).get("level", "warning"))
+        require(level in ("none","note","warning"))
         if re.fullmatch(r"[a-zA-Z0-9._/-]+", hit["ruleId"]):
             positions = [location(run, loc, commit) for loc in hit.get("locations", [])]
             require(positions)
-            print("rule", hit["ruleId"], score, positions)
-            alerts.append([hit["ruleId"], score, positions])
+            print("rule", hit["ruleId"], score, level, positions)
+            alerts.append([hit["ruleId"], score, level, positions])
         blocked |= not (math.isfinite(score) and 0 <= score < 7)
-        blocked |= hit.get("level", rule.get("defaultConfiguration", {}).get("level")) == "error"
         blocked |= "security" in props.get("tags", []) and "security-severity" not in props
     require(not blocked)
     require(len(alerts) == len(run["results"]))
@@ -162,8 +163,9 @@ def collect(root, jvm=False):
 
 def audit_alerts(row):
     require(len(row["alerts"]) == row["findings"])
-    for rule, severity, positions in row["alerts"]:
+    for rule, severity, level, positions in row["alerts"]:
         require(re.fullmatch(r"[a-zA-Z0-9._/-]+", rule))
+        require(level in ("none","note","warning"))
         require(type(severity) in (float, int) and 0 <= severity < 7)
         require(positions)
         for path, line, digest in positions:

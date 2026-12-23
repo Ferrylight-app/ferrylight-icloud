@@ -17,7 +17,7 @@ def statement(who, roots):
         return json.loads((roots[job]/name).read_bytes())
     main = read("security", "security.json")
     jvm = read("jvm-scan", "jvm.json")
-    code = {name: {key: counts[key] for key in ("rules", "findings", "alerts")}
+    code = {name: {key: counts[key] for key in ("rules", "findings", "alerts", "revisionSource")}
             for name, counts in {**main["code"], **jvm["code"]}.items()}
     package = read("preview", "report.json")["files"]["ferrylight-icloud-0.1.0.crate"]
     return dict(repository=who["repository"], revision=who["sha"], crate=package,

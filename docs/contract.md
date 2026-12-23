@@ -213,7 +213,7 @@ copy. Chromium separately tests JavaScript fetch, Cache Storage, offline denial 
 ### Independent security review
 
 Both scanner artifacts include a reduced SARIF 2.1.0 report, `review.sarif`.
-It preserves rule IDs, severity, repository paths, first lines and hashes of tracked
+It preserves rule IDs, effective SARIF level (result, rule default, then warning), numeric security severity, repository paths, first lines and hashes of tracked
 files. The producer compares their bytes with the Git tree. The release job repeats
 this check and rebuilds the report. The SHA-256 of each original SARIF input is
 included. No source excerpts, messages, credentials, invocation arguments or absolute
@@ -231,6 +231,8 @@ printed review body in a GitHub approval. Re-run the workflow after review.
 The job uses the public reviews API with no credentials. Unavailable, ambiguous,
 dismissed, stale or missing approval leaves security blocked. This mechanism only
 applies to same-repository PRs. A main-branch build cannot inherit an approval.
+Both implementations reject error levels, failed invocations and conflicting original revision IDs.
+The reconciliation includes revisionSource and hashes the effective level separately from the numeric score.
 Automated checks remain mandatory. No review overrides scanner failures.
 
 Before discarding raw SARIF, [a separate Node verifier](../ci/reconcile.cjs)

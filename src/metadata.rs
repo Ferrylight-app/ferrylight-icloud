@@ -241,3 +241,43 @@ pub(crate) fn sidecar(fields: &Value, format: &str) -> Result<Vec<u8>, Error> {
     text.push_str("</rdf:Description></rdf:RDF></x:xmpmeta>");
     Ok(text.into_bytes())
 }
+
+/// Build an original grayscale baseline JPEG. Each 8×8 block has zero DC
+/// difference and no AC coefficients, encoded by one bit each.
+pub(crate) fn fixture(now: i64) -> Result<(String, Vec<u8>, String), Error> {
+    let capture = now.checked_sub(86400).ok_or(Error::Invalid)?;
+    let timestamp = |epoch: i64, offset: i64| -> Result<LocalTime, Error> {
+        let ms = epoch.checked_mul(1000).ok_or(Error::Invalid)?;
+        local_time(&extract(
+            &json!({"assetDate":{"value":ms},"timeZoneOffset":{"value":offset}}),
+        )?)?
+        .ok_or(Error::Invalid)
+    };
+    let date = timestamp(now, 0)?;
+    let name = format!(
+        "ferrylight-live-{}-{}.jpg",
+        date.calendar.replace('-', ""),
+        date.clock.replace(':', "")
+    );
+    let mut image = vec![255, 216];
+    let mut segment = |marker: u8, payload: &[u8]| {
+        image.extend([255, marker]);
+        image.extend(((payload.len() + 2) as u16).to_be_bytes());
+        image.extend(payload);
+    };
+    segment(225, &exif(timestamp(capture, 5 * 3600)?));
+    let mut quant = [1; 65];
+    quant[0] = 0;
+    segment(219, &quant);
+    segment(192, &[8, 0, 240, 1, 64, 1, 1, 17, 0]);
+    for id in [0, 16] {
+        let mut huffman = [0; 18];
+        huffman[0] = id;
+        huffman[1] = 1;
+        segment(196, &huffman);
+    }
+    segment(218, &[1, 1, 0, 0, 63, 0]);
+    image.extend([0; 40 * 30 * 2 / 8]);
+    image.extend([255, 217]);
+    Ok((name, image, format!("{capture}\n")))
+}

@@ -309,3 +309,18 @@ private .ferrylight-orphans-* directory. Changed files stay in place.
 A crash can leave a partial batch. Inspect previous batches and repeat the
 preview to account for completed moves. Restoring is manual. This adapter does
 not traverse subfolders, purge quarantines or synchronize with a remote service.
+
+### Mobile fixture boundary
+
+On Linux, `ferrylight-cloud --mobile fixtures sample` creates a private directory
+in the current working directory or accepts an existing private directory. It
+prints the generated basename after publishing a synthetic 320×240 gray JPEG
+and a capture-epoch file. The filename uses current UTC and the EXIF capture
+time is one day earlier at offset +05:00. No GPS coordinates are embedded.
+An existing epoch or filename blocks replacement. An interrupted write may
+leave a JPEG without the final epoch marker. Inspect that directory and retry
+in a fresh one. The two outputs are published individually.
+
+Other `--mobile` commands provide noninteractive diagnostics. The mode cannot
+import mobile sessions, log in or change remote assets. Help documents the
+actual subset. Use a disposable working directory for tests.

@@ -86,6 +86,71 @@ class Evidence(unittest.TestCase):
         with self.assertRaises(ValueError):
             gate.decode(b'{"sha":1,"sha":2}')
 
+    def test_security_level_and_provenance(self):
+        import security
+        commit = security.head()
+        location = dict(physicalLocation=dict(artifactLocation=dict(uri="tests/webview/SessionProbe.java"),
+                                              region=dict(startLine=34)))
+        def report():
+            rule = dict(id="r",properties={"security-severity":"5.9"})
+            return dict(version="2.1.0",runs=[dict(tool=dict(driver=dict(name="CodeQL",rules=[rule])),
+                invocations=[dict(executionSuccessful=True)],results=[dict(ruleId="r", locations=[location])])])
+        def mutate(kind):
+            doc=report()
+            run=doc["runs"][0]
+            if kind=="revision":
+                run["versionControlProvenance"]=[dict(revisionId=commit),dict(revisionId="b"*40)]
+            if kind=="level":
+                run["results"][0]["level"]="error"
+            if kind=="default":
+                run["tool"]["driver"]["rules"][0]["defaultConfiguration"]=dict(level="error")
+            if kind=="diagnostic":
+                run["invocations"][0]["toolExecutionNotifications"]=[dict(level="error")]
+            if kind=="failed":
+                run["invocations"][0]["executionSuccessful"]=False
+            return doc
+        bad=("revision","level","default","diagnostic","failed")
+        for kind in bad:
+            with self.subTest(python=kind), self.assertRaises(ValueError):
+                security.sarif(mutate(kind))
+        clean=security.sarif(report())
+        self.assertEqual(clean["revisionSource"],"checkout")
+        self.assertEqual(clean["alerts"][0][2],"warning")
+        with tempfile.TemporaryDirectory() as work:
+            root=Path(work)
+            source=root/"original"
+            source.mkdir()
+            output=root/"jvm.json"
+            def node(doc,row):
+                # Bind to the altered input bytes, even when Python rejected the source.
+                raw=gate.encode(doc)
+                (source/"java.sarif").write_bytes(raw)
+                code=dict(java=dict(row,sha256=gate.digest(raw)))
+                (root/"review.sarif").write_bytes(security.render(code,commit))
+                output.write_bytes(gate.encode(dict(code=code)))
+                return subprocess.run(["node","ci/reconcile.cjs",source,output],capture_output=True,
+                                      env={**os.environ,"EXPECTED_SHA":commit}).returncode
+            self.assertEqual(node(report(),clean),0)
+            proof=gate.decode((root/"reconciliation.json").read_bytes())["counts"]["java"]
+            self.assertEqual(proof["revisionSource"],"checkout")
+            for kind in bad:
+                row=copy.deepcopy(clean)
+                if kind=="revision":
+                    row["revisionSource"]="sarif"
+                if kind in ("level","default"):
+                    row["alerts"][0][2]="error"
+                with self.subTest(node=kind):
+                    self.assertNotEqual(node(mutate(kind),row),0)
+            self.assertNotEqual(node(report(),dict(clean,revisionSource="sarif")),0)
+            note=report()
+            note["runs"][0]["results"][0]["level"]="note"
+            self.assertNotEqual(node(note,clean),0)
+            note_row=security.sarif(note)
+            self.assertEqual(node(note,note_row),0)
+            other=gate.decode((root/"reconciliation.json").read_bytes())["counts"]["java"]
+            self.assertNotEqual(proof["entries"],other["entries"])
+            self.assertEqual(note_row["alerts"][0][1:3],[5.9,"note"])
+
     def test_security_scans(self):
         import security
         run = dict(tool=dict(driver=dict(name="CodeQL",rules=[dict(id="r",properties={"security-severity":"7.0"})])),

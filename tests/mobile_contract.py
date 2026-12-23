@@ -27,8 +27,48 @@ def shape(result):
     return code,bool(out),bool(err)
 
 
+def fixture(binary):
+    import re
+    from datetime import datetime,timezone
+    import time
+    with tempfile.TemporaryDirectory() as work:
+        root=Path(work)
+        def invoke(*args):
+            return subprocess.run([str(Path(binary).resolve(strict=True)),"--mobile",*args],
+                                  cwd=root,stdin=subprocess.DEVNULL,capture_output=True,timeout=10)
+        before=int(time.time())
+        p=invoke("fixtures","sample")
+        assert p.returncode==0 and not p.stderr
+        assert re.fullmatch(rb"ferrylight-live-[0-9]{8}-[0-9]{6}\.jpg\n",p.stdout)
+        name=p.stdout.decode().strip()
+        created=int(datetime.strptime(name,"ferrylight-live-%Y%m%d-%H%M%S.jpg").replace(tzinfo=timezone.utc).timestamp())
+        assert before<=created<=int(time.time())
+        dest=root/"sample"
+        epoch=dest/"capture-epoch"
+        assert epoch.read_bytes()==f"{created-86400}\n".encode()
+        image=(dest/name).read_bytes()
+        assert image.startswith(b"\xff\xd8\xff\xe1") and image.endswith(b"\xff\xd9")
+        assert b"Exif\0\0" in image and b"+05:00\0" in image
+        assert b"\xff\xc0\0\x0b\x08\x00\xf0\x01\x40" in image
+        assert datetime.fromtimestamp(created-86400+18000,timezone.utc).strftime("%Y:%m:%d %H:%M:%S").encode() in image
+        (root/"alias").symlink_to(dest)
+        for arg in ("sample","alias","../untrusted/missing"):
+            p=invoke("fixtures",arg)
+            assert p.returncode==1 and not p.stdout and arg.encode() not in p.stderr
+        assert (dest/name).read_bytes()==image and epoch.read_bytes()==f"{created-86400}\n".encode()
+        assert len(list(dest.iterdir()))==2
+        for args in (["--write","sample"],["--album-create","folder","title","since"],
+                     ["--album-add","album","one","two"],["--album-add","album"]):
+            p=invoke("live-check",*args)
+            assert p.returncode==2 and not p.stdout and p.stderr.startswith(b"An interactive terminal")
+        assert invoke("live-check","--write","missing").stderr.startswith(b"Usage:")
+        assert not (root/"missing").exists()
+        print("PASS offline JPEG fixture, epoch, isolated album commands and no-clobber publication")
+
+
 if __name__=="__main__":
     assert len(sys.argv) in (2,3)
+    fixture(sys.argv[1])
     exact=0
     for args in CASES:
         result=run(sys.argv[1],["--mobile",*args])
