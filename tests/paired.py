@@ -2,26 +2,29 @@
 import hashlib
 import json
 import math
+import os
 import platform
 import statistics
 import subprocess
 import sys
 from pathlib import Path
-from performance import EXPECTED, TEMPLATE, METRICS, fixture
+from performance import TEMPLATE, METRICS, fixture
+
+EXPECTED = "61668189457107ce6797424bbc7cbcd6c90eaf33f9f514966643714bffcc6830"
 
 PAIRS = 6
 ROUNDS = ("control", "candidate", "repeat")
 
 
 def measure(executable):
-    result = json.loads(subprocess.check_output([executable], timeout=120))
+    result = json.loads(subprocess.check_output([executable, "--paired"], timeout=120))
     if result["digest"] != EXPECTED:
         raise ValueError("projection mismatch")
     raw = result["samples"]
-    if len(raw) != 1000 or not all(isinstance(x, int) and x > 0 for x in raw):
+    if len(raw) != 5000 or not all(isinstance(x, int) and x > 0 for x in raw):
         raise ValueError("missing timings")
     ordered = sorted(raw)
-    computed = [ordered[499], ordered[949], ordered[989], 1e12/sum(raw)]
+    computed = [ordered[2499], ordered[4749], ordered[4949], 5e12/sum(raw)]
     if not all(math.isclose(x, y) for x, y in zip(result["metrics"], computed, strict=False)):
         raise ValueError("metric mismatch")
     if len(result["metrics"]) != 5 or not result["metrics"][4] > 0:
@@ -67,11 +70,15 @@ def assess(summary):
 
 
 def run(base, candidate, output):
+    cpu = max(os.sched_getaffinity(0))
+    os.sched_setaffinity(0, {cpu})
+    if os.sched_getaffinity(0) != {cpu}:
+        raise RuntimeError("CPU affinity unavailable")
     fixture()
     report = dict(template=TEMPLATE, expected=EXPECTED, arch=platform.machine(),
                   rust=subprocess.check_output(["rustc", "-V"], text=True).strip(),
                   binaries=[hashlib.sha256(Path(p).read_bytes()).hexdigest() for p in (base, candidate)],
-                  warmup=100, samples=1000, rounds={key: [] for key in ROUNDS})
+                  cpu=cpu, warmup=500, samples=5000, rounds={key: [] for key in ROUNDS})
     for i in range(PAIRS):
         for j in range(len(ROUNDS)):
             key = ROUNDS[(i+j) % len(ROUNDS)]

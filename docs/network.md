@@ -119,7 +119,8 @@ python3 tests/performance.py > target/baseline.json
 
 The upstream comparison is diagnostic. Use `bash ci/paired.sh` from a checkout containing baseline
 781d0d9e6de5c9c14fc67b740839247524f35e2a for regression checks. It builds baseline and candidate with the same
-driver and opt-level=s. Each process warms up on 100 pages and measures 1000 pages of 128 assets.
+driver and opt-level=s. All processes inherit one fixed CPU from the allowed set. Each process warms up
+on 500 pages and measures 5000 pages of 128 assets. The report retains every observation and context switch counts.
 The full ordered JSON output digest must match the pinned expectation. Digest computation is outside timing.
 The script interleaves six A/A pairs and two batches of six A/B pairs, reversing process order every pair.
 target/paired.json includes raw ns samples, process order, executable hashes and p50/p95/p99, pages per second
