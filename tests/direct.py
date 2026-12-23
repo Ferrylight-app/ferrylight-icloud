@@ -8,6 +8,9 @@ import os
 from pathlib import Path
 import secrets
 import ssl
+import pty
+import select
+import termios
 import subprocess
 import sys
 import tempfile
@@ -41,6 +44,34 @@ tokens=[rnd() for _ in range(9)]
 def revision():
     return sum(row[0] in flag_cases for row in writes)
 flag_cases=set()
+folder,memory,person_label,album_cursor=rnd(),rnd(),rnd(),rnd()
+memory_asset=str(uuid.uuid4())
+memory_person=str(uuid.uuid4())
+encode=lambda s:base64.b64encode(s.encode()).decode()
+big_size=(1<<31)+65537
+started=threading.Event()
+release=threading.Event()
+streamed=[]
+def file_sha(path):
+    with path.open("rb") as file:
+        h=hashlib.sha256()
+        while chunk:=file.read(262144):
+            h.update(chunk)
+        return h.hexdigest()
+created=rnd()
+relation=record+"-IN-"+created
+links={}
+edits=[]
+pet,pet_face,unassigned=rnd(),rnd(),rnd()
+changed_cursor=rnd()
+collections=[]
+smart_types={"ALL":"CPLAssetAndMasterByAssetDateWithoutHiddenOrDeleted","HIDDEN":"CPLAssetAndMasterHiddenByAssetDate",
+             "DELETED":"CPLAssetAndMasterDeletedByExpungedDate","BURST":"CPLBurstStackAssetAndMasterByAssetDate"}
+def witness(kind,expected,actual):
+    def seal(data):
+        return sha(json.dumps([case,kind,data],sort_keys=True,separators=(",",":")).encode())
+    collections.append([case,kind,seal(expected),seal(actual)])
+    assert expected==actual,kind
 observed=[]
 sensitive=set()
 vectors=[]
@@ -95,6 +126,27 @@ class Peer(BaseHTTPRequestHandler):
         global token, cookie, trust, flow, verifier, trusted, favorite, restored
         host = self.headers["Host"]
         path = self.path.split("?")[0]
+        if host==cdn and self.command=="POST" and mode in ("abort","big"):
+            assert self.path=="/upload?sig="+flow and not self.headers.get("Cookie") and not self.headers.get("Authorization")
+            amount=int(self.headers["Content-Length"])
+            if mode=="abort":
+                assert amount==len(jpeg) and self.rfile.read(32768)==jpeg[:32768]
+                events.append([case,"POST",cdn,path,None])
+                started.set()
+                assert release.wait(20)
+                self.close_connection=True
+                return
+            assert amount==big_size
+            left=amount
+            h=hashlib.sha256()
+            while left:
+                chunk=self.rfile.read(min(262144,left))
+                assert chunk
+                h.update(chunk)
+                left-=len(chunk)
+            streamed.append([case,amount,h.hexdigest()])
+            assert h.hexdigest()==big_hash
+            return self.send(200,{"singleFile":dict(size=amount,receipt=flow,fileChecksum=h.hexdigest())})
         if host==cdn and self.command=="POST" and mode=="interrupted-upload" and not interrupted:
             assert self.path=="/upload?sig="+flow and not self.headers.get("Cookie")
             assert int(self.headers["Content-Length"])==len(jpeg)
@@ -162,6 +214,15 @@ class Peer(BaseHTTPRequestHandler):
                 assert self.path=="/upload?sig="+flow and body==jpeg
                 received.append(sha(body))
                 return self.send(200, {"singleFile":dict(size=len(body),receipt=flow,fileChecksum=received[-1])})
+            if path=="/readback":
+                assert self.path=="/readback?sig="+flow
+                return self.send(200,jpeg[::-1] if mode=="bad-original" else jpeg)
+            if path=="/companion":
+                assert self.path=="/companion?sig="+flow
+                return self.send(200,video)
+            if path=="/face":
+                assert self.path=="/face?sig="+flow
+                return self.send(403 if mode=="face-expired" else 200,payload)
             if path=="/video":
                 assert self.path=="/video?sig="+flow
                 if mode=="cut":
@@ -185,14 +246,16 @@ class Peer(BaseHTTPRequestHandler):
         if host==photos:
             assert good and self.path.endswith("?dsid="+owner) and data["zoneName"]=="PrimarySync"
             if path.endswith("/createUploadUrl"):
-                assert data["assets"]=={new:len(jpeg)}
+                assert data["assets"]=={new:big_size if mode=="big" else len(jpeg)}
+                if mode=="private-slot":
+                    return self.send(200,{"uploadUrls":{new:"https://192.168.1.1/upload?sig="+flow}})
                 if mode=="quota-full":
                     return self.send(403)
                 return self.send(200,{"uploadUrls":{new:"https://"+cdn+"/upload?sig="+flow}})
             assert path.endswith("/putAsset") and data["importGroup"]==new and not committed
             file, = data["files"]
             assert file["fileName"]==source_name and file["singleFileUploadRequest"]["receipt"]==flow
-            committed.update({master:entry(master,"CPLMaster",resOriginalRes={"size":len(jpeg)}),
+            committed.update({master:entry(master,"CPLMaster",resOriginalRes={"size":big_size if mode=="big" else len(jpeg),"downloadURL":"https://"+cdn+"/readback?sig="+flow}),
                               asset:entry(asset,"CPLAsset",masterRef={"recordName":master})})
             if mode=="lost-commit":
                 self.close_connection=True
@@ -208,17 +271,66 @@ class Peer(BaseHTTPRequestHandler):
                 participants=[dict(userIdentity=dict(userRecordName=k)) for k in (rnd(),rnd())]
                 return self.send(200,dict(records=[dict(zoneID=data["zoneID"],recordName="cloudkit.zoneshare",
                                                         participants=participants if mode!="no-identity" else [])]))
+            if mode=="album-write":
+                assert data["zoneID"]==scope
+                if path.endswith("/lookup"):
+                    lookup={folder:entry(folder,"CPLAlbum",albumType=3),record:entry(record,"CPLAsset"),**links}
+                    return self.send(200,dict(records=[lookup.get(r["recordName"],dict(recordName=r["recordName"],serverErrorCode="NOT_FOUND")) for r in data["records"]]))
+                if path.endswith("/query"):
+                    assert data["query"]["recordType"]=="CPLContainerRelationLiveByPosition"
+                    assert next(x for x in data["query"]["filterBy"] if x["fieldName"]=="parentId")["fieldValue"]["value"]==created
+                    return self.send(200,dict(records=[entry(rnd(),"CPLContainerRelation",containerId=created,position=100)]))
+                assert path.endswith("/modify") and data["atomic"]
+                op,=data["operations"]
+                assert op["operationType"]=="create"
+                item=op["record"]
+                fields={key:f["value"] for key,f in item["fields"].items()}
+                if item["recordType"]=="CPLAlbum":
+                    assert fields["albumType"]==0 and fields["parentId"]==folder and fields["albumNameEnc"]==encode(label)
+                    assert "recordName" not in item
+                    name=created
+                else:
+                    assert item["recordType"]=="CPLContainerRelation" and item["recordName"]==relation
+                    assert fields==dict(itemId=record,containerId=created,position=1124)
+                    name=relation
+                assert name not in links
+                links[name]=entry(name,item["recordType"],**fields)
+                edits.append([case,item["recordType"]])
+                return self.send(200,dict(records=[links[name]]))
+            if path.endswith("/records/query"):
+                assert data["zoneID"]==scope and data["resultsLimit"]==200
+                filters={f["fieldName"]:f["fieldValue"]["value"] for f in data["query"]["filterBy"]}
+                assert filters["direction"]=="ASCENDING" and filters["startRank"] in (0,2)
+                if mode.startswith("smart-"):
+                    kind=mode[6:]
+                    assert data["query"]["recordType"]==smart_types.get(kind,"CPLAssetAndMasterInSmartAlbumByAssetDate")
+                    assert filters.get("smartAlbum")== (None if kind in smart_types else kind)
+                rows=[entry(record,"CPLAsset",masterRef=dict(recordName=master)),entry(master,"CPLMaster"),
+                      entry(subject,"CPLAsset",masterRef=dict(recordName=master))]
+                return self.send(200,dict(records=rows if not filters["startRank"] or mode=="rank-loop" else []))
             if path.endswith("/changes/zone"):
                 req,=data["zones"]
                 assert req["zoneID"]==scope and req["reverse"] is False
                 cursor=req.get("syncToken")
                 if "CPLPerson" in req["desiredRecordTypes"]:
                     assert "position" in req["desiredKeys"]
-                    if mode=="cycle":
+                    assert "CPLMemory" in req["desiredRecordTypes"]
+                    if mode=="album-expired" and cursor==changed_cursor:
+                        return self.send(200,dict(zones=[dict(zoneID=scope,serverErrorCode="CHANGE_TOKEN_EXPIRED")]))
+                    if mode=="catalog-changes":
+                        assert cursor==album_cursor
+                        return self.send(200,{"zones":[dict(zoneID=scope,records=[dict(recordName=face,deleted=True)],
+                            syncToken=changed_cursor,moreComing=False)]})
+                    if mode=="orphan":
+                        rows=[entry(album,"CPLAlbum",albumType=0,parentId=rnd())]
+                    elif mode=="cycle":
                         rows=[entry(merged,"CPLPerson",mergeTargetRef=dict(recordName=merged)),
                               entry(face,"CPLFaceCrop",personRef=dict(recordName=merged))]
                     elif cursor==next_page:
-                        rows=[entry(merged,"CPLPerson",mergeTargetRef=dict(recordName=person)),
+                        rows=[entry(folder,"CPLAlbum",albumType=3,position=10),
+                              entry(memory,"CPLMemory",title=encode("Lake"),createDate=1234,isFavorite=1,
+                                assetList=encode(memory_asset+" "+memory_asset),graphData=encode(memory_person)),
+                              entry(merged,"CPLPerson",mergeTargetRef=dict(recordName=person)),
                               entry(extra,"CPLFaceCrop",personRef=dict(recordName=merged)),
                               dict(recordName=retired,deleted=True),
                               entry(rnd(),"CPLContainerRelation",containerId=album,itemId=subject,position=-2),
@@ -226,12 +338,15 @@ class Peer(BaseHTTPRequestHandler):
                     else:
                         assert cursor is None
                         rows=[entry(retired,"CPLFaceCrop",personRef=dict(recordName=person)),
-                          entry(album,"CPLAlbum",albumType=0),
+                          entry(album,"CPLAlbum",albumType=0,parentId=folder,albumNameEnc=encode("Blue")),
                           entry(rnd(),"CPLContainerRelation",containerId=album,itemId=record),
-                          entry(person,"CPLPerson",isDeleted=0),
+                          entry(person,"CPLPerson",isDeleted=0,personFullNameEnc=encode(person_label),manualSortOrder=9),
+                          entry(pet,"CPLPerson",displayName=encode("Paws"),manualSortOrder=17),
+                          entry(pet_face,"CPLFaceCrop",personRef=dict(recordName=pet)),
+                          entry(unassigned,"CPLFaceCrop"),
                           entry(face,"CPLFaceCrop",personRef={"recordName":person})]
                         return self.send(200,{"zones":[dict(zoneID=scope,records=rows,syncToken=next_page,moreComing=True)]})
-                    return self.send(200,{"zones":[dict(zoneID=scope,records=rows,syncToken=rnd(),moreComing=False)]})
+                    return self.send(200,{"zones":[dict(zoneID=scope,records=rows,syncToken=album_cursor,moreComing=False)]})
                 assert req["desiredRecordTypes"]==["CPLAsset"]
                 observed.append([case,sha(cursor.encode()) if cursor else None])
                 if mode=="reset" and cursor:
@@ -262,6 +377,12 @@ class Peer(BaseHTTPRequestHandler):
                     rows=[]
                 return self.send(200,{"zones":[dict(zoneID=scope,records=rows,syncToken=tokens[next_id],moreComing=next_id==1)]})
             assert data["zoneID"] == scope
+            if mode.startswith("face-"):
+                assert data["records"]==[dict(recordName=face)]
+                hostpart="127.0.0.1" if mode=="face-private" else cdn
+                row=entry(face,"CPLFaceCrop",personRef=dict(recordName=person),
+                          resFaceCropRes=dict(downloadURL="https://"+hostpart+"/face?sig="+flow))
+                return self.send(200,dict(records=[row]))
             if mode.startswith("copy-"):
                 assert path.endswith("/lookup") and [r["recordName"] for r in data["records"]]==[subject,record]
                 photo=entry(subject,"CPLAsset",masterRef=dict(recordName=record),isHidden=0,isDeleted=0,isExpunged=0,assetDate=123456789)
@@ -286,8 +407,15 @@ class Peer(BaseHTTPRequestHandler):
                 row=entry(album,"CPLAlbum",albumType=0,albumNameEnc=base64.b64encode(album_state["name"].encode()).decode())
                 row["recordChangeTag"]=album_state["tag"]
                 return self.send(200,dict(records=[row]))
-            if mode in ("upload","interrupted-upload","duplicate","broken-link"):
+            if mode in ("big","upload","interrupted-upload","duplicate","broken-link","bad-original","reconcile","moved","pair"):
                 assert path.endswith("/lookup") and [r["recordName"] for r in data["records"]]==[master,asset]
+                if mode=="moved" and events[-1][3]=="/readback":
+                    changed=dict(committed[master],recordChangeTag=rnd())
+                    return self.send(200,{"records":[changed,committed[asset]]})
+                if mode=="pair":
+                    paired=json.loads(json.dumps(committed[master]))
+                    paired["fields"]["resOriginalVidComplRes"]=dict(value=dict(size=len(video),downloadURL="https://"+cdn+"/companion?sig="+flow))
+                    return self.send(200,{"records":[paired,committed[asset]]})
                 if mode=="broken-link":
                     return self.send(200,{"records":[committed[master],entry(asset,"CPLAsset",masterRef={"recordName":rnd()})]})
                 return self.send(200,{"records":list(committed.values())})
@@ -390,6 +518,10 @@ class Peer(BaseHTTPRequestHandler):
                 return self.send(200,dict(success=True))
             if path.endswith("/storageUsageInfo"):
                 assert not body and self.path.endswith("?dsid="+owner)
+                if mode=="no-room":
+                    return self.send(200,dict(storageUsageInfo=dict(totalStorageInBytes=used,usedStorageInBytes=used)))
+                if mode in ("upload","interrupted-upload","duplicate","quota-full","lost-commit","big","abort","private-slot"):
+                    return self.send(200,dict(storageUsageInfo=dict(totalStorageInBytes=1<<34,usedStorageInBytes=used)))
                 if mode=="invalid-quota":
                     return self.send(200,{"storageUsageInfo":{"usedStorageInBytes":used},"familyStorageUsageInfo":{"familyMembers":[{"fullName":user,"usageInBytes":used}]}})
                 return self.send(200, {"storageUsageInfo":{"totalStorageInBytes":10000,"usedStorageInBytes":used},"familyStorageUsageInfo":{"familyMembers":[{"fullName":user,"usageInBytes":used}]}})
@@ -471,6 +603,31 @@ with tempfile.TemporaryDirectory() as tmp:
         elif mode == "lost-store":
             alias.symlink_to(bus.split(",",1)[0].split("=",1)[1])
             env["DBUS_SESSION_BUS_ADDRESS"] = "unix:path="+str(alias)
+        command=[exe,"direct","--local-ca",ca,"--port",str(server.server_port),account,*args]
+        if name.startswith("mobile-"):
+            command=[exe,"--mobile","--local-ca",ca,"--port",str(server.server_port),*args,"--profile",account]
+        if name=="mobile-unconfirmed":
+            p=subprocess.run(command,env=env,cwd=root,stdin=subprocess.DEVNULL,capture_output=True,timeout=10)
+            assert p.returncode==2 and not p.stdout and p.stderr.startswith(b"Usage:") and not errors
+            confidential(p.stderr)
+            cases.append([case,name,p.returncode,None,None,None])
+            files.append([case, sorted(file_sha(x) for x in root.iterdir() if x not in (ca,key))])
+            return
+        if name=="cancel-stream":
+            with subprocess.Popen([exe,"direct","--local-ca",ca,"--port",str(server.server_port),account,*args],
+                    env=env,cwd=root,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE) as p:
+                try:
+                    assert started.wait(20)
+                    p.terminate()
+                    assert p.communicate(timeout=10)==(b"",b"") and p.returncode==-15
+                finally:
+                    release.set()
+                    if p.poll() is None:
+                        p.kill()
+            assert not committed and not received
+            cases.append([case,name,p.returncode,None,None,None])
+            files.append([case, sorted(file_sha(x) for x in root.iterdir() if x not in (ca,key))])
+            return
         if name=="closed-output":
             r,w=os.pipe()
             os.close(r)
@@ -479,11 +636,32 @@ with tempfile.TemporaryDirectory() as tmp:
                     env=env,cwd=root,stdin=subprocess.DEVNULL,stdout=stream,stderr=subprocess.PIPE,timeout=20)
             assert not errors and not p.stderr and p.returncode==1
             cases.append([case,name,p.returncode,None,None,None])
-            files.append([case, sorted(sha(x.read_bytes()) for x in root.iterdir() if x not in (ca,key))])
+            files.append([case, sorted(file_sha(x) for x in root.iterdir() if x not in (ca,key))])
             return
-        p = subprocess.run([exe,"direct","--local-ca",ca,"--port",str(server.server_port),account,*args],
-                           env=env,
-                           cwd=root, input=stdin.encode(), capture_output=True, timeout=20)
+        if name=="mobile-login":
+            terminal,slave=pty.openpty()
+            try:
+                with subprocess.Popen(command,env=env,cwd=root,stdin=slave,stdout=subprocess.PIPE,stderr=slave) as child:
+                    try:
+                        for prompt,value in [(b"Apple ID",user),(b"Password",password),(b"Verification code",code)]:
+                            line=b""
+                            while not line.endswith(b": "):
+                                assert select.select([terminal],[],[],15)[0]
+                                line+=os.read(terminal,512)
+                                assert len(line)<1024
+                            assert line.strip()==prompt+b":" and not (termios.tcgetattr(slave)[3] & termios.ECHO)
+                            os.write(terminal,value.encode()+b"\n")
+                        output=child.communicate(timeout=20)[0]
+                        assert termios.tcgetattr(slave)[3] & termios.ECHO
+                        assert not os.read(terminal,512).strip()
+                        p=subprocess.CompletedProcess(command,child.returncode,output,b"")
+                    finally:
+                        if child.poll() is None: child.kill()
+            finally:
+                os.close(terminal)
+                os.close(slave)
+        else:
+            p = subprocess.run(command,env=env,cwd=root, input=stdin.encode(), capture_output=True, timeout=360 if mode=="big" else 20)
         assert not errors and not p.stderr and all(s.encode() not in p.stdout for s in (user,password,code,flow,trust,label,*tokens,token or "-",cookie or "-") if s != "-"), name
         confidential(p.stdout+p.stderr)
         reply = json.loads(p.stdout)
@@ -496,11 +674,28 @@ with tempfile.TemporaryDirectory() as tmp:
             confidential(stored.stdout+stored.stderr)
             assert json.loads(stored.stdout)["owner"]==owner and json.dumps(code).encode() not in stored.stdout
         assert (p.returncode,reply["stage"],reply["codeAccepted"],reply["ok"]) == (expected,stage,accepted,not expected), (name,p.returncode,reply["stage"])
-        assert reply["authenticated"] == (not expected and stage not in ("logout","local-logout") or stage in ("copy","reserve","commit","commit-uncertain","write-uncertain","source","download","records/lookup","quota","participants","changes/zone","records/modify") and bool(expected))
+        assert reply["authenticated"] == (not expected and stage not in ("logout","local-logout") or stage in ("verify-original","face","records/query","copy","reserve","commit","commit-uncertain","write-uncertain","source","download","records/lookup","quota","participants","changes/zone","records/modify") and bool(expected))
         cases.append([case,name,p.returncode,reply["stage"],reply["codeAccepted"],reply["authenticated"]])
-        files.append([case, sorted(sha(x.read_bytes()) for x in root.iterdir() if x not in (ca,key))])
+        files.append([case, sorted(file_sha(x) for x in root.iterdir() if x not in (ca,key))])
         return reply
 
+    run("mobile-login",["session","login"],0,"login",accepted=True)
+    run("mobile-status",["session","status"],0,"restore")
+    run("mobile-refresh",["session","refresh"],0,"renew")
+    run("mobile-relogin",["live-check","--relogin"],0,"relogin",login,accepted=True)
+    assert run("mobile-storage",["live-check","--storage"],0,"quota")["used"]==used
+    assert run("mobile-albums",["live-check","--albums"],0,"catalog")["albums"][album]==[subject,record]
+    assert run("mobile-people",["live-check","--people"],0,"catalog")["people"][person]==sorted([face,extra])
+    assert run("mobile-contract",["contract-check","--session",profile],0,"catalog")["collections"][folder]["folder"]
+    create=["live-check","--album-create",folder,rnd(),"--confirm-write"]
+    for phase in ("create","repeat-create"):
+        assert run("mobile-"+phase,create,0,"collection",label+"\n","album-write")["id"]==created
+    add=["live-check","--album-add",created,record,"--confirm-write"]
+    for phase in ("attach","repeat-attach"):
+        run("mobile-"+phase,add,0,"membership",behavior="album-write")
+    assert set(links)=={created,relation} and len(edits)==2
+    run("mobile-logout",["session","logout"],0,"local-logout")
+    run("mobile-empty",["session","status"],1,"vault")
     run("empty",["restore"],1,"vault")
     for failure in ("rate","redirect","adp"):
         run(failure,["login"],1,"account" if failure=="adp" else "init",login,failure)
@@ -570,6 +765,8 @@ with tempfile.TemporaryDirectory() as tmp:
     original=sha(jpeg)
     new,committed=str(uuid.uuid4()),{}
     request=["upload",zone,new,source_name,original]
+    run("no-room",request,1,"quota",behavior="no-room")
+    run("private-slot",request,1,"reserve",behavior="private-slot")
     run("quota-full",request,1,"reserve",behavior="quota-full")
     assert received==[original] and not committed
     run("duplicate",request,0,"readback",behavior="duplicate")
@@ -581,18 +778,44 @@ with tempfile.TemporaryDirectory() as tmp:
     run("lost-commit",request,1,"commit",behavior="lost-commit")
     run("uncertain",request,1,"commit-uncertain",behavior="lost-commit")
     assert len(committed)==2 and received==[original]*3
+    recover=["recover-upload",zone,new,master,asset]
+    run("bad-original",recover,1,"verify-original",behavior="bad-original")
+    run("moved",recover,1,"records/lookup",behavior="moved")
+    run("reconcile",recover,0,"reconciled",behavior="reconcile")
+    run("already-linked",recover,1,"commit-uncertain",behavior="reconcile")
+    run("after-recovery",request,0,"readback",behavior="reconcile")
+    assert received==[original]*3
+    livecheck=["verify-live",zone,master,asset,original,sha(video)]
+    run("missing-motion",livecheck,1,"verify-original",behavior="reconcile")
+    run("bad-motion",livecheck[:-1]+[sha(payload)],1,"verify-original",behavior="pair")
+    assert run("verify-live",livecheck,0,"verified",behavior="pair")["paired"]
     first_upload=received.copy()
     new,received,committed=str(uuid.uuid4()),[],{}
     master,asset=rnd(),rnd()
     source_name="clip.mp4"
     jpeg=b"\x00\x00\x00\x14ftypmp42"+secrets.token_bytes(17*1024*1024)
     (root/source_name).write_bytes(jpeg)
-    for step in ("auto-upload","linked-upload"):
-        answer=run(step,["upload",zone,new,source_name,sha(jpeg)],0,"readback",behavior="interrupted-upload")
+    run("cancel-stream",["upload",zone,new,source_name,sha(jpeg)],-15,None,behavior="abort")
+    mobile_write=["live-check","--write",source_name,new,sha(jpeg)]
+    run("mobile-unconfirmed",mobile_write,2,None,behavior="interrupted-upload")
+    for step in ("mobile-auto-upload","linked-upload"):
+        args=mobile_write+["--confirm-write"] if step.startswith("mobile-") else ["upload",zone,new,source_name,sha(jpeg)]
+        answer=run(step,args,0,"readback",behavior="interrupted-upload")
         assert answer["master"]==master and answer["asset"]==asset
     assert received==[sha(jpeg)] and len(committed)==2 and len(interrupted)==1
     clip=sha(jpeg)
     clip_prefix=sha(jpeg[:32768])
+    (root/source_name).unlink()
+    new,committed=str(uuid.uuid4()),{}
+    master,asset=rnd(),rnd()
+    source_name="large.mp4"
+    with (root/source_name).open("xb") as file:
+        file.write(b"\x00\x00\x00\x14ftypmp42"+secrets.token_bytes(64))
+        file.seek(big_size-64)
+        file.write(secrets.token_bytes(64))
+    big_hash=file_sha(root/source_name)
+    big=run("large",["upload",zone,new,source_name,big_hash],0,"readback",behavior="big")
+    assert big["bytes"]==big_size and len(committed)==2 and len(streamed)==1
     (root/source_name).unlink()
     sync=["delta",zone]
     run("closed-output",sync,1,None)
@@ -604,7 +827,37 @@ with tempfile.TemporaryDirectory() as tmp:
     assert run("idle",sync,0,"delta")["changes"]=={}
     assert run("reset",sync,0,"delta",behavior="reset")["reset"] is True
     listing=run("catalog",["catalog",zone],0,"catalog")
-    assert listing["albums"]=={album:[subject,record]} and listing["people"]=={person:sorted([face,extra])}
+    witness("membership",{album:[subject,record]},listing["albums"])
+    witness("crops",{person:sorted([face,extra]),pet:[pet_face]},listing["people"])
+    witness("hierarchy",{folder:dict(folder=True,position=10,parent=None,tag=tag),
+        album:dict(folder=False,position=0,parent=folder,tag=tag)},listing["collections"])
+    assert listing["collections"][album]["parent"]==folder and listing["collections"][folder]["folder"]
+    assert listing["persons"][person]=={"order":9} and person_label not in str(listing)
+    assert listing["memories"][memory]["assets"]==[memory_asset] and listing["memories"][memory]["persons"]==[memory_person]
+    named=run("labels",["catalog",zone,"--labels"],0,"catalog")
+    witness("persons",{person:dict(order=9,name=person_label),pet:dict(order=17,name="Paws")},named["persons"])
+    witness("memories",{memory:dict(assets=[memory_asset],persons=[memory_person],created=1234,favorite=True,
+        rejected=False,userCreated=False,title="Lake",subtitle=None)},named["memories"])
+    assert named["collections"][album]["title"]=="Blue"
+    result=run("album-feed",["catalog-changes",zone],0,"catalog-changes",behavior="catalog-changes")
+    witness("invalidated",[face],result["changed"])
+    result=run("album-expired",["catalog-changes",zone],0,"catalog",behavior="album-expired")
+    assert result["reset"] is True
+    witness("reset",listing["albums"],result["albums"])
+    run("orphan",["catalog",zone],1,"changes/zone",behavior="orphan")
+    smart=["smart",zone,"FAVORITE"]
+    for kind in ("FAVORITE","ALL","HIDDEN","DELETED","BURST","VIDEO","LIVE","PANORAMA","SCREENSHOT","SLOMO","TIMELAPSE"):
+        result=run("smart-"+kind,["smart",zone,kind],0,"smart",behavior="smart-"+kind)
+        witness("smart-"+kind,[record,subject],result["items"])
+    run("rank-loop",smart,1,"records/query",behavior="rank-loop")
+    crop=["face-file",zone,person,face,sha(payload),"cover.bin"]
+    run("foreign-face",crop[:2]+[extra]+crop[3:],1,"records/lookup",behavior="face-ok")
+    for flag in ("face-private","face-expired"):
+        run(flag,crop,1,"face",behavior=flag)
+        assert not (root/"cover.bin").exists()
+    run("cover",crop,0,"face",behavior="face-ok")
+    witness("cover",sha(payload),file_sha(root/"cover.bin"))
+    (root/"cover.bin").unlink()
     run("cycle",["catalog",zone],1,"changes/zone",behavior="cycle")
     run("wrong-tag",["rename-album",zone,album,rnd()],1,"records/lookup",label+"\n","album")
     for step in ("rename","repeat-rename"):
@@ -679,6 +932,6 @@ with tempfile.TemporaryDirectory() as tmp:
         report = dict(revision=os.environ["EXPECTED_SHA"],run=os.environ["GITHUB_RUN_ID"],
             attempt=os.environ["GITHUB_RUN_ATTEMPT"], archive=sha(Path(os.environ["FL_ARCHIVE"]).read_bytes()),
             program=sha(exe.read_bytes()), cases=cases, server=events, files=files, source=sha(payload), uploaded=first_upload+received, original=original, clip=clip,clipPrefix=clip_prefix,interrupted=interrupted,
-            outcomes=outcomes,vectors=vectors,writes=writes,ranges=ranges,motion=sha(video),edited=sha(video[::-1]),prefix=sha(video[:65536]),cursors=observed,chain=[sha(x.encode()) for x in tokens])
+            collections=collections,edits=edits,streamed=streamed,big=big_hash,outcomes=outcomes,vectors=vectors,writes=writes,ranges=ranges,motion=sha(video),edited=sha(video[::-1]),prefix=sha(video[:65536]),cursors=observed,chain=[sha(x.encode()) for x in tokens])
         Path(os.environ["FL_DIRECT"]).write_text(json.dumps(report))
 print("PASS installed direct SRP, device and SMS challenges, session rotation, download and conditional favorite")

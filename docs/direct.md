@@ -85,6 +85,19 @@ cannot tell synthetic secrets from real ones.
   from changes/zone. Album items use position then ID, with duplicate
   membership collapsed. Person merges resolve across pages with a 64-hop
   bound. Cycles fail. Deleted crops, unassigned crops and names are omitted.
+  Add --labels to include album, memory and person names in private output.
+  The hierarchy rejects cycles and missing parents. Memory links are limited
+  to UUIDs embedded as text. Binary plist decoding is incomplete.
+  catalog-changes ZONE uses a separate checkpoint for invalidations and
+  returns a replacement snapshot when the cursor expires.
+* smart ZONE KIND pages through ALL, HIDDEN, DELETED, BURST, FAVORITE, VIDEO,
+  LIVE, PANORAMA, SCREENSHOT, SLOMO or TIMELAPSE. face-file ZONE PERSON CROP
+  SHA256 OUTPUT checks ownership and writes a new private file on a digest match.
+* create-folder PrimarySync JOB and create-album PrimarySync JOB [FOLDER]
+  read a name from stdin. Reuse an opaque job ID of at least 16 characters
+  to check the original result. An unknown ID after an ambiguous write
+  blocks further creation for that job. add-member PrimarySync ALBUM ASSET
+  verifies membership by lookup. Removed members are not auto-restored.
   rename-album PrimarySync ALBUM TAG reads a new name on stdin. It checks
   the tag, then verifies by lookup and skips an already matching title.
 * download ZONE MASTER OUTPUT SHA256 checks the original against a trusted
@@ -116,12 +129,30 @@ cannot tell synthetic secrets from real ones.
   registration allows one automatic restart from byte zero with a fresh
   reservation. The protected queue retains the UUID, name, digest and
   phase across restarts. Rerun the same command after a process exit.
-  The synthetic tests cover a JPEG and a 17 MiB MP4-shaped byte stream,
+  The synthetic tests cover a JPEG and 17 MiB and 2 GiB + 65537 byte streams,
   including a disconnect after 32768 bytes. The per-request timeout is
-  12 seconds. No 2 GiB completion claim is made. A completed job verifies
+  300 seconds for bulk uploads and 12 seconds for control calls. A completed job verifies
   instead of registering again. Pending jobs block automatic re-registration
-  after a lost response (commit-uncertain). No resumable upstream write or Live pair creation
+  after a lost response (commit-uncertain). Supply a matching candidate via
+  recover-upload PrimarySync JOB_UUID MASTER ASSET to verify the linked
+  records, full original content and unchanged tags before accepting it.
+  verify-live PrimarySync MASTER ASSET STILL_SHA256 MOVIE_SHA256 checks
+  both existing resources. No resumable upstream write or Live pair creation
   protocol has been verified. Upload and download are separate contracts.
+
+## Mobile command adapter on Linux
+
+Use `ferrylight-cloud --mobile --local-ca CA --port PORT COMMAND --profile PROFILE`
+against the isolated peer. Commands include session login, status, refresh and
+logout (local only), live-check with --storage, --relogin, --albums or --people,
+and contract-check --session PROFILE for the catalog. A bare live-check reads
+the primary delta. Both catalog options return the combined snapshot.
+For live-check writes use --write FILE JOB_UUID SHA256, --album-create FOLDER JOB
+or --album-add ALBUM ASSET, then --confirm-write before --profile. Use synthetic
+inputs only. A terminal prompts without echo. Never put secrets in arguments.
+This adapter does not implement every legacy fixture command or its text output.
+For pipes, specify the profile explicitly to select Direct. The separate
+compatibility harness is not direct service evidence.
 
 The output is one JSON object. Check exit status (0 success, 1 failure,
 130 cancellation), ok, stage, authenticated and codeAccepted separately.

@@ -31,6 +31,94 @@ fn options() -> OpenOptions {
     o
 }
 impl Library<'_, '_> {
+    // A caller may nominate a candidate from a delta. Never infer identity
+    // from the filename, original size or a successful HTTP status alone.
+    pub(super) fn recover(&mut self, group: &str, master: &str, asset: &str) -> Result<()> {
+        self.session.stage("commit-uncertain");
+        let mut job = self.session.state["imports"][group].clone();
+        check(job["pending"] == true && job.get("phase").is_none() && job["scope"] == self.key)?;
+        self.verify_registration(master, asset, text(&job["digest"])?, None)?;
+        job["master"] = json!(master);
+        job["asset"] = json!(asset);
+        job["pending"] = json!(false);
+        self.session.state["imports"][group] = job;
+        self.session.save()?;
+        self.session.stage("reconciled");
+        Ok(())
+    }
+    pub(super) fn verify_registration(
+        &mut self,
+        master: &str,
+        asset: &str,
+        still: &str,
+        movie: Option<&str>,
+    ) -> Result<()> {
+        check(master != asset && self.z["zoneName"] == "PrimarySync")?;
+        let rows = self.lookup(&[master, asset])?;
+        let zone = self.z.clone();
+        let linked = |pair: &[V]| -> Result<()> {
+            check(
+                pair[0]["recordType"] == "CPLMaster"
+                    && pair[1]["recordType"] == "CPLAsset"
+                    && pair.iter().all(|r| r["zoneID"] == zone)
+                    && field(&pair[1], "masterRef")["recordName"] == master
+                    && !flag(&pair[1], "isDeleted")?
+                    && !flag(&pair[1], "isExpunged")?,
+            )
+        };
+        linked(&rows)?;
+        for (key, expected) in [
+            ("resOriginalRes", Some(still)),
+            ("resOriginalVidComplRes", movie),
+        ] {
+            let Some(digest) = expected else { continue };
+            self.session.stage("verify-original");
+            check(digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit()))?;
+            let resource = field(&rows[0], key);
+            let mut left = number(&resource["size"])?;
+            check((1..=1 << 34).contains(&left))?;
+            let (host, path) = signed(&resource["downloadURL"])?;
+            let req = self
+                .session
+                .request("GET", host, path)
+                .body(())
+                .map_err(|_| Failure)?;
+            let req = self
+                .session
+                .agent
+                .configure_request(req)
+                .timeout_global(Some(Duration::from_secs(300)))
+                .build();
+            self.session.active()?;
+            let mut response = self.session.agent.run(req).map_err(|_| Failure)?;
+            check(
+                response.status().as_u16() == 200
+                    && response
+                        .headers()
+                        .get("content-length")
+                        .is_some_and(|x| x == left.to_string().as_str()),
+            )?;
+            let mut h = Sha256::new();
+            let mut buf = [0; 65536];
+            let mut input = response.body_mut().as_reader();
+            while left > 0 {
+                self.session.active()?;
+                let count = input.read(&mut buf)?;
+                check(count > 0 && count as u64 <= left)?;
+                h.update(&buf[..count]);
+                left -= count as u64;
+            }
+            check(crate::hex(&h.finalize()) == digest)?;
+        }
+        let current = self.lookup(&[master, asset])?;
+        linked(&current)?;
+        for (a, b) in rows.iter().zip(&current) {
+            check(tag(a)? == tag(b)?)?;
+        }
+        self.session.stage("verified");
+        self.session.result["paired"] = json!(movie.is_some());
+        Ok(())
+    }
     pub(super) fn upload(&mut self, group: &str, name: &str, digest: &str) -> Result<()> {
         let s = &mut self.session;
         s.stage("source");
@@ -88,6 +176,8 @@ impl Library<'_, '_> {
             s.save()?;
         }
         if s.state["imports"][group]["phase"] == "transfer" {
+            s.quota(&[])?;
+            check(number(&s.result["total"])? - number(&s.result["used"])? >= size)?;
             // A transfer receipt alone does not register a library item.
             // Only a failed body transfer may be retried. Never repeat putAsset.
             let mut retry = true;
@@ -104,6 +194,11 @@ impl Library<'_, '_> {
                 s.stage("transfer");
                 s.active()?;
                 let req = s.request("POST", cdn, path).body(&f).map_err(|_| Failure)?;
+                let req = s
+                    .agent
+                    .configure_request(req)
+                    .timeout_global(Some(Duration::from_secs(300)))
+                    .build();
                 let response = s.agent.run(req);
                 s.active()?;
                 match response {
@@ -124,7 +219,8 @@ impl Library<'_, '_> {
                 receipt.as_object().is_some_and(|o| !o.is_empty())
                     && (receipt.get("size").is_none() || receipt["size"] == size),
             )?;
-            s.state["imports"][group] = json!({"digest":digest,"name":name,"pending":true});
+            s.state["imports"][group] =
+                json!({"digest":digest,"name":name,"pending":true,"scope":self.key});
             s.save()?;
             let millis = m
                 .modified()?
@@ -141,9 +237,16 @@ impl Library<'_, '_> {
                     .unwrap_or(status.into()),
                 200 | 201 | 409
             ))?;
+            if status == 409 || row["response"]["status"] == 409 {
+                let master = id(text(&row["cplMaster"])?)?;
+                let asset = id(text(&row["cplAsset"])?)?;
+                self.verify_registration(master, asset, digest, None)?;
+            }
+            let s = &mut self.session;
             s.state["imports"][group] = json!({"digest":digest,"name":name,"pending":false,"master":id(text(&row["cplMaster"])?)?,"asset":id(text(&row["cplAsset"])?)?});
             s.save()?;
         }
+        let s = &mut self.session;
         let job = s.state["imports"][group].clone();
         if job["pending"] != false {
             s.stage("commit-uncertain");
@@ -164,6 +267,49 @@ impl Library<'_, '_> {
             self.session.result[k] = job[k].clone()
         }
         self.session.result["bytes"] = json!(size);
+        Ok(())
+    }
+    pub(super) fn face(
+        &mut self,
+        person: &str,
+        crop: &str,
+        digest: &str,
+        out: Option<&str>,
+    ) -> Result<()> {
+        let row = &self.lookup(&[crop])?[0];
+        check(
+            row["recordType"] == "CPLFaceCrop"
+                && !flag(row, "isDeleted")?
+                && field(row, "personRef")["recordName"] == person,
+        )?;
+        self.session.stage("face");
+        let (host, path) = signed(&field(row, "resFaceCropRes")["downloadURL"])?;
+        check(digest.len() == 64 && digest.bytes().all(|c| c.is_ascii_hexdigit()))?;
+        let req = self.session.request("GET", host, path);
+        let mut response = self.session.send(req, &[])?;
+        check(response.status().as_u16() == 200)?;
+        let mut bytes = Zeroizing::new(Vec::new());
+        response
+            .body_mut()
+            .as_reader()
+            .take(LIMIT as u64 + 1)
+            .read_to_end(&mut bytes)?;
+        check((1..=LIMIT).contains(&bytes.len()) && hash(&*bytes) == digest)?;
+        self.session.active()?;
+        if let Some(name) = out {
+            filename(name)?;
+            check(File::open(".")?.metadata()?.mode() & 0o077 == 0)?;
+            let mut file = options()
+                .write(true)
+                .mode(0o600)
+                .create_new(true)
+                .open(name)?;
+            file.write_all(&bytes)?;
+            file.sync_all()?;
+        } else {
+            check(self.session.host.receive_media(bytes.to_vec()))?;
+        }
+        self.session.result["bytes"] = json!(bytes.len());
         Ok(())
     }
     pub(super) fn original(&mut self, record: &str, digest: &str) -> Result<()> {

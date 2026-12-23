@@ -1,5 +1,6 @@
 use super::*;
 use std::collections::{BTreeMap, HashSet};
+mod collections;
 mod files;
 fn array(v: &V) -> Result<&Vec<V>> {
     v.as_array().ok_or(Failure)
@@ -114,7 +115,23 @@ impl Direct<'_> {
             id(name)?;
         }
         match (op, args) {
-            ("catalog", []) => lib.pages(true),
+            ("create-folder", [job]) | ("create-album", [job]) => {
+                let label = lib.session.prompt(ask, "Title")?;
+                lib.create_collection(job, None, op == "create-folder", label.trim())
+            }
+            ("create-album", [job, parent]) => {
+                let label = lib.session.prompt(ask, "Title")?;
+                lib.create_collection(job, Some(parent), false, label.trim())
+            }
+            ("add-member", [album, asset]) => lib.add_member(album, id(asset)?),
+            ("catalog", []) => lib.collection_pages(true, false, false),
+            ("catalog", [opt]) if opt == "--labels" => lib.collection_pages(true, true, false),
+            ("catalog-changes", []) => lib.collection_pages(true, false, true),
+            ("smart", [kind]) => lib.smart(kind),
+            ("face", [person, crop, digest]) => lib.face(person, id(crop)?, digest, None),
+            ("face-file", [person, crop, digest, name]) => {
+                lib.face(person, id(crop)?, digest, Some(name))
+            }
             ("delta", []) => lib.pages(false),
             ("plan-restore" | "plan-hide" | "plan-unhide" | "plan-trash", [name]) => {
                 lib.update(op, name, "")
@@ -137,6 +154,12 @@ impl Direct<'_> {
             }
             ("check-cleanup", [asset, master, name]) => {
                 lib.check_copy(asset, id(master)?, name, None)
+            }
+            ("recover-upload", [group, master, asset]) => {
+                lib.recover(group, id(master)?, id(asset)?)
+            }
+            ("verify-live", [master, asset, still, movie]) => {
+                lib.verify_registration(master, id(asset)?, still, Some(movie))
             }
             ("upload", [group, name, digest]) => lib.upload(group, name, digest),
             ("original", [record, digest]) => lib.original(record, digest),
@@ -183,18 +206,31 @@ impl Library<'_, '_> {
             .collect()
     }
     fn pages(&mut self, catalog: bool) -> Result<()> {
+        self.collection_pages(catalog, false, false)
+    }
+    fn collection_pages(&mut self, catalog: bool, labels: bool, incremental: bool) -> Result<()> {
         let mut req = if catalog {
-            json!({"desiredRecordTypes":["CPLAlbum","CPLContainerRelation","CPLPerson","CPLFaceCrop"],"desiredKeys":["albumNameEnc","isDeleted","containerId","itemId","position","personRef","mergeTargetRef","albumType"]})
+            json!({"desiredRecordTypes":["CPLAlbum","CPLContainerRelation","CPLPerson","CPLFaceCrop","CPLMemory"],"desiredKeys":["albumNameEnc","isDeleted","containerId","itemId","position","personRef","mergeTargetRef","albumType","parentId","manualSortOrder","createDate","isFavorite","isRejected","isUserCreated","assetList","graphData"]})
         } else {
             json!({"desiredRecordTypes":["CPLAsset"],"desiredKeys":["isExpunged"]})
         };
+        if labels {
+            req["desiredKeys"]
+                .as_array_mut()
+                .ok_or(Failure)?
+                .extend(["personFullNameEnc", "displayName", "title", "subtitle"].map(V::from));
+        }
+        let mut changed = std::collections::BTreeSet::new();
         req["zoneID"] = self.z.clone();
         req["reverse"] = json!(false);
         let mut seen = HashSet::new();
-        if !catalog {
-            if let Some(token) = self.session.state["cursors"].get(&self.key) {
+        let cursor = if catalog { "albumCursors" } else { "cursors" };
+        if !catalog || incremental {
+            if let Some(token) = self.session.state[cursor].get(&self.key) {
                 seen.insert(text(token)?.to_owned());
                 req["syncToken"] = token.clone()
+            } else if incremental {
+                return Err(Failure);
             }
         }
         let mut rows = BTreeMap::new();
@@ -203,12 +239,13 @@ impl Library<'_, '_> {
             let v = self.post("changes/zone", json!({"zones":[req],"resultsLimit":200}))?;
             let p = one(&v["zones"])?;
             check(p["zoneID"] == self.z)?;
-            if !catalog
+            if (!catalog || incremental)
                 && p["serverErrorCode"] == "CHANGE_TOKEN_EXPIRED"
                 && !reset
                 && req.get("syncToken").is_some()
             {
                 reset = true;
+                changed.clear();
                 rows.clear();
                 seen.clear();
                 req.as_object_mut().ok_or(Failure)?.remove("syncToken");
@@ -231,6 +268,7 @@ impl Library<'_, '_> {
                 let deleted = r["deleted"] == true;
                 check(deleted || array(&req["desiredRecordTypes"])?.contains(&r["recordType"]))?;
                 if catalog {
+                    changed.insert(key.clone());
                     if deleted || flag(r, "isDeleted")? {
                         rows.remove(&key);
                     } else {
@@ -242,7 +280,17 @@ impl Library<'_, '_> {
             }
             if !more {
                 if catalog {
-                    return self.catalog(rows);
+                    if incremental && !reset {
+                        self.session.stage("catalog-changes");
+                        self.session.result["changed"] = json!(changed);
+                    } else {
+                        self.details(&rows, labels)?;
+                        self.catalog(rows)?;
+                    }
+                    self.session.result["reset"] = json!(reset);
+                    self.session.state[cursor][&self.key] = json!(next);
+                    self.session.pending = true;
+                    return Ok(());
                 }
                 let mut changes = json!({});
                 let mut names = vec![];

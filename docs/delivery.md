@@ -68,13 +68,18 @@ and hashes of files after each invocation. The preview seals copies of both
 installed executables for digest comparison. The delivery consumer never
 executes those copies. No request bodies or signed query strings are stored.
 The direct validator checks synthetic login, challenge, restore, renewal,
-account, delta, mutation, trash and restore_deleted. Ferrylight direct logout
+account, delta, mutation, trash, restore_deleted, albums and people. Ferrylight direct logout
 requires local removal, including a restart with no credential and zero
 outbound requests. Remote rejection of the old cookie is tested separately,
 including a successful HTTP response with an unchanged session. The gateway
 still requires revocation and byte resume. Direct upload retries from zero before registration. Direct download checks a full
 restart on a complete response and exact range continuation on partial
-responses. Partial upload, catalog and rename coverage remains open.
+responses. Album and people read evidence binds synthetic expectations and observed
+output by invocation, including the hierarchy, eleven smart queries, memory
+links, crop bytes, invalidation and reset. The server verifies create, add and
+rename separately. A verified existing Live pair does not demonstrate paired
+registration. Upload therefore stays open, including after a successful
+large stream. The installed mobile subset does not certify full CLI parity.
 The installed CLI also runs both read-only copy checks against the synthetic
 peer. Neither partial preflight counts as full retention or cleanup.
 The release Android consumer and separate loopback consumer run on x86_64.

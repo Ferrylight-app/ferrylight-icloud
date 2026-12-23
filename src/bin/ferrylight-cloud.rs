@@ -732,7 +732,66 @@ fn mobile_fixture(args: &[String]) -> Result<Options, ()> {
     Ok(options)
 }
 
-/// Noninteractive compatibility boundary. Never ask for secrets or import a mobile keychain.
+/// Preserve usage diagnostics for legacy invocations without an interactive
+/// session or explicit profile. Never open a plaintext mobile session file.
+#[cfg(target_os = "linux")]
+fn mobile_direct(args: &[String]) -> Option<ExitCode> {
+    use std::io::IsTerminal;
+    let (transport, args) = match args {
+        [ca, _, port, _, rest @ ..] if ca == "--local-ca" && port == "--port" => (&args[..4], rest),
+        _ => (&args[..0], args),
+    };
+    let (words, named) = match args {
+        [words @ .., opt, profile] if opt == "--profile" => (words, Some(profile.as_str())),
+        _ => (args, None),
+    };
+    let words: Vec<_> = words.iter().map(String::as_str).collect();
+    if named.is_none() && transport.is_empty() && !std::io::stdin().is_terminal() {
+        return None;
+    }
+    let mut profile = named.unwrap_or("default");
+    let op = match words.as_slice() {
+        ["session", "login"] => vec!["login"],
+        ["session", "status"] => vec!["restore"],
+        ["session", "refresh"] => vec!["renew"],
+        ["session", "logout"] => vec!["local-logout"],
+        ["login", p] if named.is_none() || named == Some(*p) => {
+            profile = p;
+            vec!["login"]
+        }
+        ["live-check", "--storage"] => vec!["account"],
+        ["live-check", "--relogin"] => vec!["relogin"],
+        ["live-check", "--albums" | "--people"] => vec!["catalog", "PrimarySync"],
+        ["live-check"] => vec!["delta", "PrimarySync"],
+        ["contract-check", "--session", p] if named.is_none() || named == Some(*p) => {
+            profile = p;
+            vec!["catalog", "PrimarySync"]
+        }
+        ["live-check", "--write", file, job, hash, "--confirm-write"] => {
+            vec!["upload", "PrimarySync", job, file, hash]
+        }
+        ["live-check", "--album-create", folder, job, "--confirm-write"] => {
+            vec!["create-album", "PrimarySync", job, folder]
+        }
+        ["live-check", "--album-add", album, asset, "--confirm-write"] => {
+            vec!["add-member", "PrimarySync", album, asset]
+        }
+        _ => return None,
+    };
+    if profile.is_empty()
+        || profile.len() > 48
+        || !profile
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+    {
+        return Some(ExitCode::from(2));
+    }
+    let mut command = transport.to_vec();
+    command.push(profile.to_owned());
+    command.extend(op.into_iter().map(str::to_owned));
+    Some(ExitCode::from(direct(&command).unwrap_or(1)))
+}
+
 fn mobile(args: &[String]) -> ExitCode {
     let words: Vec<_> = args.iter().map(String::as_str).collect();
     let failure = |status: u8, message: &str| {
@@ -811,7 +870,7 @@ fn direct(args: &[String]) -> Option<u8> {
         if !io::stdin().is_terminal() {
             return read();
         }
-        eprint!("{label}: ");
+
         // SAFETY: fd 0 is the controlling input, initialized only on successful tcgetattr.
         unsafe {
             let mut mode = std::mem::MaybeUninit::uninit();
@@ -824,6 +883,7 @@ fn direct(args: &[String]) -> Option<u8> {
             if libc::tcsetattr(0, libc::TCSAFLUSH, &hidden) != 0 {
                 return None;
             }
+            eprint!("{label}: ");
             let answer = read();
             let restored = libc::tcsetattr(0, libc::TCSANOW, &original);
             eprintln!();
@@ -855,6 +915,10 @@ fn main() -> ExitCode {
     }
     let legacy = args.first().is_some_and(|s| s == "--mobile");
     if legacy && !args.iter().any(|a| a == "--test-ca") {
+        #[cfg(target_os = "linux")]
+        if let Some(status) = mobile_direct(&args[1..]) {
+            return status;
+        }
         return mobile(&args[1..]);
     }
     if args.len() == 1 {

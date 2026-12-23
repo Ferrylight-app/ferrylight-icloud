@@ -395,9 +395,30 @@ impl<'a> Direct<'a> {
         self.active()?;
         let (op, opts) = args.split_first().ok_or(Failure)?;
         let saved = self.host.load()?;
-        if op == "login" {
+        if matches!(op.as_str(), "login" | "relogin") {
+            if op == "relogin" {
+                let raw = saved.as_deref().ok_or(Failure)?;
+                check(raw.len() <= 65536)?;
+                let mut previous: V = serde_json::from_str(raw).map_err(|_| Failure)?;
+                check(previous["binding"] == self.binding)?;
+                self.owner = text(&previous["owner"])?.to_owned();
+                // Do not mix authentication cookies or challenge tokens. Keep
+                // owner-bound data only if the new login authenticates that DSID.
+                for k in [
+                    "imports",
+                    "unverified",
+                    "copies",
+                    "cursors",
+                    "albumCursors",
+                    "creates",
+                ] {
+                    if let Some(value) = previous.get_mut(k) {
+                        self.state[k] = value.take();
+                    }
+                }
+            }
             check(
-                saved.is_none()
+                (op == "relogin" || saved.is_none())
                     && (opts.is_empty()
                         || opts == ["--resend"]
                         || opts.len() == 2
@@ -452,7 +473,7 @@ impl<'a> Direct<'a> {
         self.result["authenticated"] = json!(true);
         self.stage(op);
         match op.as_str() {
-            "login" => Ok(()),
+            "login" | "relogin" => Ok(()),
             "renew" | "restore" => check(opts.is_empty()),
             "account" => self.quota(opts),
             _ => self.media(op, opts, ask),

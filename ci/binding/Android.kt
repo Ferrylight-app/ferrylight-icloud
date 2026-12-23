@@ -107,8 +107,8 @@ class BridgeActivity : Activity() {
             check(latch.await(30, TimeUnit.SECONDS))
             val response = checkNotNull(reply)
             val lifetime = checkNotNull(response.getBinder("lifetime"))
-            repeat(100) { if (lifetime.isBinderAlive) Thread.sleep(25) }
-            check(!lifetime.isBinderAlive && response.getString("phase") == phase)
+            repeat(100) { if (lifetime.pingBinder()) Thread.sleep(25) }
+            check(!lifetime.pingBinder() && response.getString("phase") == phase)
             phases.put(JSONObject().put("phase", phase).put("result", "PASS"))
             Thread.sleep(500)
         }
@@ -183,7 +183,7 @@ class BridgeActivity : Activity() {
             if (result.isFailure) runOnUiThread {
                 setContentView(TextView(this).apply { text = "AAR Check failed" })
             }
-            Log.i("ProjectionProbe", result.fold({ "OK" }, { "FAILED " + it.javaClass.name }))
+            Log.i("ProjectionProbe", result.fold({ "OK" }, { "FAILED " + it.javaClass.name + " at " + it.stackTrace.firstOrNull { f -> f.className.startsWith("probe.") }?.lineNumber }))
         }.start()
     }
 }
@@ -213,6 +213,7 @@ class ProbeProcess : Service() {
                 check(runCatching { CloudClient(this, "../outside") }.isFailure)
                 check(prefs.edit().putString("ticket", ticket).commit())
             }
+            result.exceptionOrNull()?.let { e -> Log.i("ProjectionProbe", "Service error at " + e.stackTrace.firstOrNull { f -> f.className.startsWith("probe.") }?.lineNumber) }
             val lifetime = Binder()
             receiver.send(if (result.isSuccess) 1 else 0, Bundle().apply {
                 putBinder("lifetime", lifetime)
