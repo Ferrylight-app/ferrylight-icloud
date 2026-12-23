@@ -101,6 +101,7 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1",0), 
     subprocess.run(["openssl","req","-newkey","rsa:2048","-nodes","-x509","-days","1","-subj","/CN=localhost",
                     "-addext","subjectAltName=DNS:localhost","-keyout",key,"-out",ca],capture_output=True,check=True)
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.minimum_version = ssl.TLSVersion.TLSv1_3
     tls.load_cert_chain(ca,key)
     server.socket = tls.wrap_socket(server.socket,server_side=True)
     threading.Thread(target=server.serve_forever,daemon=True).start()
