@@ -1,0 +1,23 @@
+Usage: ferrylight-cloud --mobile [--local-ca CA --port PORT] COMMAND --profile PROFILE
+Use a disposable Secret Service profile and a loopback HTTPS peer for testing.
+Never pass credentials as arguments. Linux Direct reads prompts from stdin.
+  session login | session status | session refresh | session logout (local only)
+  login PROFILE | live-check [--relogin | --storage | --albums | --people]
+  contract-check --session PROFILE [--upload FILE JOB SHA256 --confirm-write]
+  live-check --album-create FOLDER JOB --confirm-write   (title on stdin)
+  live-check --album-add ALBUM ASSET --confirm-write
+  live-check --write FILE JOB SHA256 --confirm-write
+  live-check --write-live JOB JPG SHA256 SLOT MOV SHA256 --confirm-write (loopback only)
+  live-check --recover-upload JOB MASTER ASSET --confirm-write
+  fixtures <dir>
+Contract checks count visible assets and verify a JPEG thumbnail before upload.
+People are existing classifications. Face recognition is unavailable.
+Use a UUID per upload and a different UUID for its companion. Keep them for retries.
+Append --confirm-write before --profile for writes. Direct returns JSON.
+
+Legacy reference forms (not Direct commands):
+  login <session-file> | contract-check --session <session-file> [--upload <dir>]
+  live-check --write <fixtures-dir>
+  live-check --album-create <folderId> <name> [<since>]
+  live-check --album-add <albumId> <assetId>...
+The --test-ca harness and --write-big-video generator are separate from Direct.

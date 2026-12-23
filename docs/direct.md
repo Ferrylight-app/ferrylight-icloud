@@ -121,6 +121,26 @@ cannot tell synthetic secrets from real ones.
   are kept per profile before rotating the set. A changed or missing file,
   stale receipt or incomplete response fails closed. Neither command
   authorizes removal or establishes a complete library baseline.
+* Linux policy operations require a fresh download receipt, an exclusively
+  controlled private working directory and PrimarySync. For one explicit
+  ASSET MASTER OUTPUT triple run `plan-retention PrimarySync ASSET MASTER OUTPUT CUTOFF_MS`.
+  Inspect the selection and keep its confirmation private. Only
+  `apply-retention PrimarySync ASSET MASTER OUTPUT CUTOFF_MS CONFIRMATION`
+  requests a conditional move to Recently Deleted. It checks the resulting
+  version and both copies again. An error after a write requires inspection.
+  Never infer deletion from a missing item. Each selection reads the asset
+  feed from the beginning with a limit of 64 pages of 200 records. Missing
+  completion flags, duplicate assets, shared masters and ambiguous states fail.
+* After a recorded active baseline and an explicit deleted version, run
+  `plan-cleanup PrimarySync ASSET MASTER OUTPUT`. Keep this second confirmation
+  for both `quarantine PrimarySync ASSET MASTER OUTPUT CONFIRMATION` and
+  `restore-local PrimarySync ASSET MASTER OUTPUT CONFIRMATION`. Quarantine
+  rechecks the full feed around remote and local digest checks. Each verified
+  component moves to a hidden sibling without replacement. This does not free
+  space. For an interrupted pair, repeat the same operation or restore with
+  the original confirmation, profile and directory. Restore requires a valid
+  session and the protected journal. Preserve both until restoration.
+  No permanent removal, batch policy or concurrent writers are supported.
 * upload PrimarySync JOB_UUID INPUT SHA256 sends one JPEG, MOV or MP4 up
   to a 16 GiB input bound. Use an exclusively controlled regular file. It
   validates before and after transmission, reserves via createUploadUrl,
@@ -137,16 +157,24 @@ cannot tell synthetic secrets from real ones.
   recover-upload PrimarySync JOB_UUID MASTER ASSET to verify the linked
   records, full original content and unchanged tags before accepting it.
   verify-live PrimarySync MASTER ASSET STILL_SHA256 MOVIE_SHA256 checks
-  both existing resources. No resumable upstream write or Live pair creation
-  protocol has been verified. Upload and download are separate contracts.
+  both existing resources. The isolated peer also supports the experimental
+  `upload-live PrimarySync JOB_UUID STILL.jpg SHA256 SLOT_UUID MOVIE.mov MOVIE_SHA256`.
+  Both reservations must fit the quota. One registration carries both receipts.
+  Recovery checks both digests, including on replay. The reference does not
+  establish this two-receipt schema. Production pair creation stays disabled.
+  No resumable upstream write protocol has been verified.
 
 ## Mobile command adapter on Linux
 
 Use `ferrylight-cloud --mobile --local-ca CA --port PORT COMMAND --profile PROFILE`
 against the isolated peer. Commands include session login, status, refresh and
 logout (local only), live-check with --storage, --relogin, --albums or --people,
-and contract-check --session PROFILE for the catalog. A bare live-check reads
-the primary delta. Both catalog options return the combined snapshot.
+and contract-check --session PROFILE for a visible snapshot count and a
+bounded thumbnail length, JPEG marker and digest check. Add
+--upload FILE JOB_UUID SHA256 --confirm-write to upload after this check.
+A bare live-check reads the primary delta. The album and people views project
+distinct fields without committing a shared cursor. People are provider
+labels and memory links. The client does no face recognition.
 For live-check writes use --write FILE JOB_UUID SHA256, --album-create FOLDER JOB
 or --album-add ALBUM ASSET, then --confirm-write before --profile. Use synthetic
 inputs only. A terminal prompts without echo. Never put secrets in arguments.

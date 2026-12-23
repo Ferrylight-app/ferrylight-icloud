@@ -65,6 +65,17 @@ edits=[]
 pet,pet_face,unassigned=rnd(),rnd(),rnd()
 changed_cursor=rnd()
 collections=[]
+live_events=[]
+safety=[]
+kept={"trash":False,"writes":0}
+mark,terminal_token=rnd(),rnd()
+def document(action):
+    row=[case,action,kept["writes"]]
+    for pattern in ("pair.jpg","pair.jpg.mov",".hold-*.still",".hold-*.movie"):
+        files_here=list(root.glob(pattern))
+        assert len(files_here)<=1
+        row.append(file_sha(files_here[0]) if files_here else None)
+    safety.append(row)
 smart_types={"ALL":"CPLAssetAndMasterByAssetDateWithoutHiddenOrDeleted","HIDDEN":"CPLAssetAndMasterHiddenByAssetDate",
              "DELETED":"CPLAssetAndMasterDeletedByExpungedDate","BURST":"CPLBurstStackAssetAndMasterByAssetDate"}
 def witness(kind,expected,actual):
@@ -215,16 +226,25 @@ class Peer(BaseHTTPRequestHandler):
 
         if host == cdn:
             assert not self.headers.get("Cookie") and not self.headers.get("Authorization")
+            if self.command=="POST" and mode.startswith("dual-"):
+                slot=slot_ids[len(slots)]
+                assert self.path=="/upload?sig="+slot and body==(jpeg if not slots else video)
+                slots[slot]=sha(body)
+                live_events.append([case,"part",sha(body)])
+                return self.send(200,{"singleFile":dict(size=len(body),receipt=slot,fileChecksum=sha(body))})
             if self.command=="POST":
                 assert self.path=="/upload?sig="+flow and body==jpeg
                 received.append(sha(body))
                 return self.send(200, {"singleFile":dict(size=len(body),receipt=flow,fileChecksum=received[-1])})
+            if path=="/thumb":
+                assert self.path=="/thumb?sig="+flow
+                return self.send(200,thumb_bytes if mode!="probe-bad" else bytes(len(thumb_bytes)))
             if path=="/readback":
                 assert self.path=="/readback?sig="+flow
                 return self.send(200,jpeg[::-1] if mode=="bad-original" else jpeg)
             if path=="/companion":
                 assert self.path=="/companion?sig="+flow
-                return self.send(200,video)
+                return self.send(200,video[::-1] if mode in ("dual-corrupt","safe-corrupt") else video)
             if path=="/face":
                 assert self.path=="/face?sig="+flow
                 if mode=="face-expired":
@@ -252,6 +272,24 @@ class Peer(BaseHTTPRequestHandler):
         good = cookie and self.headers.get("Cookie") == "X-APPLE-WEBAUTH-TOKEN="+cookie
         if host==photos:
             assert good and self.path.endswith("?dsid="+owner) and data["zoneName"]=="PrimarySync"
+            if mode.startswith("dual-"):
+                if path.endswith("/createUploadUrl"):
+                    assert data["assets"]=={slot_ids[len(slots)]:len(jpeg if not slots else video)}
+                    slot=slot_ids[len(slots)]
+                    return self.send(200,{"uploadUrls":{slot:"https://"+cdn+"/upload?sig="+slot}})
+                assert path.endswith("/putAsset") and data["importGroup"]==new and not committed
+                assert [f["fileName"] for f in data["files"]]==["new.jpg","new.mov"]
+                for f,slot in zip(data["files"],slot_ids,strict=True):
+                    assert f["singleFileUploadRequest"]["receipt"]==slot and slots[slot]==f["singleFileUploadRequest"]["fileChecksum"]
+                committed.update({master:entry(master,"CPLMaster",resOriginalRes={"size":len(jpeg),"downloadURL":"https://"+cdn+"/readback?sig="+flow},
+                                resOriginalVidComplRes={"size":len(video),"downloadURL":"https://"+cdn+"/companion?sig="+flow}),
+                                asset:entry(asset,"CPLAsset",masterRef={"recordName":master})})
+                live_events.append([case,"register",sha((master+asset).encode())])
+                if mode=="dual-lost":
+                    events.append([case,"POST",host,path,None])
+                    self.close_connection=True
+                    return
+                return self.send(200,[dict(cplMaster=master,cplAsset=asset,response={"status":200})])
             if path.endswith("/createUploadUrl"):
                 assert data["assets"]=={new:big_size if mode=="big" else len(jpeg)}
                 if mode=="private-slot":
@@ -278,6 +316,49 @@ class Peer(BaseHTTPRequestHandler):
                 participants=[dict(userIdentity=dict(userRecordName=k)) for k in (rnd(),rnd())]
                 return self.send(200,dict(records=[dict(zoneID=data["zoneID"],recordName="cloudkit.zoneshare",
                                                         participants=participants if mode!="no-identity" else [])]))
+            if mode.startswith("probe-") and path.endswith("/lookup"):
+                assert data["zoneID"]==scope
+                names=[r["recordName"] for r in data["records"]]
+                if names==[record]:
+                    return self.send(200,dict(records=[entry(record,"CPLAsset",masterRef=dict(recordName=master),isDeleted=0,isHidden=0,isExpunged=0)]))
+                if names==[master]:
+                    hostpart="192.168.10.8" if mode=="probe-private" else cdn
+                    return self.send(200,dict(records=[entry(master,"CPLMaster",resJPEGThumbRes=dict(size=len(thumb_bytes),
+                        downloadURL="https://"+hostpart+"/thumb?sig="+flow))]))
+                assert names==[master,asset] and len(committed)==2
+                return self.send(200,dict(records=list(committed.values())))
+            if mode.startswith("safe-"):
+                rev=tag+"x" if kept["trash"] else tag
+                photo=entry(subject,"CPLAsset",masterRef=dict(recordName=record),isHidden=0,isDeleted=int(kept["trash"]),isExpunged=0,assetDate=123456789)
+                photo["recordChangeTag"]=rev
+                if path.endswith("/zone"):
+                    z,=data["zones"]
+                    assert z["zoneID"]==scope and z["desiredRecordTypes"]==["CPLAsset"] and not z["reverse"]
+                    if "syncToken" not in z:
+                        return self.send(200,{"zones":[dict(zoneID=scope,records=[photo],moreComing=True,syncToken=mark)]})
+                    assert z["syncToken"]==mark
+                    if mode=="safe-other-owner":
+                        return self.send(200,{"zones":[dict(zoneID=scope,records=[dict(photo,recordName=rnd())],moreComing=False,syncToken=terminal_token)]})
+                    if mode=="safe-shift" and any(e[0]==case and e[3]=="/companion" for e in events):
+                        return self.send(503)
+                    if mode=="safe-cut":
+                        return self.send(503)
+                    return self.send(200,{"zones":[dict(zoneID=scope,records=[photo] if mode=="safe-duplicate" else [],moreComing=False,syncToken=terminal_token)]})
+                assert data["zoneID"]==scope
+                if path.endswith("/modify"):
+                    op,=data["operations"]
+                    assert data["atomic"] and op["operationType"]=="update" and not kept["trash"]
+                    assert op["record"]==dict(recordName=subject,recordType="CPLAsset",recordChangeTag=tag,fields={"isDeleted":{"value":1}})
+                    kept.update(trash=True,writes=kept["writes"]+1)
+                    photo["recordChangeTag"]=tag+"x"
+                    return self.send(200,dict(records=[dict(recordName=subject,recordType="CPLAsset",recordChangeTag=tag+"x",fields={})]))
+                assert path.endswith("/lookup") and [x["recordName"] for x in data["records"]]==[record,subject]
+                original=entry(record,"CPLMaster",isExpunged=0,isDeleted=0,
+                    resOriginalRes={"size":len(payload),"downloadURL":"https://"+cdn+"/media?sig="+flow},
+                    resOriginalVidComplRes={"size":len(video),"downloadURL":"https://"+cdn+"/companion?sig="+flow})
+                if mode=="safe-stale" and events[-1][3]=="/companion":
+                    original["recordChangeTag"]=rnd()
+                return self.send(200,dict(records=[original,photo]))
             if mode=="album-write":
                 assert data["zoneID"]==scope
                 if path.endswith("/lookup"):
@@ -414,6 +495,11 @@ class Peer(BaseHTTPRequestHandler):
                 row=entry(album,"CPLAlbum",albumType=0,albumNameEnc=base64.b64encode(album_state["name"].encode()).decode())
                 row["recordChangeTag"]=album_state["tag"]
                 return self.send(200,dict(records=[row]))
+            if mode.startswith("dual-"):
+                assert path.endswith("/lookup") and [r["recordName"] for r in data["records"]]==[master,asset]
+                assert len(committed)==2
+                live_events.append([case,"lookup",sha((master+asset).encode())])
+                return self.send(200,{"records":list(committed.values())})
             if mode in ("big","upload","interrupted-upload","duplicate","broken-link","bad-original","reconcile","moved","pair"):
                 assert path.endswith("/lookup") and [r["recordName"] for r in data["records"]]==[master,asset]
                 if mode=="moved" and events[-1][3]=="/readback":
@@ -527,7 +613,9 @@ class Peer(BaseHTTPRequestHandler):
                 assert not body and self.path.endswith("?dsid="+owner)
                 if mode=="no-room":
                     return self.send(200,dict(storageUsageInfo=dict(totalStorageInBytes=used,usedStorageInBytes=used)))
-                if mode in ("upload","interrupted-upload","duplicate","quota-full","lost-commit","big","abort","private-slot"):
+                if mode=="dual-quota":
+                    return self.send(200,dict(storageUsageInfo=dict(totalStorageInBytes=len(jpeg)+len(video)-1,usedStorageInBytes=0)))
+                if mode in ("probe-write","probe-bad") or mode.startswith("dual-") or mode in ("upload","interrupted-upload","duplicate","quota-full","lost-commit","big","abort","private-slot"):
                     return self.send(200,dict(storageUsageInfo=dict(totalStorageInBytes=1<<34,usedStorageInBytes=used)))
                 if mode=="invalid-quota":
                     return self.send(200,{"storageUsageInfo":{"usedStorageInBytes":used},"familyStorageUsageInfo":{"familyMembers":[{"fullName":user,"usageInBytes":used}]}})
@@ -595,6 +683,7 @@ with tempfile.TemporaryDirectory() as tmp:
     fixture = subprocess.run([exe,"--mobile","fixtures","sample"],cwd=root,capture_output=True,check=True)
     photo = (root/"sample"/fixture.stdout.decode().strip()).read_bytes()
     shutil.rmtree(root/"sample")
+    thumb_bytes=photo
     jpeg = photo[:2]+b"\xff\xfe\x00\x22"+rnd().encode()+photo[2:]
     (root/"new.jpg").write_bytes(jpeg)
     credentials = user+"\n"+password+"\n"
@@ -611,6 +700,8 @@ with tempfile.TemporaryDirectory() as tmp:
             alias.symlink_to(bus.split(",",1)[0].split("=",1)[1])
             env["DBUS_SESSION_BUS_ADDRESS"] = "unix:path="+str(alias)
         command=[exe,"direct","--local-ca",ca,"--port",str(server.server_port),account,*args]
+        if name=="dual-ok":
+            command=[exe,"--mobile","--local-ca",ca,"--port",str(server.server_port),"live-check","--write-live",*args[2:],"--confirm-write","--profile",account]
         if name.startswith("mobile-"):
             command=[exe,"--mobile","--local-ca",ca,"--port",str(server.server_port),*args,"--profile",account]
         if name=="mobile-unconfirmed":
@@ -681,7 +772,7 @@ with tempfile.TemporaryDirectory() as tmp:
             confidential(stored.stdout+stored.stderr)
             assert json.loads(stored.stdout)["owner"]==owner and json.dumps(code).encode() not in stored.stdout
         assert (p.returncode,reply["stage"],reply["codeAccepted"],reply["ok"]) == (expected,stage,accepted,not expected), (name,p.returncode,reply["stage"])
-        assert reply["authenticated"] == (not expected and stage not in ("logout","local-logout") or stage in ("verify-original","face","records/query","copy","reserve","commit","commit-uncertain","write-uncertain","source","download","records/lookup","quota","participants","changes/zone","records/modify") and bool(expected))
+        assert reply["authenticated"] == (not expected and stage not in ("logout","local-logout") or stage in ("thumbnail","selection","approval","local-copy","verify-original","face","records/query","copy","reserve","commit","commit-uncertain","write-uncertain","source","download","records/lookup","quota","participants","changes/zone","records/modify") and bool(expected))
         cases.append([case,name,p.returncode,reply["stage"],reply["codeAccepted"],reply["authenticated"]])
         files.append([case, sorted(file_sha(x) for x in root.iterdir() if x not in (ca,key))])
         return reply
@@ -691,9 +782,22 @@ with tempfile.TemporaryDirectory() as tmp:
     run("mobile-refresh",["session","refresh"],0,"renew")
     run("mobile-relogin",["live-check","--relogin"],0,"relogin",login,accepted=True)
     assert run("mobile-storage",["live-check","--storage"],0,"quota")["used"]==used
-    assert run("mobile-albums",["live-check","--albums"],0,"catalog")["albums"][album]==[subject,record]
-    assert run("mobile-people",["live-check","--people"],0,"catalog")["people"][person]==sorted([face,extra])
-    assert run("mobile-contract",["contract-check","--session",profile],0,"catalog")["collections"][folder]["folder"]
+    common={"codeAccepted","authenticated","ok","stage"}
+    report=run("mobile-albums",["live-check","--albums"],0,"albums")
+    witness("mobile-albums",sorted(common|{"albums","collections","reset"}),sorted(report))
+    assert set(report)==common|{"albums","collections","reset"} and report["albums"][album]==[subject,record]
+    report=run("mobile-people",["live-check","--people"],0,"people")
+    witness("mobile-people",sorted(common|{"persons","people","memories","reset"}),sorted(report))
+    assert set(report)==common|{"persons","people","memories","reset"} and report["people"][person]==sorted([face,extra])
+    probe=["contract-check","--session",profile]
+    report=run("mobile-contract",probe,0,"contract",behavior="probe-ok")
+    witness("mobile-contract",dict(snapshot=2,thumbnail=dict(bytes=len(photo),sha256=sha(photo))),
+            dict(snapshot=report["snapshot"],thumbnail=report["thumbnail"]))
+    assert set(report)==common|{"snapshot","thumbnail"} and report["snapshot"]==2
+    assert report["thumbnail"]==dict(bytes=len(photo),sha256=sha(photo))
+    run("mobile-private",probe,1,"thumbnail",behavior="probe-private")
+    run("mobile-bad",probe+["--upload","new.jpg",new,sha(jpeg),"--confirm-write"],1,"thumbnail",behavior="probe-bad")
+    assert not received and not committed
     create=["live-check","--album-create",folder,rnd(),"--confirm-write"]
     for phase in ("create","repeat-create"):
         assert run("mobile-"+phase,create,0,"collection",label+"\n","album-write")["id"]==created
@@ -764,7 +868,53 @@ with tempfile.TemporaryDirectory() as tmp:
     run("edited",verified,1,"copy",behavior="copy-ok")
     assert motion_file.read_bytes()==video[::-1]
     motion_file.write_bytes(video)
+    target=[zone,subject,record,"pair.jpg"]
+    stage=["plan-retention",*target,"123456790"]
+    for step,source in (("safe-cut","changes/zone"),("safe-duplicate","changes/zone"),("safe-stale","records/lookup"),("safe-corrupt","verify-original")):
+        run(step,stage,1,source,behavior=step)
+    proof=run("keep-plan",stage,0,"planned",behavior="safe-ok")["confirmation"]
+    command=["apply-retention",*target,"123456790"]
+    run("keep-denied",command+[rnd()],1,"approval",behavior="safe-ok")
+    run("keep-switch",command+[proof],1,"validate",behavior="switch")
+    assert not kept["trash"]
+    run("keep-apply",command+[proof],0,"retained",behavior="safe-ok")
+    assert kept==dict(trash=True,writes=1)
+    document("retained")
+    run("keep-repeat",command+[proof],1,"selection",behavior="safe-ok")
+    move=["quarantine",*target]
+    token_move=run("move-plan",["plan-cleanup",*target],0,"planned",behavior="safe-ok")["confirmation"]
+    run("move-cut",move+[token_move],1,"changes/zone",behavior="safe-cut")
+    run("move-shift",move+[token_move],1,"changes/zone",behavior="safe-shift")
+    run("move-other-owner",move+[token_move],1,"changes/zone",behavior="safe-other-owner")
+    run("move-switch",move+[token_move],1,"validate",behavior="switch")
+    run("move-stale",move+[token_move],1,"records/lookup",behavior="safe-stale")
+    run("move-denied",move+[proof],1,"approval",behavior="safe-ok")
+    document("unchanged")
+    run("move",move+[token_move],0,"quarantined",behavior="safe-ok")
+    document("quarantined")
+    still,=root.glob(".hold-*.still")
+    # Recover the interrupted two-component transition in either direction.
+    still.rename(root/"pair.jpg")
+    document("partial")
+    run("move-resume",move+[token_move],0,"quarantined",behavior="safe-ok")
+    document("resumed")
+    (root/"pair.jpg").write_bytes(video[::-1])
+    restore_local=["restore-local",*target,token_move]
+    run("move-conflict",restore_local,1,"local-copy",behavior="safe-ok")
+    assert (root/"pair.jpg").read_bytes()==video[::-1]
+    (root/"pair.jpg").unlink()
+    run("move-restore",restore_local,0,"restored-local",behavior="safe-ok")
+    document("restored")
+    assert (root/"pair.jpg").read_bytes()==payload and motion_file.read_bytes()==video
+    assert not list(root.glob(".hold-*"))
     run("upload-digest",["upload",zone,new,"new.jpg","0"*64],1,"source",behavior="upload")
+    uploaded=run("mobile-probe-write",probe+["--upload","new.jpg",new,sha(jpeg),"--confirm-write"],0,"readback",behavior="probe-write")
+    witness("mobile-probe-write",[master,asset,sha(photo)],[uploaded["master"],uploaded["asset"],uploaded["thumbnail"]["sha256"]])
+    assert uploaded["thumbnail"]==dict(bytes=len(photo),sha256=sha(photo)) and uploaded["master"]==master and uploaded["asset"]==asset
+    assert received==[sha(jpeg)] and len(committed)==2
+    probe_received=received.copy()
+    new,received,committed=str(uuid.uuid4()),[],{}
+    master,asset=rnd(),rnd()
     for step in ("upload","repeat-upload"):
         answer=run(step,["upload",zone,new,"new.jpg",sha(jpeg)],0,"readback",behavior="upload")
         assert answer["master"]==master and answer["asset"]==asset
@@ -796,6 +946,24 @@ with tempfile.TemporaryDirectory() as tmp:
     run("missing-motion",livecheck,1,"verify-original",behavior="reconcile")
     run("bad-motion",livecheck[:-1]+[sha(payload)],1,"verify-original",behavior="pair")
     assert run("verify-live",livecheck,0,"verified",behavior="pair")["paired"]
+    (root/"new.mov").write_bytes(video)
+    for behavior in ("dual-lost","dual-ok"):
+        new,companion,master,asset=str(uuid.uuid4()),str(uuid.uuid4()),rnd(),rnd()
+        slot_ids,slots,committed=[new,companion],{},{}
+        duo=["upload-live",zone,new,"new.jpg",original,companion,"new.mov",sha(video)]
+        if behavior=="dual-lost":
+            run("dual-quota",duo,1,"quota",behavior="dual-quota")
+            run("dual-lost",duo,1,"commit",behavior=behavior)
+            run("dual-uncertain",duo,1,"commit-uncertain",behavior=behavior)
+            recover=["recover-upload",zone,new,master,asset]
+            run("dual-corrupt",recover,1,"verify-original",behavior="dual-corrupt")
+            run("dual-recover",recover,0,"reconciled",behavior=behavior)
+        else:
+            run("dual-ok",duo,0,"readback",behavior=behavior)
+        answer=run(behavior+"-repeat",duo,0,"readback",behavior=behavior)
+        assert answer["paired"] and answer["master"]==master and answer["asset"]==asset
+        assert list(slots.values())==[original,sha(video)] and len(committed)==2
+    (root/"new.mov").unlink()
     first_upload=received.copy()
     new,received,committed=str(uuid.uuid4()),[],{}
     master,asset=rnd(),rnd()
@@ -938,7 +1106,7 @@ with tempfile.TemporaryDirectory() as tmp:
     if "FL_DIRECT" in os.environ:
         report = dict(revision=os.environ["EXPECTED_SHA"],run=os.environ["GITHUB_RUN_ID"],
             attempt=os.environ["GITHUB_RUN_ATTEMPT"], archive=sha(Path(os.environ["FL_ARCHIVE"]).read_bytes()),
-            program=sha(exe.read_bytes()), cases=cases, server=events, files=files, source=sha(payload), uploaded=first_upload+received, original=original, clip=clip,clipPrefix=clip_prefix,interrupted=interrupted,
-            collections=collections,edits=edits,streamed=streamed,big=big_hash,outcomes=outcomes,vectors=vectors,writes=writes,ranges=ranges,motion=sha(video),edited=sha(video[::-1]),prefix=sha(video[:65536]),cursors=observed,chain=[sha(x.encode()) for x in tokens])
+            program=sha(exe.read_bytes()), cases=cases, server=events, files=files, source=sha(payload), uploaded=probe_received+first_upload+received, original=original, clip=clip,clipPrefix=clip_prefix,interrupted=interrupted,
+            safety=safety,paired=live_events,collections=collections,edits=edits,streamed=streamed,big=big_hash,outcomes=outcomes,vectors=vectors,writes=writes,ranges=ranges,motion=sha(video),edited=sha(video[::-1]),prefix=sha(video[:65536]),cursors=observed,chain=[sha(x.encode()) for x in tokens])
         Path(os.environ["FL_DIRECT"]).write_text(json.dumps(report))
 print("PASS installed direct SRP, device and SMS challenges, session rotation, download and conditional favorite")

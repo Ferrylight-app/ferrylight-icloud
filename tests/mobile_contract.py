@@ -176,7 +176,10 @@ if __name__=="__main__":
             assert set(re.findall(rb"--[a-z-]+",result[1])) >= {
                 b"--write",b"--write-big-video",b"--albums",b"--people",b"--storage",b"--relogin",
                 b"--album-create",b"--album-add",b"--session",b"--upload",b"--test-ca",b"--confirm-write"}
-            for phrase in (b"session login",b"login <session-file>",b"contract-check --session <session-file> [--upload <dir>]",
+            assert result[1]==Path("src/bin/mobile-help.txt").read_bytes()
+            for phrase in (b"--profile PROFILE",b"--local-ca CA --port PORT",b"--album-create FOLDER JOB",b"--album-add ALBUM ASSET",
+                           b"--write FILE JOB SHA256",b"--write-live JOB JPG SHA256 SLOT MOV SHA256",b"session logout (local only)",
+                           b"session login",b"login <session-file>",b"contract-check --session <session-file> [--upload <dir>]",
                            b"--album-create <folderId> <name> [<since>]",b"--album-add <albumId> <assetId>...",
                            b"fixtures <dir>",b"--write <fixtures-dir>",b"Append --confirm-write",b"unavailable"):
                 assert phrase in result[1]

@@ -58,8 +58,8 @@ def expected(key):
     if key in JSON:
         return result(key,fields(key))
     if key=="argv.0":
-        # Complete reviewed usage, including write confirmation and unsupported live mode.
-        return dict(observation((0,"","",[])),out="d9847dd4cc726fe03b162389d11c3f5035f785de6b6478dc2ca91042931b13c1")
+        # Complete reviewed usage, including write confirmation and separate legacy usage.
+        return dict(observation((0,"","",[])),out="a284d229355f2bc5c9d83dbba25a858d11cf92d7dd73d6e4f2ea258bbdfbaff5")
     if key=="fixtures.error":
         return observation((1,"","Fixture destination must be a private directory\n",[]))
     out="Fixture sign-in complete. Session saved in Secret Service.\n"

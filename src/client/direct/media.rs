@@ -124,6 +124,26 @@ impl Direct<'_> {
                 lib.create_collection(job, Some(parent), false, label.trim())
             }
             ("add-member", [album, asset]) => lib.add_member(album, id(asset)?),
+            ("albums" | "people", []) => {
+                lib.collection_pages(true, false, false)?;
+                let fields = if op == "albums" {
+                    &["persons", "people", "memories"][..]
+                } else {
+                    &["albums", "collections"][..]
+                };
+                let report = lib.session.result.as_object_mut().ok_or(Failure)?;
+                for key in fields {
+                    report.remove(*key);
+                }
+                lib.session.pending = false;
+                lib.session.stage(op);
+                Ok(())
+            }
+            ("contract", []) => lib.probe(),
+            ("contract", [job, file, digest]) => {
+                lib.probe()?;
+                lib.upload(job, file, digest, None)
+            }
             ("catalog", []) => lib.collection_pages(true, false, false),
             ("catalog", [opt]) if opt == "--labels" => lib.collection_pages(true, true, false),
             ("catalog-changes", []) => lib.collection_pages(true, false, true),
@@ -144,6 +164,12 @@ impl Direct<'_> {
                 let label = lib.session.prompt(ask, "Album name")?;
                 lib.rename(name, version, label.trim())
             }
+            #[cfg(target_os = "linux")]
+            (
+                "plan-retention" | "apply-retention" | "plan-cleanup" | "quarantine"
+                | "restore-local",
+                [asset, master, name, rest @ ..],
+            ) => lib.safety(op, asset, id(master)?, name, rest),
             ("check-retention", [asset, master, name, cutoff]) => {
                 let cutoff = cutoff.parse::<u64>().map_err(|_| Failure)?;
                 let now = std::time::SystemTime::now()
@@ -161,7 +187,10 @@ impl Direct<'_> {
             ("verify-live", [master, asset, still, movie]) => {
                 lib.verify_registration(master, id(asset)?, still, Some(movie))
             }
-            ("upload", [group, name, digest]) => lib.upload(group, name, digest),
+            ("upload", [group, name, digest]) => lib.upload(group, name, digest, None),
+            ("upload-live", [group, name, digest, slot, file, checksum]) => {
+                lib.upload(group, name, digest, Some((slot, file, checksum)))
+            }
             ("original", [record, digest]) => lib.original(record, digest),
             ("download", [record, name, digest]) => lib.download(record, name, digest, None),
             ("download", [record, name, digest, opt, motion]) if opt == "--motion" => {

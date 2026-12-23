@@ -33,6 +33,8 @@ def test(source, sha):
                 dict(direct,edited=direct["motion"]),
                 dict(direct,writes=[w for w in direct["writes"] if w[0]!=next(c[0] for c in direct["cases"] if c[1]=="gap-apply")]),
                 dict(direct,server=[e for e in direct["server"] if e[0]!=next(c[0] for c in direct["cases"] if c[1]=="gap-retry")]),
+                dict(direct,safety=direct["safety"][:-1]),dict(direct,paired=direct["paired"][1:]),
+                dict(direct,paired=[[*direct["paired"][0][:2],direct["motion"]],*direct["paired"][1:]]),
                 dict(direct,edits=[]),dict(direct,streamed=[]),
                 dict(direct,collections=direct["collections"][1:]),
                 dict(direct,collections=[[*direct["collections"][0][:3],"0"*64],*direct["collections"][1:]]),

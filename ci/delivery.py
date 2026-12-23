@@ -43,14 +43,14 @@ def gateway(row, revision, archive):
 def direct(row, revision, archive):
     """Check each observed operation against the installed product, never a gateway trace."""
     import os
-    require(set(row) == set("revision run attempt archive program cases server files source original uploaded writes ranges motion edited prefix cursors chain vectors outcomes clip clipPrefix interrupted streamed big edits collections".split()))
+    require(set(row) == set("revision run attempt archive program cases server files source original uploaded writes ranges motion edited prefix cursors chain vectors outcomes clip clipPrefix interrupted streamed big edits collections paired safety".split()))
     require(row["revision"] == revision and row["run"] == os.environ["GITHUB_RUN_ID"]
             and row["attempt"] == os.environ["GITHUB_RUN_ATTEMPT"])
     require(row["archive"] == hashlib.sha256(archive.read_bytes()).hexdigest())
     program = (archive.parent/"cloud.bin").read_bytes()
     require(program.startswith(b"\x7fELF") and row["program"] == hashlib.sha256(program).hexdigest())
     require(all(re.fullmatch("[0-9a-f]{64}",row[k]) for k in ("source","original")))
-    require(row["uploaded"] == [row["original"]]*3+[row["clip"]] and row["source"] != row["original"])
+    require(row["uploaded"] == [row["original"]]*4+[row["clip"]] and row["source"] != row["original"])
     records, network, snapshots = [], [], []
     ids = set()
     outcomes=[]
@@ -144,8 +144,45 @@ def direct(row, revision, archive):
         expected_files[expected_files.index(row["motion"])]=row["edited"]
         expect("edited",1,"copy",read,authenticated=True)
         expected_files[expected_files.index(row["edited"])]=row["motion"]
+        scan=[validate,delta,delta]
+        compare=[lookup,["GET",cdn,"/media",200],["GET",cdn,"/companion",200],lookup]
+        full=scan+compare
+        cut=[validate,delta,delta[:-1]+[503]]
+        expect("safe-cut",1,"changes/zone",cut,authenticated=True)
+        expect("safe-duplicate",1,"changes/zone",scan,authenticated=True)
+        expect("safe-stale",1,"records/lookup",full,authenticated=True)
+        expect("safe-corrupt",1,"verify-original",full[:-1],authenticated=True)
+        expect("keep-plan",0,"planned",full,authenticated=True)
+        expect("keep-denied",1,"approval",scan,authenticated=True)
+        expect("keep-switch",1,"validate",[validate])
+        expect("keep-apply",0,"retained",full+[modify]+full[1:],authenticated=True)
+        expect("keep-repeat",1,"selection",scan,authenticated=True)
+        expect("move-plan",0,"planned",full,authenticated=True)
+        expect("move-cut",1,"changes/zone",cut,authenticated=True)
+        expect("move-shift",1,"changes/zone",full+cut[1:],authenticated=True)
+        expect("move-other-owner",1,"changes/zone",scan,authenticated=True)
+        expect("move-switch",1,"validate",[validate])
+        expect("move-stale",1,"records/lookup",full,authenticated=True)
+        expect("move-denied",1,"approval",scan,authenticated=True)
+        expect("move",0,"quarantined",full+scan[1:],authenticated=True)
+        expect("move-resume",0,"quarantined",full+scan[1:],authenticated=True)
+        expected_files.append(row["edited"])
+        expect("move-conflict",1,"local-copy",[validate],authenticated=True)
+        expected_files.pop()
+        expect("move-restore",0,"restored-local",[validate],authenticated=True)
+        ids_by_name={r[1]:r[0] for r in row["cases"]}
+        visible=[row["source"],row["motion"],None,None]
+        held=[None,None,row["source"],row["motion"]]
+        mixed=[row["source"],None,None,row["motion"]]
+        require(row["safety"]==[[ids_by_name[key],action,1,*layout] for key,action,layout in (
+            ("keep-apply","retained",visible),("move-denied","unchanged",visible),
+            ("move","quarantined",held),("move","partial",mixed),
+            ("move-resume","resumed",held),("move-restore","restored",visible))])
         expect("upload-digest",1,"source",[validate],authenticated=True)
         upload="p99-photosupload.icloud.com"
+        contract=[c("records/query"),c("records/query"),lookup,lookup,["GET",cdn,"/thumb",200]]
+        expect("mobile-probe-write",0,"readback",[validate]+contract+quota[1:]+[["POST",upload,"/photosupload/createUploadUrl",200],
+            ["POST",cdn,"/upload",200],["POST",upload,"/photosupload/putAsset",200],lookup],authenticated=True)
         expect("upload",0,"readback",quota+[["POST",upload,"/photosupload/createUploadUrl",200],
             ["POST",cdn,"/upload",200],["POST",upload,"/photosupload/putAsset",200],lookup],authenticated=True)
         expect("repeat-upload",0,"readback",read,authenticated=True)
@@ -170,6 +207,29 @@ def direct(row, revision, archive):
         expect("missing-motion",1,"verify-original",read+[original],authenticated=True)
         expect("bad-motion",1,"verify-original",read+[original,motion],authenticated=True)
         expect("verify-live",0,"verified",read+[original,motion,lookup],authenticated=True)
+        expected_files.append(row["motion"])
+        parts=quota+[reserve,["POST",cdn,"/upload",200]]*2
+        check_pair=[lookup,original,motion,lookup]
+        expect("dual-quota",1,"quota",quota,authenticated=True)
+        expect("dual-lost",1,"commit",parts+[commit+[None]],authenticated=True)
+        expect("dual-uncertain",1,"commit-uncertain",[validate],authenticated=True)
+        expect("dual-corrupt",1,"verify-original",read+[original,motion],authenticated=True)
+        expect("dual-recover",0,"reconciled",[validate]+check_pair,authenticated=True)
+        expect("dual-lost-repeat",0,"readback",[validate]+check_pair,authenticated=True)
+        expect("dual-ok",0,"readback",parts+[commit+[200]]+check_pair*2,authenticated=True)
+        expect("dual-ok-repeat",0,"readback",[validate]+check_pair,authenticated=True)
+        expected_files.pop()
+        require(len(row["paired"])==17)
+        seen=[]
+        index={r[1]:r[0] for r in row["cases"]}
+        for name,counts in (("dual-lost",{"dual-corrupt":1,"dual-recover":2,"dual-lost-repeat":2}),
+                            ("dual-ok",{"dual-ok":4,"dual-ok-repeat":2})):
+            marker=row["paired"][len(seen)+2][2]
+            require(re.fullmatch("[0-9a-f]{64}",marker) and marker not in [r[2] for r in seen])
+            seen.extend([[index[name],"part",row["original"]],[index[name],"part",row["motion"]],[index[name],"register",marker]])
+            for key,count in counts.items():
+                seen.extend([[index[key],"lookup",marker]]*count)
+        require(row["paired"]==seen)
         expected_files.append(row["clip"])
         expect("cancel-stream",-15,None,quota+[reserve,["POST",cdn,"/upload",None]],None,None)
         expect("mobile-unconfirmed",2,None,[],None,None)
@@ -221,7 +281,8 @@ def direct(row, revision, archive):
         expect("recover",0,"delta",read+[modify,lookup,delta,lookup],authenticated=True)
         expect("again",1,"records/lookup",read,authenticated=True)
         by_name = {r[1]:r[0] for r in row["cases"]}
-        proofs=[("catalog","membership"),("catalog","crops"),("catalog","hierarchy"),
+        proofs=[(k,k) for k in ("mobile-albums","mobile-people","mobile-contract","mobile-probe-write")]
+        proofs+=[("catalog","membership"),("catalog","crops"),("catalog","hierarchy"),
                 ("labels","persons"),("labels","memories"),("album-feed","invalidated"),("album-expired","reset")]
         proofs.extend((k,k) for k in queries)
         proofs.append(("cover","cover"))
@@ -287,9 +348,14 @@ def direct(row, revision, archive):
         expect("mobile-refresh",0,"renew",[account],authenticated=True)
         expect("mobile-relogin",0,"relogin",proof+[trust,account],True,True)
         expect("mobile-storage",0,"quota",[validate,s("storageUsageInfo")],authenticated=True)
-        for label in ("albums","people","contract"):
-            expect("mobile-"+label,0,"catalog",[validate,c("changes/zone"),c("changes/zone")],authenticated=True)
+        for label in ("albums","people"):
+            expect("mobile-"+label,0,label,[validate,c("changes/zone"),c("changes/zone")],authenticated=True)
         lookup,modify=c("records/lookup"),c("records/modify")
+        snapshot=[validate,c("records/query"),c("records/query"),lookup,lookup]
+        thumb=["GET",cdn,"/thumb",200]
+        expect("mobile-contract",0,"contract",snapshot+[thumb],authenticated=True)
+        expect("mobile-private",1,"thumbnail",snapshot,authenticated=True)
+        expect("mobile-bad",1,"thumbnail",snapshot+[thumb],authenticated=True)
         expect("mobile-create",0,"collection",[validate,lookup,modify,lookup],authenticated=True)
         created=records[-1]
         expect("mobile-repeat-create",0,"collection",[validate,lookup,lookup],authenticated=True)
@@ -313,7 +379,7 @@ def direct(row, revision, archive):
     # These are installed read paths. Destructive edits and Live registration
     # are not inferred from linked records or two independent transfers.
     return {"direct.login","direct.challenge","direct.restore","direct.renewal",
-            "direct.logout","direct.account","direct.delta","direct.mutation","direct.restore_deleted","direct.trash","direct.albums","direct.people"}
+            "direct.logout","direct.account","direct.delta","direct.mutation","direct.restore_deleted","direct.trash","direct.albums","direct.people","direct.retention","direct.cleanup"}
 
 
 def missing(observed):

@@ -30,6 +30,131 @@ fn options() -> OpenOptions {
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     o
 }
+
+struct Source<'a> {
+    group: &'a str,
+    name: &'a str,
+    digest: &'a str,
+    file: File,
+    size: u64,
+    millis: u64,
+}
+impl<'a> Source<'a> {
+    fn open(s: &mut Direct<'_>, group: &'a str, name: &'a str, digest: &'a str) -> Result<Self> {
+        check(
+            group.len() == 36
+                && group.bytes().enumerate().all(|(i, c)| {
+                    if matches!(i, 8 | 13 | 18 | 23) {
+                        c == b'-'
+                    } else {
+                        c.is_ascii_hexdigit()
+                    }
+                }),
+        )?;
+        filename(name)?;
+        let mut f = options().open(name)?;
+        let m = f.metadata()?;
+        let size = m.len();
+        check(m.is_file() && m.nlink() == 1 && (8..=(1 << 34)).contains(&size))?;
+        let mut head = [0; 8];
+        f.read_exact(&mut head)?;
+        match name.to_ascii_lowercase().rsplit('.').next() {
+            Some("jpg" | "jpeg") => {
+                let mut end = [0; 2];
+                f.seek(std::io::SeekFrom::End(-2))?;
+                f.read_exact(&mut end)?;
+                check(head.starts_with(&[255, 216]) && end == [255, 217])?
+            }
+            Some("mov" | "mp4") => check(&head[4..8] == b"ftyp")?,
+            _ => return Err(Failure),
+        }
+        let millis = m
+            .modified()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| Failure)?
+            .as_millis() as u64;
+
+        let mut input = Self {
+            group,
+            name,
+            digest,
+            file: f,
+            size,
+            millis,
+        };
+        input.verify(s)?;
+        Ok(input)
+    }
+    fn verify(&mut self, s: &mut Direct<'_>) -> Result<()> {
+        let file = &mut self.file;
+        let size = self.size;
+        let digest = self.digest;
+        file.rewind()?;
+        let mut h = Sha256::new();
+        let mut buffer = [0; 65536];
+        let mut left = size;
+        while left > 0 {
+            s.active()?;
+            let n = file.read(&mut buffer)?;
+            check(n > 0 && n as u64 <= left)?;
+            h.update(&buffer[..n]);
+            left -= n as u64;
+        }
+        check(file.metadata()?.len() == size && crate::hex(&h.finalize()) == digest)?;
+        file.rewind()?;
+        Ok(())
+    }
+    fn send(&mut self, s: &mut Direct<'_>, host: &str) -> Result<V> {
+        let group = self.group;
+        let size = self.size;
+        let mut retry = true;
+        let r = loop {
+            let (_, reservation) = s.call(
+                "reserve",
+                host,
+                &format!("/photosupload/createUploadUrl?dsid={}", s.owner),
+                "POST",
+                json!({"zoneName":"PrimarySync","assets":{(group):size}}),
+                &[200],
+            )?;
+            let (cdn, path) = signed(&reservation["uploadUrls"][group])?;
+            s.stage("transfer");
+            s.active()?;
+            let req = s
+                .request("POST", cdn, path)
+                .body(&self.file)
+                .map_err(|_| Failure)?;
+            let req = s
+                .agent
+                .configure_request(req)
+                .timeout_global(Some(Duration::from_secs(300)))
+                .build();
+            let response = s.agent.run(req);
+            s.active()?;
+            match response {
+                Ok(r) => {
+                    check(matches!(r.status().as_u16(), 200 | 201))?;
+                    break r;
+                }
+                Err(ureq::Error::Io(_)) if retry => {
+                    retry = false;
+                    self.verify(s)?;
+                }
+                Err(_) => return Err(Failure),
+            }
+        };
+        self.verify(s)?;
+        let receipt = &Direct::parse(r)?["singleFile"];
+        check(
+            receipt.as_object().is_some_and(|o| !o.is_empty())
+                && (receipt.get("size").is_none() || receipt["size"] == size),
+        )?;
+
+        Ok(
+            json!({"fileName":self.name,"lastModDate":self.millis,"timeZoneOffset":0,"singleFileUploadRequest":receipt}),
+        )
+    }
+}
 impl Library<'_, '_> {
     // A caller may nominate a candidate from a delta. Never infer identity
     // from the filename, original size or a successful HTTP status alone.
@@ -37,7 +162,7 @@ impl Library<'_, '_> {
         self.session.stage("commit-uncertain");
         let mut job = self.session.state["imports"][group].clone();
         check(job["pending"] == true && job.get("phase").is_none() && job["scope"] == self.key)?;
-        self.verify_registration(master, asset, text(&job["digest"])?, None)?;
+        self.verify_registration(master, asset, text(&job["digest"])?, job["movie"].as_str())?;
         job["master"] = json!(master);
         job["asset"] = json!(asset);
         job["pending"] = json!(false);
@@ -53,16 +178,38 @@ impl Library<'_, '_> {
         still: &str,
         movie: Option<&str>,
     ) -> Result<()> {
+        self.verify_remote(master, asset, still, movie, None)
+    }
+    fn verify_remote(
+        &mut self,
+        master: &str,
+        asset: &str,
+        still: &str,
+        movie: Option<&str>,
+        expected: Option<(&str, &str, bool)>,
+    ) -> Result<()> {
         check(master != asset && self.z["zoneName"] == "PrimarySync")?;
         let rows = self.lookup(&[master, asset])?;
         let zone = self.z.clone();
         let linked = |pair: &[V]| -> Result<()> {
+            if let Some((original, version, deleted)) = expected {
+                check(
+                    tag(&pair[0])? == original
+                        && tag(&pair[1])? == version
+                        && field(&pair[1], "isDeleted") == i32::from(deleted)
+                        && field(&pair[1], "isHidden") == 0
+                        && field(&pair[1], "isExpunged") == 0
+                        && field(&pair[0], "isDeleted") == 0
+                        && field(&pair[0], "isExpunged") == 0
+                        && field(&pair[0], "resOriginalVidComplRes").is_null() == movie.is_none(),
+                )?;
+            }
             check(
                 pair[0]["recordType"] == "CPLMaster"
                     && pair[1]["recordType"] == "CPLAsset"
                     && pair.iter().all(|r| r["zoneID"] == zone)
                     && field(&pair[1], "masterRef")["recordName"] == master
-                    && !flag(&pair[1], "isDeleted")?
+                    && flag(&pair[1], "isDeleted")? == expected.is_some_and(|x| x.2)
                     && !flag(&pair[1], "isExpunged")?,
             )
         };
@@ -119,115 +266,66 @@ impl Library<'_, '_> {
         self.session.result["paired"] = json!(movie.is_some());
         Ok(())
     }
-    pub(super) fn upload(&mut self, group: &str, name: &str, digest: &str) -> Result<()> {
+
+    pub(super) fn upload(
+        &mut self,
+        group: &str,
+        name: &str,
+        digest: &str,
+        movie: Option<(&str, &str, &str)>,
+    ) -> Result<()> {
         let s = &mut self.session;
         s.stage("source");
-        check(
-            self.z["zoneName"] == "PrimarySync"
-                && group.len() == 36
-                && group.bytes().enumerate().all(|(i, c)| {
-                    if matches!(i, 8 | 13 | 18 | 23) {
-                        c == b'-'
-                    } else {
-                        c.is_ascii_hexdigit()
-                    }
-                }),
-        )?;
-        filename(name)?;
-        let mut f = options().open(name)?;
-        let m = f.metadata()?;
-        let size = m.len();
-        check(m.is_file() && m.nlink() == 1 && (8..=(1 << 34)).contains(&size))?;
-        let mut head = [0; 8];
-        f.read_exact(&mut head)?;
-        match name.to_ascii_lowercase().rsplit('.').next() {
-            Some("jpg" | "jpeg") => {
-                let mut end = [0; 2];
-                f.seek(std::io::SeekFrom::End(-2))?;
-                f.read_exact(&mut end)?;
-                check(head.starts_with(&[255, 216]) && end == [255, 217])?
-            }
-            Some("mov" | "mp4") => check(&head[4..8] == b"ftyp")?,
-            _ => return Err(Failure),
+        check(self.z["zoneName"] == "PrimarySync")?;
+        let mut still = Source::open(s, group, name, digest)?;
+        let size = still.size;
+        let mut total = size;
+        let mut identity = json!({"name":name,"digest":digest,"scope":self.key});
+        let mut clip = None;
+        if let Some((slot, file, checksum)) = movie {
+            // The pinned client documents only a one-file registration.
+            // Keep the two-receipt extension confined to the isolated peer.
+            check(
+                s.port.is_some()
+                    && group != slot
+                    && name.ends_with(".jpg")
+                    && file == format!("{}.mov", name.strip_suffix(".jpg").ok_or(Failure)?)
+                    && checksum != digest,
+            )?;
+            let companion = Source::open(s, slot, file, checksum)?;
+            total += companion.size;
+            clip = Some(companion);
+            identity["movie"] = json!(checksum);
+            identity["slot"] = json!(slot);
         }
-        let verify = |s: &mut Direct<'_>, file: &mut File| -> Result<()> {
-            file.rewind()?;
-            let mut h = Sha256::new();
-            let mut buffer = [0; 65536];
-            let mut left = size;
-            while left > 0 {
-                s.active()?;
-                let n = file.read(&mut buffer)?;
-                check(n > 0 && n as u64 <= left)?;
-                h.update(&buffer[..n]);
-                left -= n as u64;
-            }
-            check(file.metadata()?.len() == size && crate::hex(&h.finalize()) == digest)?;
-            file.rewind()?;
-            Ok(())
-        };
-        verify(s, &mut f)?;
         let host = service(&s.upload, &["photosupload", "uploadphotos"])?;
         if let Some(job) = s.state["imports"].get(group) {
-            check(job["name"] == name && job["digest"] == digest)?;
+            check(
+                job["name"] == name
+                    && job["digest"] == digest
+                    && job["movie"] == identity["movie"]
+                    && job["slot"] == identity["slot"]
+                    && (job["scope"].is_null() || job["scope"] == self.key),
+            )?;
         } else {
-            s.state["imports"][group] =
-                json!({"digest":digest,"name":name,"phase":"transfer","pending":true});
+            let mut job = identity.clone();
+            job["phase"] = json!("transfer");
+            job["pending"] = json!(true);
+            s.state["imports"][group] = job;
             s.save()?;
         }
         if s.state["imports"][group]["phase"] == "transfer" {
             s.quota(&[])?;
-            check(number(&s.result["total"])? - number(&s.result["used"])? >= size)?;
-            // A transfer receipt alone does not register a library item.
-            // Only a failed body transfer may be retried. Never repeat putAsset.
-            let mut retry = true;
-            let r = loop {
-                let (_, reservation) = s.call(
-                    "reserve",
-                    &host,
-                    &format!("/photosupload/createUploadUrl?dsid={}", s.owner),
-                    "POST",
-                    json!({"zoneName":"PrimarySync","assets":{(group):size}}),
-                    &[200],
-                )?;
-                let (cdn, path) = signed(&reservation["uploadUrls"][group])?;
-                s.stage("transfer");
-                s.active()?;
-                let req = s.request("POST", cdn, path).body(&f).map_err(|_| Failure)?;
-                let req = s
-                    .agent
-                    .configure_request(req)
-                    .timeout_global(Some(Duration::from_secs(300)))
-                    .build();
-                let response = s.agent.run(req);
-                s.active()?;
-                match response {
-                    Ok(r) => {
-                        check(matches!(r.status().as_u16(), 200 | 201))?;
-                        break r;
-                    }
-                    Err(ureq::Error::Io(_)) if retry => {
-                        retry = false;
-                        verify(s, &mut f)?;
-                    }
-                    Err(_) => return Err(Failure),
-                }
-            };
-            verify(s, &mut f)?;
-            let receipt = &Direct::parse(r)?["singleFile"];
-            check(
-                receipt.as_object().is_some_and(|o| !o.is_empty())
-                    && (receipt.get("size").is_none() || receipt["size"] == size),
-            )?;
-            s.state["imports"][group] =
-                json!({"digest":digest,"name":name,"pending":true,"scope":self.key});
+            check(number(&s.result["total"])? - number(&s.result["used"])? >= total)?;
+            let mut files = vec![still.send(s, &host)?];
+            if let Some(other) = clip.as_mut() {
+                files.push(other.send(s, &host)?);
+                still.verify(s)?;
+            }
+            identity["pending"] = json!(true);
+            s.state["imports"][group] = identity.clone();
             s.save()?;
-            let millis = m
-                .modified()?
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_err(|_| Failure)?
-                .as_millis() as u64;
-            let (status,v)=s.call("commit",&host,&format!("/photosupload/putAsset?dsid={}",s.owner),"POST",json!({"zoneName":"PrimarySync","importGroup":group,"localTimeZoneId":"UTC","files":[{"fileName":name,"lastModDate":millis,"timeZoneOffset":0,"singleFileUploadRequest":receipt}]}),&[200,201,409])?;
+            let (status,v)=s.call("commit",&host,&format!("/photosupload/putAsset?dsid={}",s.owner),"POST",json!({"zoneName":"PrimarySync","importGroup":group,"localTimeZoneId":"UTC","files":files}),&[200,201,409])?;
             let row = one(&v)?;
             check(matches!(
                 row["response"]
@@ -237,36 +335,94 @@ impl Library<'_, '_> {
                     .unwrap_or(status.into()),
                 200 | 201 | 409
             ))?;
-            if status == 409 || row["response"]["status"] == 409 {
-                let master = id(text(&row["cplMaster"])?)?;
-                let asset = id(text(&row["cplAsset"])?)?;
-                self.verify_registration(master, asset, digest, None)?;
+
+            let master = id(text(&row["cplMaster"])?)?;
+            let asset = id(text(&row["cplAsset"])?)?;
+            if movie.is_some() || status == 409 || row["response"]["status"] == 409 {
+                self.verify_registration(master, asset, digest, movie.map(|p| p.2))?;
             }
-            let s = &mut self.session;
-            s.state["imports"][group] = json!({"digest":digest,"name":name,"pending":false,"master":id(text(&row["cplMaster"])?)?,"asset":id(text(&row["cplAsset"])?)?});
-            s.save()?;
+            identity["pending"] = json!(false);
+            identity["master"] = json!(master);
+            identity["asset"] = json!(asset);
+            self.session.state["imports"][group] = identity;
+            self.session.save()?;
         }
-        let s = &mut self.session;
-        let job = s.state["imports"][group].clone();
+        let job = self.session.state["imports"][group].clone();
         if job["pending"] != false {
-            s.stage("commit-uncertain");
+            self.session.stage("commit-uncertain");
             return Err(Failure);
         }
-        check(job["digest"] == digest && job["name"] == name)?;
-        let rows = self.lookup(&[text(&job["master"])?, text(&job["asset"])?])?;
-        check(
-            rows[0]["recordType"] == "CPLMaster"
-                && rows[1]["recordType"] == "CPLAsset"
-                && !flag(&rows[1], "isDeleted")?
-                && !flag(&rows[1], "isExpunged")?
-                && field(&rows[1], "masterRef")["recordName"] == job["master"]
-                && field(&rows[0], "resOriginalRes")["size"] == size,
-        )?;
+        if let Some((_, _, checksum)) = movie {
+            self.verify_registration(
+                text(&job["master"])?,
+                text(&job["asset"])?,
+                digest,
+                Some(checksum),
+            )?;
+        } else {
+            let rows = self.lookup(&[text(&job["master"])?, text(&job["asset"])?])?;
+            check(
+                rows[0]["recordType"] == "CPLMaster"
+                    && rows[1]["recordType"] == "CPLAsset"
+                    && !flag(&rows[1], "isDeleted")?
+                    && !flag(&rows[1], "isExpunged")?
+                    && field(&rows[1], "masterRef")["recordName"] == job["master"]
+                    && field(&rows[0], "resOriginalRes")["size"] == size,
+            )?;
+        }
         self.session.stage("readback");
         for k in ["master", "asset"] {
             self.session.result[k] = job[k].clone()
         }
         self.session.result["bytes"] = json!(size);
+        Ok(())
+    }
+    pub(super) fn probe(&mut self) -> Result<()> {
+        self.smart("ALL")?;
+        let ids = self.session.result["items"].take();
+        self.session
+            .result
+            .as_object_mut()
+            .ok_or(Failure)?
+            .remove("items");
+        let assets = array(&ids)?;
+        let asset = text(assets.first().ok_or(Failure)?)?;
+        let row = &self.lookup(&[asset])?[0];
+        check(
+            row["recordType"] == "CPLAsset"
+                && !flag(row, "isHidden")?
+                && !flag(row, "isDeleted")?
+                && !flag(row, "isExpunged")?,
+        )?;
+        let master = id(text(&field(row, "masterRef")["recordName"])?)?;
+        let original = &self.lookup(&[master])?[0];
+        check(
+            original["recordType"] == "CPLMaster"
+                && !flag(original, "isDeleted")?
+                && !flag(original, "isExpunged")?,
+        )?;
+        self.session.stage("thumbnail");
+        let res = field(original, "resJPEGThumbRes");
+        let size = number(&res["size"])?;
+        check((4..=LIMIT as u64).contains(&size))?;
+        let (host, path) = signed(&res["downloadURL"])?;
+        let mut r = self
+            .session
+            .send(self.session.request("GET", host, path), &[])?;
+        check(r.status().as_u16() == 200)?;
+        let mut bytes = Zeroizing::new(Vec::new());
+        r.body_mut()
+            .as_reader()
+            .take(size + 1)
+            .read_to_end(&mut bytes)?;
+        check(
+            bytes.len() as u64 == size
+                && bytes.starts_with(&[255, 216])
+                && bytes.ends_with(&[255, 217]),
+        )?;
+        self.session.stage("contract");
+        self.session.result["snapshot"] = json!(assets.len());
+        self.session.result["thumbnail"] = json!({"bytes":size,"sha256":hash(&*bytes)});
         Ok(())
     }
     pub(super) fn face(
@@ -447,6 +603,8 @@ impl Library<'_, '_> {
         expected: &str,
         motion: Option<&str>,
     ) -> Result<()> {
+        let key = hash(json!([self.key, record, name]).to_string());
+        check(self.session.state["heldCopies"][&key] != true)?;
         let row = &self.lookup(&[record])?[0];
         check(row["recordType"] == "CPLMaster")?;
         self.session.stage("download");
@@ -577,21 +735,30 @@ impl Library<'_, '_> {
                 dir.sync_all()?
             }
         }
-        for (tmp, _, _) in ready {
+        let mut ownership = Vec::new();
+        for (tmp, out, _) in ready {
+            let file = fs::symlink_metadata(&out)?;
+            let staged = fs::symlink_metadata(&tmp)?;
+            check(file.dev() == staged.dev() && file.ino() == staged.ino())?;
+            ownership.push(json!([file.dev(), file.ino()]));
             fs::remove_file(tmp)?
         }
         dir.sync_all()?;
-        // Bound receipts so losing an old one only disables the preflight.
-        let key = hash(json!([self.key, record, name]).to_string());
+        // Never evict ownership evidence for a held file or interrupted pair.
+        let protected = self.session.state["heldCopies"].clone();
         if let Some(receipts) = self.session.state["copies"].as_object_mut() {
             if receipts.len() >= 32 {
-                receipts.clear();
+                receipts.retain(|k, _| protected[k] == true);
+                check(receipts.len() < 32)?;
             }
         }
         self.session.state["copies"][key] =
-            json!({"tag":tag(row)?,"still":expected,"motion":motion});
+            json!({"tag":tag(row)?,"still":expected,"motion":motion,"ownership":ownership});
         self.session.pending = true;
         self.session.result["bytes"] = json!(total);
         Ok(())
     }
 }
+
+#[cfg(target_os = "linux")]
+mod safety;

@@ -761,11 +761,32 @@ fn mobile_direct(args: &[String]) -> Option<ExitCode> {
         }
         ["live-check", "--storage"] => vec!["account"],
         ["live-check", "--relogin"] => vec!["relogin"],
-        ["live-check", "--albums" | "--people"] => vec!["catalog", "PrimarySync"],
+        ["live-check", "--albums"] => vec!["albums", "PrimarySync"],
+        ["live-check", "--people"] => vec!["people", "PrimarySync"],
+        ["live-check", "--write-live", job, jpg, still, slot, mov, movie, "--confirm-write"] => {
+            vec![
+                "upload-live",
+                "PrimarySync",
+                job,
+                jpg,
+                still,
+                slot,
+                mov,
+                movie,
+            ]
+        }
+        ["live-check", "--recover-upload", job, master, asset, "--confirm-write"] => {
+            vec!["recover-upload", "PrimarySync", job, master, asset]
+        }
+        ["contract-check", "--session", p, "--upload", file, job, hash, "--confirm-write"]
+            if named == Some(*p) =>
+        {
+            vec!["contract", "PrimarySync", job, file, hash]
+        }
         ["live-check"] => vec!["delta", "PrimarySync"],
         ["contract-check", "--session", p] if named.is_none() || named == Some(*p) => {
             profile = p;
-            vec!["catalog", "PrimarySync"]
+            vec!["contract", "PrimarySync"]
         }
         ["live-check", "--write", file, job, hash, "--confirm-write"] => {
             vec!["upload", "PrimarySync", job, file, hash]
@@ -814,7 +835,7 @@ fn mobile(args: &[String]) -> ExitCode {
     };
     match words.as_slice() {
         ["--help"] => {
-            println!("{usage}\n--write-big-video is a separate generator script option. Use contract-check --session PROFILE --upload DIR for synthetic MP4 files.\nFor local HTTPS append -u PROFILE --test-ca PATH. Use a disposable vault.\nSession actions: login, status, refresh, logout. contract-check reads a snapshot and verifies a thumbnail before optional upload.\nAppend --confirm-write before the profile for album creation, album membership or uploads.\nTrusted fixture relogin expects a fresh synthetic proof on stdin.\nUpload names are supplied as a JSON names array on stdin.\nNoninteractive compatibility mode. Interactive login and changes to live libraries are unavailable.\n{HELP}");
+            print!("{}",include_str!("mobile-help.txt"));
             ExitCode::SUCCESS
         }
         ["session","login"] => failure(1,"Session login failed; previous stored snapshot retained. Stop sources before recovery."),

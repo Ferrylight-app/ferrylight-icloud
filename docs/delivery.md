@@ -25,13 +25,13 @@ the entire mobile and automation contract. No production service was contacted.
 | variants | Selected normalized variants and paired resources | All upstream fallback combinations |
 | metadata | Selected sidecars and metadata projection | Complete metadata round trip |
 | download | Real pinned transfer, SHA-256, range restart | Production CDN shapes and redirects |
-| upload | Gateway chunk transfer, duplicate detection and reconciliation | Direct restart, denied reservation, duplicate, broken link and uncertain commit tested. Large video streaming and candidate reconciliation tested, new Live registration open |
+| upload | Gateway chunk transfer, duplicate detection and reconciliation | Direct restart, denied reservation, duplicate, broken link and uncertain commit tested. Large video streaming and candidate reconciliation tested, two-receipt Live registration is loopback-only |
 | dedup | Gateway manifest identity and local ownership checks | Cross-provider identity reconciliation |
 | mutations | Gateway delta and direct conditional favorite readback | Direct hide, unhide, soft trash and restore confirmed by lookup and delta. Permanent erasure unsupported |
-| retention | Direct age and complete-copy checks | Product deletion approvals and remote confirmation |
-| cleanup | Direct non-destructive local and remote copy checks | End-to-end authorized cleanup against a real provider |
+| retention | Installed per-asset approval, full traversal, conditional trash and readback | Provider behavior outside synthetic tests |
+| cleanup | Installed quarantine and restoration with dual-copy verification | Linux only, no permanent removal |
 | offline | Cache read and queue, replay export | Complete offline mutation synchronization |
-| mobile_cli | Direct login, read, create, add, upload and local logout subset plus fixture aliases | Installed full command execution independent of private observations |
+| mobile_cli | Direct login, separate views, snapshot, thumbnail, create, add, upload and local logout subset plus fixture aliases | Installed full command execution independent of private observations |
 | options | Native subset plus Python launcher | All 66 option families executed through product paths |
 | automation | Profile metadata sync and watch | Full provider, UI and notification behavior |
 | isolation | Separate profile leases and local-only namespace | Simultaneous direct accounts across machines |
@@ -80,8 +80,11 @@ links, crop bytes, invalidation and reset. The server verifies create, add and
 rename separately. A verified existing Live pair does not demonstrate paired
 registration. Upload therefore stays open, including after a successful
 large stream. The installed mobile subset does not certify full CLI parity.
-The installed CLI also runs both read-only copy checks against the synthetic
-peer. Neither partial preflight counts as full retention or cleanup.
+For paired uploads the peer additionally observes both component hashes,
+one registration and recovery after a lost reply. The two-receipt request
+shape lacks independent upstream confirmation. Retention and cleanup require
+the installed approval, write, readback and filesystem observations in addition
+to both preflights. The peer uses synthetic data and a temporary directory.
 The release Android consumer and separate loopback consumer run on x86_64.
 An arm64 ELF in the AAR does not establish physical device behavior.
 The 35 regression groups above and the delivery keys have different scopes.
