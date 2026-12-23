@@ -117,6 +117,12 @@ def audit(bundle):
     preflight = bundle["preflight"]
     if int(choose(preflight["before"],preflight["after"]))!=series[0]["cpu"] or preflight["cpu"]!=series[0]["cpu"]:
         raise ValueError("unexpected affinity")
+    machine=preflight.get("machine",{})
+    if not all(machine.get(k) for k in ("model","kernel","quota","siblings","allowed")):
+        raise ValueError("missing runner metadata")
+    if (machine["allowed"] != sorted(map(int,preflight["before"])) or
+            preflight.get("seconds") != [3,5] or preflight.get("affinity") != [series[0]["cpu"]]):
+        raise ValueError("invalid warmup or affinity")
     statuses = [audit_series(report, index) for index, report in enumerate(series)]
     if statuses != [0]*3 or bundle["statuses"] != statuses:
         raise ValueError("blocked series")
@@ -160,7 +166,19 @@ def prepare():
     block = bytes(65536)
     while time.monotonic()<until:
         hashlib.sha256(block).digest()
-    return dict(cpu=cpu, before=before, after=after)
+    def read(path):
+        try:
+            return Path(path).read_text().strip() or "unavailable"
+        except OSError:
+            return "unavailable"
+    model=next((line.split(":",1)[1].strip() for line in read("/proc/cpuinfo").splitlines()
+                if line.startswith("model name") and ":" in line),"unavailable")
+    machine=dict(model=model,kernel=platform.release(),allowed=allowed,
+                 quota=read("/sys/fs/cgroup/cpu.max"),
+                 siblings=read(f"/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list"),
+                 governor=read(f"/sys/devices/system/cpu/cpu{cpu}/cpufreq/scaling_governor"))
+    return dict(cpu=cpu, before=before, after=after,machine=machine,seconds=[3,5],
+                affinity=sorted(os.sched_getaffinity(0)))
 
 
 def run(base, candidate, index):
@@ -169,7 +187,7 @@ def run(base, candidate, index):
         raise RuntimeError("CPU affinity unavailable")
     fixture()
     report = dict(template=TEMPLATE, expected=EXPECTED, arch=platform.machine(),
-                  rust=subprocess.check_output(["rustc", "-V"], text=True).strip(),
+                  rust=Path(base).with_name("compiler").read_text().strip(),
                   binaries=[hashlib.sha256(Path(p).read_bytes()).hexdigest() for p in (base, candidate)],
                   cpu=cpu, warmup=500, samples=5000, rounds={key: [] for key in ROUNDS})
     for i in range(PAIRS):

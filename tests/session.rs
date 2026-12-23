@@ -80,3 +80,15 @@ fn sms_code_result_is_scoped_to_the_active_challenge() {
         );
     }
 }
+
+#[test]
+fn authenticated_revocation_and_expiry_are_terminal() {
+    use ferrylight_icloud::session::must_clear;
+    for status in [0, 200, 403, 429, 503] {
+        assert!(!must_clear(100, 99, status));
+        assert!(must_clear(100, 100, status));
+    }
+    for status in [401, 421] {
+        assert!(must_clear(100, 1, status));
+    }
+}

@@ -124,3 +124,14 @@ fn verified(channel: Channel, status: u16, body: &str) -> Result<bool, Error> {
     }
     Ok(code.get("valid") == Some(&Value::Bool(true)))
 }
+
+/// Whether a host must discard the session after an authenticated response.
+/// Use status zero for a local expiry check. Never pass an anonymous CDN response.
+pub fn must_clear(expires: u64, now: u64, status: u64) -> bool {
+    now >= expires || revoked(status)
+}
+
+/// Only authenticated requests may revoke a host session.
+pub(crate) fn revoked(status: u64) -> bool {
+    matches!(status, 401 | 421)
+}

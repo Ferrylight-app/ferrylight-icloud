@@ -12,3 +12,4 @@ dbus-run-session -- bash -ec '
     export FERRYLIGHT_TEST_VAULT=disposable
     python3 tests/cloud.py "$1"
 ' -- "$1"
+python3 -B tests/vault_pair.py "$1"

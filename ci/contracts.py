@@ -10,6 +10,7 @@ MEDIA = "signed HTTPS batch refresh, scoped dedup, disk limit, killed resume and
 FUZZ = {"edge_corpus": "1000000 edge-guided page and transaction mutations",
         "cli_corpus": "512 CLI argument and metadata mutations"}
 OPERATIONS = {
+    "vault_pair":"independent vaults, switch, offline recovery, expiry, revocation and reprovision",
     "login_https": "HTTPS frame binding, ADP permission, throttling and isolated sign-in",
     "challenge_https": "HTTPS device and SMS challenges, cooldown, invalid code, lock and trust",
     "sessions_https": "HTTPS vault denial, rotation, cross-process revocation and logout",
@@ -52,7 +53,6 @@ REFERENCE = {
 # Every remaining gap requires an independent validator. A matching string in a
 # report cannot satisfy it. Remove a gap only together with its executable test.
 GAPS = {
-    "sessions": "Check revocation between independent host vaults, including Android",
     "mobile_cli": "Compare command output and statuses against the isolated mobile runner",
     "options": "Compare effects and exit codes for all 66 options and conflicts",
     "automation": "Exercise concurrent worker shutdown, SMTP, hooks and web UI",
@@ -66,7 +66,7 @@ REQUIRE = {
     "stdio": "sdk mcp",
     "login": "login_https debug_login_https no_implicit_retries_or_unrequested_fallback",
     "challenge": "challenge_https debug_challenge_https sms_code_result_is_scoped_to_the_active_challenge",
-    "sessions": "sessions_https debug_sessions_https tls logout_is_terminal_even_on_store_failure",
+    "sessions": "android_vault vault_pair debug_vault_pair authenticated_revocation_and_expiry_are_terminal sessions_https debug_sessions_https tls logout_is_terminal_even_on_store_failure",
     "account": "account_https debug_account_https usage_accounts_for_quota_and_owner",
     "zones": "wire wire_reference provider tls scoped_pagination_delta_and_version_priority",
     "albums": "wire wire_reference provider album_hierarchy_and_tombstones_are_atomic",

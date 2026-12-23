@@ -3,5 +3,6 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <application android:allowBackup="false" android:usesCleartextTraffic="false">
         <activity android:name=".Probe" android:exported="true"/>
+        <activity android:name=".SessionProbe" android:exported="true"/>
     </application>
 </manifest>

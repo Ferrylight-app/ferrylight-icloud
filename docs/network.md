@@ -177,3 +177,18 @@ list operations, auth-only and only-print-filenames. Invalid combinations return
 On Linux a watched pass observes SIGINT and SIGTERM during HTTP and sleep, stops the transport
 and exits 130 without clearing the session. A failed pass stops the watch. This is a serial
 worker. Notification scripts, SMTP, web UI and upstream failure retry policy are unimplemented.
+
+### Separate compilation and timing jobs
+
+Use `bash ci/paired.sh build` on a clean checkout and `bash ci/paired.sh measure` on a second
+checkout of the same commit, after copying target/timers intact. In CI two regular hosted Ubuntu
+jobs separate compilation from timing. The first job exports a checksum manifest digest via job
+outputs. The second verifies it, the two binaries, compiler identity file, revisions and driver hash
+before enabling execution. No compilation or installation runs in the timing job. For local replay
+set BUILD_DIGEST to the SHA-256 of target/timers/SHA256SUMS from the trusted build. Running
+ci/paired.sh without an argument executes both phases locally without machine isolation.
+
+The raw bundle records the kernel, CPU model, allowed mask, effective affinity, logical siblings,
+governor and cgroup quota when exposed. The verifier recomputes CPU selection and checks the fixed
+preflight and series. Runtime scheduling, virtual host contention and frequency changes remain
+outside the client's control. Preserve the entire bundle on every outcome.

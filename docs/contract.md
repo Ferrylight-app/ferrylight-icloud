@@ -12,7 +12,7 @@ page | normalized visible photo page | ordered zone-scoped items, duplicates, Li
 stdio | initialized client, named fixture | one text block, no external IO | reject unknown tools and arguments | run report | [Read-only client lifecycle](../tests/sdk.py) | Revalidate on each SHA and attempt
 login | region, account, credential provider | authenticated session or challenge, ADP approval | throttling, bad credentials, service unavailable | run report | [Local HTTPS, synthetic challenges and Secret Service](../tests/auth_wire.py) | Revalidate the synthetic protocol on each SHA and attempt
 challenge | trusted device, SMS, resend, web prompt | validate code, trust or cancel | expired, locked, invalid, push unavailable | run report | [Local HTTPS, synthetic challenges and Secret Service](../tests/auth_wire.py) | Revalidate the synthetic protocol on each SHA and attempt
-sessions | persist, validate, refresh, re-login, sign out | scoped secure store, clear on logout | corrupt, expired, offline, storage failure | pending | [Local HTTPS, synthetic challenges and Secret Service](../tests/auth_wire.py) | Independent host vaults and Android revocation
+sessions | persist, validate, refresh, re-login, sign out | scoped secure store, clear on logout | corrupt, expired, offline, storage failure | run report | [Secret Service](../tests/vault_pair.py), [rotation](../tests/auth_wire.py) and [Android Keystore](../tests/android_sessions.py) | Require both Linux builds and the emulator on the same SHA
 account | owner, participants, quota | identity, usage and available storage | forbidden, quota exceeded | run report | [Stateful loopback HTTPS and installed CLI](../tests/operations.py) | Revalidate the synthetic protocol on each SHA and attempt
 zones | owned and invited shared, personal | list libraries, counts, indexing status | missing zone, partial index, timeout | run report | [Synthetic HTTPS and restart evidence](../tests/wire.py) | Revalidate on each SHA and attempt
 albums | folder hierarchy, smart and user albums | memberships, ordering, album cursors | missing parent, stale token | run report | [Synthetic HTTPS and restart evidence](../tests/wire.py) | Revalidate on each SHA and attempt
@@ -140,3 +140,29 @@ manifest and recomputes the archive checksums. Acceptance requires rejection of 
 The Android replay comparison includes album order, group membership, quota, account mismatch,
 missing albums and invalid filters. This exercises the public CLI in the emulator. It does not
 establish compatibility with the separate mobile CLI or the Kotlin fallback.
+
+## Required outcomes and verification methods
+
+Owner requirements include the combined CLI and client behavior, safe session isolation and
+recovery, independent Android and web integration evidence, zero open high or critical findings
+and leaks, comparable release measurements and no confirmed loss above 10%. Retain the A/A control,
+three complete interleaved series and all raw data. A noisy control blocks acceptance. A synthetic
+pass establishes only the tested contract. It does not show production service compatibility.
+
+The concrete tools below are engineering choices for collecting evidence. They are replaceable
+only with reviewed equivalent evidence. Until then the automated checks remain mandatory.
+
+* Sessions use two disposable Linux Secret Service instances and a standalone emulator Activity.
+  The latter encrypts synthetic profiles with Android Keystore and calls the same Rust expiry and
+  revocation decision as the CLI over a test-only integer JNI interface. A pinned loopback TLS
+  service checks per-account tokens through six process starts. Re-run with ci/platform.sh on a
+  disposable Android-capable runner. The app, physical devices, Kotlin fallback and UniFFI require
+  separate evidence. This Activity is not a production Android vault implementation.
+* The isolated mobile CLI comparison requires observable outputs, status and effects on equivalent
+  synthetic input. A particular private runner or a physical phone is not a substitute for that
+  comparison. No private source, session traces or signing material belongs in this repository.
+* Re-run ci/dependencies.sh, ci/secrets.sh, ci/fuzz.sh and tests on the same clean revision. Scanner
+  success alone cannot establish that all findings are resolved. Independent review is the proposed
+  way to establish severity and disposition, including the absence of unresolved high or critical issues.
+* A dedicated machine is a proposed remedy for noise, not evidence by itself. Compare all four
+  implementations on equivalent data with matching results. The native budget alone is insufficient.

@@ -190,12 +190,11 @@ impl<S: Store> Client<S> {
 
     pub fn check(&mut self) -> Result<(), Error> {
         let s = self.session.as_ref().ok_or(Error::Expired)?;
-        if SystemTime::now()
+        let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_err(|_| Error::Io)?
-            .as_secs()
-            >= s.expires
-        {
+            .as_secs();
+        if crate::session::must_clear(s.expires, now, 0) {
             self.logout()?;
             return Err(Error::Expired);
         }
@@ -234,7 +233,7 @@ impl<S: Store> Client<S> {
                 }
                 Err(e) => return Err(e),
                 Ok(r) => match r.code {
-                    401 | 421 if auth => {
+                    code if auth && crate::session::revoked(code) => {
                         self.logout()?;
                         return Err(Error::Expired);
                     }

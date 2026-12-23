@@ -41,8 +41,14 @@ class Controls(unittest.TestCase):
             for row in group:
                 row["order"].reverse()
         def bundle(item):
-            return dict(series=[item,middle,report],statuses=[0,0,0], preflight=dict(cpu=0,before={"0":[0]*8},after={"0":[1]*8}))
+            return dict(series=[item,middle,report],statuses=[0,0,0], preflight=dict(cpu=0,seconds=[3,5],affinity=[0],
+                        machine=dict(model="test",kernel="test",allowed=[0],quota="max",siblings="0"),before={"0":[0]*8},after={"0":[1]*8}))
         audit(bundle(report))
+        for key in ("machine","affinity","seconds"):
+            bad=bundle(report)
+            del bad["preflight"][key]
+            with self.assertRaises(ValueError):
+                audit(bad)
         with self.assertRaises(ValueError):
             audit(dict(series=[report],statuses=[0]))
         with self.assertRaises(ValueError):
@@ -53,10 +59,20 @@ class Controls(unittest.TestCase):
         rounds["control"][0]["order"].reverse()
         with self.assertRaises(ValueError):
             audit(bundle(report))
+        for key in ("machine","affinity","seconds"):
+            bad=bundle(report)
+            del bad["preflight"][key]
+            with self.assertRaises(ValueError):
+                audit(bad)
         rounds["control"][0]["order"].reverse()
         rounds["repeat"].pop()
         with self.assertRaises(ValueError):
             audit(bundle(report))
+        for key in ("machine","affinity","seconds"):
+            bad=bundle(report)
+            del bad["preflight"][key]
+            with self.assertRaises(ValueError):
+                audit(bad)
 
     def test_cpu_preflight(self):
         before = {"2":[0]*8, "10":[0]*8}

@@ -238,7 +238,7 @@ impl<S: Store> Cloud<S> {
             false,
             Some((&body, self.ca.as_deref())),
         )?;
-        if matches!(r.code, 401 | 421) {
+        if crate::session::revoked(r.code) {
             self.logout()?;
             return Err(Error::Expired);
         }

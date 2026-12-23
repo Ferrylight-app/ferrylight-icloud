@@ -59,7 +59,30 @@ jobs:
           path: target/preview-${{ env.EXPECTED_SHA }}/
           if-no-files-found: error
           retention-days: 7
+  build-timers:
+    outputs:
+      digest: ${{ steps.compile.outputs.digest }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - id: compile
+        run: |
+          rustup toolchain install 1.91.1 --profile minimal
+          rustup override set 1.91.1
+          bash ci/paired.sh build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: timers-${{ env.EXPECTED_SHA }}-${{ github.run_attempt }}
+          path: target/timers/
+          if-no-files-found: error
+          retention-days: 7
   performance:
+    needs: build-timers
     outputs:
       digest: ${{ steps.seal.outputs.digest }}
     runs-on: ubuntu-24.04
@@ -69,12 +92,14 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-          fetch-depth: 0
-      - name: Paired release builds with A/A control
-        run: |
-          rustup toolchain install 1.91.1 --profile minimal
-          rustup override set 1.91.1
-          bash ci/paired.sh
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: timers-${{ env.EXPECTED_SHA }}-${{ github.run_attempt }}
+          path: target/timers
+      - name: Measure all three series on a fresh runner
+        env:
+          BUILD_DIGEST: ${{ needs.build-timers.outputs.digest }}
+        run: bash ci/paired.sh measure
       - id: seal
         run: |
           mkdir target/results
