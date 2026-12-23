@@ -66,3 +66,5 @@ The following checks exercise normalized input only. These groups remain pending
 * variants also use tests/reference.py against the pinned upstream, described in [replay](replay.md).
 * download, paths, integrity, resources and redirects use tests/transfer.rs and the installed CLI in ci/package.sh.
 * cancellation and redaction use tests/scan.rs and tests/replay.rs.
+* upload, dedup and offline retry use tests/upload.rs against an injected transport. The paired upload test cancels after
+  one 64 KiB chunk, resumes from the reserved offset and resolves a lost commit reply by checking remote evidence.

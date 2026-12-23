@@ -3,6 +3,7 @@ pub mod albums;
 pub mod library;
 pub mod scan;
 pub mod transfer;
+pub mod upload;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;

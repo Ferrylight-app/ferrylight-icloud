@@ -93,3 +93,8 @@ assert!(scan.snapshot("local-profile").unwrap().is_empty());
 [Replay a library](docs/replay.md) to apply token-bound changes and verify a scripted download.
 This separate offline CLI can export one verified file into an explicitly supplied private directory.
 The MCP server exposes neither replay nor filesystem operations.
+
+The Rust `upload::send` API accepts a caller-provided transport and one or two in-memory byte slices.
+[The mock transport](tests/upload.rs) illustrates the reservation, resume, commit and reconciliation contract.
+A production transport must bind the reservation to the account, zone and ordered content evidence,
+authenticate the destination and verify all received bytes before committing. No network adapter is included.
