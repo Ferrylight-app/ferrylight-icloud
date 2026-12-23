@@ -295,17 +295,28 @@ def notify(a,mail_secret):
         if getattr(a,"direct_notice",False):
             msg=(f"From: {sender}\nTo: {a.notification_email}\nSubject: Ferrylight session expired\n"
                  f"Date: {date}\n\n{a.username} requires sign-in.")
-        try:
-            with smtplib.SMTP(a.smtp_host,a.smtp_port,local_hostname="localhost",timeout=3) as client:
-                if not a.smtp_no_tls:
-                    context = ssl.create_default_context(cafile=a.test_ca)
-                    context.minimum_version = ssl.TLSVersion.TLSv1_3
-                    client.starttls(context=context)
-                if a.smtp_username:
-                    client.login(a.smtp_username,mail_secret)
-                client.sendmail(sender,a.notification_email,msg)
-        except (OSError,ValueError):
-            failed=True
+        # Retry only an explicit temporary rejection before acceptance.
+        # Disconnects (including after DATA) leave delivery ambiguous.
+        for attempt in range(2):
+            try:
+                with smtplib.SMTP(a.smtp_host,a.smtp_port,local_hostname="localhost",timeout=3) as client:
+                    if not a.smtp_no_tls:
+                        context = ssl.create_default_context(cafile=a.test_ca)
+                        context.minimum_version = ssl.TLSVersion.TLSv1_3
+                        client.starttls(context=context)
+                    if a.smtp_username:
+                        client.login(a.smtp_username,mail_secret)
+                    try:
+                        client.sendmail(sender,a.notification_email,msg)
+                    except smtplib.SMTPDataError as failure:
+                        if not (getattr(a,"direct_notice",False) and attempt==0 and 400<=failure.smtp_code<500):
+                            raise
+                    else:
+                        break
+            except (OSError,ValueError):
+                failed=True
+                break
+            time.sleep(1)
     return not failed
 
 
@@ -498,7 +509,7 @@ def sync_catalog(args):
 
 
 def direct_profiles(args):
-    """Read from existing Secret Service profiles. Never interact with a browser or request a password."""
+    """Restore a protected profile, or explicitly reauthenticate its bound owner."""
     class DirectArgs(argparse.ArgumentParser):
         def error(self, message):
             self.exit(2, "Invalid direct options\n")
@@ -509,7 +520,8 @@ def direct_profiles(args):
     parser.add_argument("--local-ca")
     parser.add_argument("--port",type=int)
     parser.add_argument("-u","--username",action="append",required=True)
-    parser.add_argument("--password-provider",choices=["keyring"],default="keyring")
+    parser.add_argument("--password-provider",choices=["keyring","console"],default="keyring")
+    parser.add_argument("--mfa-provider",choices=["console"])
     parser.add_argument("--smtp-host",choices=["127.0.0.1"])
     parser.add_argument("--smtp-port",type=int)
     parser.add_argument("--smtp-username")
@@ -535,6 +547,14 @@ def direct_profiles(args):
             (not 0<a.port<65536 or not a.local_ca) or
             a.notification_script and not Path(a.notification_script).is_absolute()):
         parser.error("")
+    if a.mfa_provider and a.password_provider!="console":
+        parser.error("")
+    if a.password_provider=="console":
+        # Direct reads the terminal itself with echo disabled. A pipe must
+        # belong to exactly one owner and cannot share notification input.
+        if (len(a.username)!=1 or not a.auth_only or a.watch_with_interval or a.webui_api or a.webui_host
+                or a.notification_script or a.notification_email or a.smtp_password):
+            parser.error("")
     # Only a local sink, explicit recipients, and no credentials without STARTTLS.
     mail_secret=None
     a.test_ca=a.local_ca
@@ -578,7 +598,7 @@ def profile_loop(a,feed,mail_secret):
         states[i]=dict(status=state,cycles=states[i]["cycles"]+int(state=="idle"))
         feed.snapshot=dict(states[i],profiles=states.copy())
     peer=[] if a.port is None else ["--local-ca",a.local_ca,"--port",str(a.port)]
-    op=["restore"] if a.auth_only else ["libraries"] if a.list_libraries else ["albums",a.library]
+    op=["relogin"] if a.password_provider=="console" else ["restore"] if a.auth_only else ["libraries"] if a.list_libraries else ["albums",a.library]
     while True:
         failed=False
         for index,user in enumerate(a.username,1):
@@ -586,8 +606,9 @@ def profile_loop(a,feed,mail_secret):
                 return 130
             publish(index-1,"reading")
             # Wait for the previous child to stop before advancing to another vault.
-            with subprocess.Popen([a.client,"direct",*peer,user,*op],stdin=subprocess.DEVNULL,
-                                  stdout=subprocess.PIPE,stderr=subprocess.DEVNULL) as child:
+            interactive=a.password_provider=="console"
+            with subprocess.Popen([a.client,"direct",*peer,user,*op],stdin=None if interactive else subprocess.DEVNULL,
+                                  stdout=subprocess.PIPE,stderr=None if interactive else subprocess.DEVNULL) as child:
                 try:
                     end=time.monotonic()+180
                     while True:

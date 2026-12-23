@@ -127,6 +127,27 @@ impl Direct<'_> {
         }
         self.result["total"] = json!(total);
         self.result["used"] = json!(used);
+        let mut categories = BTreeMap::new();
+        if let Some(media) = v.get("storageUsageByMedia") {
+            check(array(media)?.len() <= 128)?;
+            for item in array(media)? {
+                let key = id(text(&item["mediaKey"])?)?;
+                let bytes = number(&item["usageInBytes"])?;
+                check(bytes <= total && categories.insert(key, bytes).is_none())?;
+            }
+        }
+        // Never expose arbitrary provider labels, account names or media keys.
+        self.result["categoryBytes"] = json!(categories.values().collect::<Vec<_>>());
+        let quota = &v["quotaStatus"];
+        check(quota.is_null() || quota.is_object())?;
+        for (src, dst) in [("almost-full", "almostFull"), ("overQuota", "overQuota")] {
+            self.result[dst] = json!(match quota.get(src) {
+                None => false,
+                Some(value) => value.as_bool().ok_or(Failure)?,
+            });
+        }
+        self.result["free"] = json!(total - used);
+        self.result["full"] = json!(used == total);
         self.result["familyBytes"] = json!(amounts);
         Ok(())
     }

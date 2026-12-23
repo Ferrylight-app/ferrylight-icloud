@@ -159,7 +159,7 @@ impl<'a> Source<'a> {
             }
         };
         self.verify(s)?;
-        let receipt = &Direct::parse(r)?["singleFile"];
+        let receipt = &s.parse(r)?["singleFile"];
         check(
             receipt.as_object().is_some_and(|o| !o.is_empty())
                 && (receipt.get("size").is_none() || receipt["size"] == size),
@@ -479,6 +479,19 @@ impl Library<'_, '_> {
             if self.session.state["audits"][group].is_null() {
                 let changes = self.audit_delta(group)?;
                 check(changes[asset]["trash"] == false && changes[asset]["hidden"] == false)?;
+                let metadata = &self.lookup(&[asset])?[0];
+                check(
+                    metadata["recordType"] == "CPLAsset"
+                        && field(metadata, "masterRef")["recordName"] == master
+                        && changes[asset]["tag"] == tag(metadata)?,
+                )?;
+                let date = number(field(metadata, "assetDate"))?;
+                check(date > 0)?;
+                let located = metadata["fields"]
+                    .as_object()
+                    .ok_or(Failure)?
+                    .keys()
+                    .any(|k| k.starts_with("location"));
                 let seed = hash(format!("control/{}/{group}", self.key));
                 let control = format!(
                     "{}-{}-8{}-a{}-{}",
@@ -489,8 +502,7 @@ impl Library<'_, '_> {
                     &seed[20..32]
                 );
                 check(self.session.state["imports"][&control].is_null())?;
-                self.session.state["audits"][group] =
-                    json!({"control":control,"asset":asset,"master":master});
+                self.session.state["audits"][group] = json!({"control":control,"asset":asset,"master":master,"date":date,"located":located});
                 self.session.save()?;
             }
             let audit = self.session.state["audits"][group].clone();
@@ -499,6 +511,21 @@ impl Library<'_, '_> {
             self.session.stage("audit");
             let r = &self.session.result;
             check(r["duplicate"] == true && r["asset"] == asset && r["master"] == master)?;
+            let metadata = &self.lookup(&[asset])?[0];
+            check(
+                metadata["recordType"] == "CPLAsset"
+                    && field(metadata, "masterRef")["recordName"] == master
+                    && number(field(metadata, "assetDate"))? > 0
+                    && field(metadata, "assetDate") == &audit["date"]
+                    && audit["located"]
+                        == metadata["fields"]
+                            .as_object()
+                            .ok_or(Failure)?
+                            .keys()
+                            .any(|k| k.starts_with("location")),
+            )?;
+            self.session.result["captureTimeMs"] = audit["date"].clone();
+            self.session.result["hasLocation"] = audit["located"].clone();
             self.session.state["audits"][group]["confirmed"] = json!(true);
             self.session.save()?;
             self.session.stage("duplicate-verified");

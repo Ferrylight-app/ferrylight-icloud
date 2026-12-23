@@ -4,7 +4,12 @@ set -euo pipefail
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 while read -r sha deb; do
-    curl -fsSL --retry 3 "https://mirrors.edge.kernel.org/ubuntu/$deb" -o "$tmp/helper.deb"
+    # Change mirror only on transport failure. A completed response must
+    # pass the original pinned checksum before any helper is unpacked.
+    curl -fsSL --proto '=https' --retry 2 --retry-all-errors --max-time 60 \
+        "https://mirrors.edge.kernel.org/ubuntu/$deb" -o "$tmp/helper.deb" ||
+        curl -fsSL --proto '=https' --retry 2 --retry-all-errors --max-time 60 \
+            "https://archive.ubuntu.com/ubuntu/$deb" -o "$tmp/helper.deb"
     echo "$sha  $tmp/helper.deb" | sha256sum -c -
     dpkg-deb -x "$tmp/helper.deb" "$tmp/root"
 done < ci/keyring.lock

@@ -155,7 +155,7 @@ def single_file_upload(row):
 def direct(row, revision, archive):
     """Check each observed operation against the installed product, never a gateway trace."""
     import os
-    require(set(row) == set("revision run attempt archive program launcher audit notices commands controls interval contracts options profiles registrations readbacks indexChecks cases server files source original uploaded writes ranges motion edited prefix cursors chain vectors outcomes movie clip clipPrefix interrupted streamed big edits collections paired safety".split()))
+    require(set(row) == set("revision run attempt archive program launcher audit notices mail_times local prompts streams commands controls interval contracts options profiles registrations readbacks indexChecks cases server files source original uploaded writes ranges motion edited prefix cursors chain vectors outcomes movie clip clipPrefix interrupted streamed big edits collections paired safety".split()))
     require(row["revision"] == revision and row["run"] == os.environ["GITHUB_RUN_ID"]
             and row["attempt"] == os.environ["GITHUB_RUN_ATTEMPT"])
     require(row["archive"] == hashlib.sha256(archive.read_bytes()).hexdigest())
@@ -332,8 +332,9 @@ def direct(row, revision, archive):
         expect("mobile-compat",0,"readback",[validate]+batch[-3:]+verified,authenticated=True)
         expect("mobile-compat-probe",0,"readback",batch+verified,authenticated=True)
         expected_files.pop()
-        expect("mobile-verify",0,"duplicate-verified",[validate,delta]+registered[1:]+[delta,lookup]+transfer[1:]+[commit+[409]]+verified,authenticated=True)
-        expect("mobile-verified",0,"duplicate-verified",[validate]+verified*2,authenticated=True)
+        expect("mobile-verify",0,"duplicate-verified",[validate,delta]+registered[1:]+[delta,lookup,lookup]+transfer[1:]+[commit+[409]]+verified+[lookup],authenticated=True)
+        expect("mobile-verified",0,"duplicate-verified",[validate]+verified*2+[lookup],authenticated=True)
+        expect("mobile-metadata-change",1,"records/lookup",[validate]+verified*2+[lookup],authenticated=True)
         expect("mobile-wait",1,"audit",[validate,delta],authenticated=True)
         expect("mobile-false",1,"records/lookup",[validate,delta,lookup],authenticated=True)
         # A tombstone contains no live asset to hydrate. Require the separate confirming lookup.
@@ -438,7 +439,7 @@ def direct(row, revision, archive):
         expect("recover",0,"delta",read+[modify,lookup,delta,lookup],authenticated=True)
         expect("again",1,"records/lookup",read,authenticated=True)
         by_name = {r[1]:r[0] for r in row["cases"]}
-        proofs=[(k,k) for k in ("mobile-albums","installed-albums","mobile-people","mobile-live","mobile-live-repeat","mobile-contract","mobile-probe-write","mobile-verify","mobile-verified")]
+        proofs=[(k,k) for k in ("mobile-storage","mobile-albums","installed-albums","mobile-people","mobile-live","mobile-live-repeat","mobile-contract","mobile-probe-write","mobile-verify","mobile-verified")]
         proofs+=[("catalog","membership"),("catalog","crops"),("catalog","hierarchy"),
                 ("labels","persons"),("labels","memories"),("album-feed","invalidated"),("album-expired","reset")]
         proofs.extend((k,k) for k in queries)
@@ -508,6 +509,8 @@ def direct(row, revision, archive):
         expect("mobile-trusted",0,"relogin",[init,a("signin/complete"),account],authenticated=True)
         expect("mobile-wrong-user",1,"vault",[])
         expect("mobile-storage",0,"quota",[validate,s("storageUsageInfo")],authenticated=True)
+        expect("mobile-storage-bad",1,"quota",[validate,s("storageUsageInfo")],authenticated=True)
+        expect("mobile-full",0,"quota",[validate,s("storageUsageInfo")],authenticated=True)
         progress="1/1 profiles checked\n"
         invalid="Invalid direct options\n"
         success='{"index":1,"ok":true}\n'
@@ -520,6 +523,11 @@ def direct(row, revision, archive):
             ("clash",1,'{"index":1,"ok":false}\n',progress,zones),
             ("no-owner",1,'{"index":1,"ok":false}\n',progress,zones),
             ("baseline",0,success,progress,[validate]),
+            ("reauth-many",2,"",invalid,[]),("reauth-repeat",2,"",invalid,[]),
+            ("reauth-owner",1,'{"index":1,"ok":false}\n',progress,[]),
+            ("reauth-challenge",0,success,progress,proof+[trust,account]),
+            ("reauth-trusted",0,success,progress,[init,a("signin/complete"),account]),
+            ("reauth-reopen",0,success,progress,[validate]),
             ("quiet",0,success,"",[validate]),
             ("errors-only",0,success,"",[validate]),
             ("invalid-ui",2,"",invalid,[]),("public-ui",2,"",invalid,[]),
@@ -547,6 +555,10 @@ def direct(row, revision, archive):
                 ("plain",sent,[["message",False,False]]),("tls",sent,[["message",True,False]]),
                 ("accepted",sent,[["auth",True],["message",True,True]]),
                 ("denied",sent.replace("true","false"),[["auth",False]]),
+                ("retry",sent,[["auth",True],["refused",True,True,451],["auth",True],["message",True,True]]),
+                ("persistent",sent.replace("true","false"),[["auth",True],["refused",True,True,451]]*2),
+                ("permanent",sent.replace("true","false"),[["auth",True],["refused",True,True,550]]),
+                ("unknown",sent.replace("true","false"),[["auth",True],["refused",True,True,0]]),
                 *((name,"",[]) for name in ("unencrypted","host","recipient","partial"))):
             status=2 if not text else int(key!="ready")
             steps=[] if not text else [validate if key in ("owner","ready") else s("validate",401)]
@@ -561,10 +573,13 @@ def direct(row, revision, archive):
                 summary=row["profiles"][-1][3]
                 require(re.fullmatch("[a-f0-9]{64}",summary))
                 expected=digest(json.dumps([records[-1],"installed-albums",summary],separators=(",",":")))
-                require(row["collections"][1][2:]==[expected,expected])
+                require(row["collections"][2][2:]==[expected,expected])
                 profiles.append([records[-1],"installed-albums",0,summary,digest(progress),0])
         require(row["profiles"]==profiles)
         runs={p[1]:p[0] for p in profiles}
+        require(len(row["mail_times"])==2)
+        for (case,elapsed),label in zip(row["mail_times"],("mail-retry","mail-persistent"),strict=True):
+            require(case==runs[label] and type(elapsed) is int and 10**9<=elapsed<10**10)
         case,elapsed=row["interval"]
         require(case==runs["watch"] and type(elapsed) is int and 10**9<=elapsed<10**10)
         require(row["controls"]==[[runs["ui"],path,code] for path,code in
@@ -583,6 +598,9 @@ def direct(row, revision, archive):
         expect("mobile-type",3,"records/query",snapshot[:2],authenticated=True)
         expect("mobile-renewed",0,"contract",[s("validate",421),account]+snapshot[1:]+[partial,thumb],authenticated=True)
         expect("mobile-offline",5,"validate",[s("validate",503)])
+        expect("mobile-cut",5,"records/query",snapshot[:2],authenticated=True)
+        expect("mobile-malformed",3,"records/query",snapshot[:2],authenticated=True)
+        expect("mobile-unavailable",5,"records/query",[validate,snapshot[1][:-1]+[503]],authenticated=True)
         for failure in ("date","size","token","name","ref"):
             expect("mobile-"+failure,3,"records/query",snapshot[:2],authenticated=True)
         expect("mobile-ignore",3,"thumbnail",snapshot+[thumb],authenticated=True)
@@ -658,12 +676,13 @@ def validate_commands(row):
     add("status empty","session status")
     add("refresh","session refresh")
     add("logout forget-second clear-alias","session logout")
+    add("storage-bad full","live-check --storage")
     add("offset live live-repeat","live-check")
     add("trusted wrong-user","live-check --relogin")
     for option in ("relogin","storage","albums","people"):
         add(option,"live-check --"+option)
     probe="contract-check --session _"
-    add("contract expired rate type renewed offline date size token name ref ignore range prefix private no-session",probe)
+    add("cut malformed unavailable contract expired rate type renewed offline date size token name ref ignore range prefix private no-session",probe)
     add("bad probe-write",probe+" --upload _ _ _ --confirm-write")
     add("repeat-directory movie-lost movie-blocked movie-repeat",probe+" --upload _ --confirm-write")
     add("create repeat-create bound","live-check --album-create _ _ --confirm-write")
@@ -677,7 +696,7 @@ def validate_commands(row):
     add("directory directory-link directory-extra","live-check --write _ --confirm-write")
     add("unconfirmed","live-check --write _ _ _")
     add("auto-upload","live-check --write _ _ _ --confirm-write")
-    add("verify verified lost many resolve resolved","live-check --verify-write _ _ _ --confirm-write")
+    add("verify verified metadata-change lost many resolve resolved","live-check --verify-write _ _ _ --confirm-write")
     add("wait false cleanup","live-check --observe-cleanup _")
     add("recover","live-check --recover-upload _ _ _ --confirm-write")
     expected=[]
@@ -693,11 +712,19 @@ def validate_commands(row):
         err=b"Usage: ferrylight-cloud --mobile --help\n" if stage is None else b""
         expected.append([case,command,status,out,hashlib.sha256(err).hexdigest()])
     require(not grammar and json.dumps(row["commands"])==json.dumps(expected))
+    h=lambda data:hashlib.sha256(data).hexdigest()
+    require(row["local"]==[[["--help"],0,h(Path("src/bin/mobile-help.txt").read_bytes()),h(b"")],
+        [["live-check","--write","media"],2,h(b""),h(b"An interactive terminal is required for hidden password and 2FA input.\n")]])
+    require(row["prompts"]==[[expected[0][0],h(prompt),False] for prompt in
+            (b"Apple ID:",b"Password:",b"Verification code:")])
+    for (case,stdout,stderr),(ident,_,_,reply,err) in zip(row["streams"],expected,strict=True):
+        require(case==ident and re.fullmatch("[0-9a-f]{64}",stdout) and stderr==err)
+        require((stdout==h(b""))==(reply is None))
 
 
 def validate_contracts(row):
     """Derive the permissible value-free stdout trace from independently checked peer traffic."""
-    labels="contract expired rate type renewed offline date size token name ref ignore range prefix private bad no-session probe-write repeat-directory movie-lost movie-blocked movie-repeat compat-probe"
+    labels="cut malformed unavailable contract expired rate type renewed offline date size token name ref ignore range prefix private bad no-session probe-write repeat-directory movie-lost movie-blocked movie-repeat compat-probe"
     expected=[]
     steps={"accountLogin":"account","validate":"validate","storageUsageInfo":"quota","createUploadUrl":"reserve","upload":"transfer",
            "putAsset":"commit","lookup":"records/lookup","thumb":"thumbnail","readback":"verify-original","still":"verify-original"}
@@ -715,12 +742,19 @@ def validate_contracts(row):
             phase=("indexing" if trace[-1:]==["quota HTTP 200"] else "records/query") if key=="query" else steps[key]
             trace.append(f"{phase} HTTP {http}")
         schema=None
-        if "records/query HTTP 200" in trace:
+        if "records/query HTTP 200" in trace and label!="mobile-cut":
             fields=["asset.assetDate.number","asset.masterRef.object","master.filenameEnc.string","master.resOriginalRes.object"]
             if label=="mobile-type":
                 fields.append("asset.assetDate.string")
             schema=dict(records="array",token="string",fields=sorted(fields))
-        expected.append([case,status,code,stage if code else "done",reason,trace,hashlib.sha256(b"").hexdigest(),schema])
+            if label=="mobile-malformed":
+                schema=dict(records="string",token="null",fields=[])
+        step="done" if not code else "index" if stage=="records/query" else stage
+        if label=="mobile-malformed":
+            reason="CloudKit records are missing"
+        if label=="mobile-unavailable":
+            reason="CloudKit (HTTP 503)"
+        expected.append([case,status,code,step,reason,trace,hashlib.sha256(b"").hexdigest(),schema])
     require(len(expected)==len(labels.split()) and row["contracts"]==expected)
     require(all(type(r[2]) is int for r in row["contracts"]))
 

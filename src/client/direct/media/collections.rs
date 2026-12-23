@@ -113,6 +113,8 @@ impl Library<'_, '_> {
             _ => return Err(Failure),
         };
         let mut items = Vec::new();
+        let mut pages = 0usize;
+        let (mut video, mut live, mut heic, mut missing) = (0usize, 0usize, 0usize, 0usize);
         let mut seen = HashSet::new();
         for _ in 0..64 {
             let eq = |name: &str, t: &str, v: V| json!({"fieldName":name,"comparator":"EQUALS","fieldValue":{"type":t,"value":v}});
@@ -124,7 +126,7 @@ impl Library<'_, '_> {
                 filters.push(eq("smartAlbum", "STRING", json!(kind)));
             }
             let page=self.post("records/query",json!({"zoneID":self.z,"query":{"recordType":query,"filterBy":filters},
-                "desiredKeys":["masterRef","isExpunged","isHidden","isDeleted","assetDate","filenameEnc","resOriginalRes","resOriginalVidComplRes"],"resultsLimit":200}))?;
+                "desiredKeys":["masterRef","isExpunged","isHidden","isDeleted","assetDate","filenameEnc","resOriginalFingerprint","resOriginalRes","resOriginalVidComplRes"],"resultsLimit":200}))?;
             let records = array(&page["records"])?;
             check(records.len() <= 200)?;
             if probe && !records.is_empty() {
@@ -134,14 +136,16 @@ impl Library<'_, '_> {
                     check(token.len() <= 4096)?;
                     self.first_cursor = Some(token.into());
                 }
-                let linked: HashSet<_> = records
+                pages += 1;
+                let linked: Vec<_> = records
                     .iter()
                     .filter(|r| r["recordType"] == "CPLAsset")
                     .filter_map(|r| field(r, "masterRef")["recordName"].as_str())
                     .collect();
                 for r in records.iter().filter(|r| r["recordType"] == "CPLMaster") {
                     let master = id(text(&r["recordName"])?)?;
-                    if !linked.contains(master) {
+                    let count = linked.iter().filter(|v| **v == master).count();
+                    if count == 0 {
                         continue;
                     }
                     let name = String::from_utf8(
@@ -155,6 +159,21 @@ impl Library<'_, '_> {
                         _ => None,
                     };
                     let motion = field(r, "resOriginalVidComplRes");
+                    if kind == Some("video") {
+                        video += count;
+                    }
+                    if kind == Some("heic") {
+                        heic += count;
+                    }
+                    if !motion.is_null() {
+                        live += count;
+                    }
+                    if field(r, "resOriginalFingerprint")
+                        .as_str()
+                        .is_none_or(str::is_empty)
+                    {
+                        missing += count;
+                    }
                     for (label, res) in [
                         (kind, field(r, "resOriginalRes")),
                         ((!motion.is_null()).then_some("live"), motion),
@@ -169,6 +188,12 @@ impl Library<'_, '_> {
                 }
             }
             if records.is_empty() {
+                if probe && self.session.trace.is_none() {
+                    // Duplicate identifiers abort the walk. Count per asset,
+                    // including distinct assets linked to the same master.
+                    self.session.result["indexSummary"] = json!({"pages":pages,"images":items.len().checked_sub(video).ok_or(Failure)?,
+                        "videos":video,"live":live,"heic":heic,"missingFingerprint":missing});
+                }
                 self.session.stage("smart");
                 self.session.result["items"] = json!(items);
                 return Ok(());

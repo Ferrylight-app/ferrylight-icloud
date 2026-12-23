@@ -6,11 +6,14 @@ import secrets
 import socketserver
 import ssl
 import threading
+import time
 
 
 @contextlib.contextmanager
 def sink(cert,key):
     observed=[]
+    reject=[]
+    times=[]
     secret=secrets.token_hex(18)
     login="user@example.invalid"
     tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -72,6 +75,14 @@ def sink(cert,key):
                     assert message["To"]==recipient=="target@example.invalid"
                     assert message["Subject"]=="Ferrylight session expired"
                     assert message.get_payload().strip()=="Profile 1 requires sign-in."
+                    times.append(time.monotonic_ns())
+                    if reject:
+                        status=reject.pop(0)
+                        observed.append(["refused",secure,authenticated,status])
+                        if status==0:
+                            return
+                        self.wfile.write(f"{status} denied\r\n".encode())
+                        continue
                     observed.append(["message",secure,authenticated])
                     self.wfile.write(b"250 ok\r\n")
                 else:
@@ -83,7 +94,7 @@ def sink(cert,key):
         try:
             flags=["--smtp-host","127.0.0.1","--smtp-port",str(server.server_address[1]),
                    "--notification-email","target@example.invalid","--notification-email-from","source@example.invalid"]
-            yield observed,flags,["--smtp-username",login,"--smtp-password","-"],secret
+            yield observed,flags,["--smtp-username",login,"--smtp-password","-"],secret,reject,times
         finally:
             server.shutdown()
             worker.join(timeout=3)

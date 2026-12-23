@@ -145,3 +145,33 @@ It tests the verifier only. As with other job outputs the evidence depends on
 review of the producing workflow. A digest alone cannot authenticate a run
 outside the producing job. The offline AAR probe and a separate network-enabled
 peer build do not establish cloud behavior of the packaged AAR.
+
+### Installed mobile and profile observations
+
+The installed test records separate stdout and stderr digests and checks terminal
+prompts with echo disabled. A bare piped directory upload must exit 2 without
+creating a file or making a request. Explicit profile consent remains a separate
+path. Contract checks distinguish a non-array records field, a truncated 200
+response and a 503 from the index. The transport trace retains the HTTP status
+even when reading the body fails. Live summaries count nonempty pages and
+missing fingerprints per asset. Duplicate identifiers abort traversal.
+
+The write audit compares capture timestamps and the presence of a location
+field across server reads surrounding the duplicate check. It never outputs
+coordinates. This checks stability of returned metadata only. It does not prove
+EXIF preservation. Quota reporting excludes provider labels and family names.
+The installed CLI reports category sizes in media-key order, without the keys.
+
+Direct profile reauthentication explicitly selects the console provider for a
+single existing profile. The native client reads hidden terminal input or a
+dedicated pipe. Multi-profile prompts, watch and concurrent SMTP input are
+rejected. Browser controls do not accept credentials. On Direct notification
+a temporary DATA rejection permits one retry after one second. A disconnect,
+a permanent rejection or an authentication failure does not trigger a retry.
+The disposable TLS sink measures both attempts and checks the message and
+recipient. The underlying expired profile still exits 1 after successful mail.
+
+These observations alone cannot establish reference parity. The reference
+uses another vault and interactive text output, while Direct uses Linux
+Secret Service and JSON. Do not copy reference fixtures into the supplemental
+reports or count the ten candidate checks as ten paired passes.

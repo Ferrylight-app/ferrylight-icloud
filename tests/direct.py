@@ -135,7 +135,10 @@ class Peer(BaseHTTPRequestHandler):
         self.send_response(status)
         for key, val in headers.items():
             self.send_header(key, val)
-        self.send_header("Content-Length", str(len(raw)))
+        cut=mode=="probe-cut" and self.path.split("?")[0].endswith("/query")
+        self.send_header("Content-Length", str(len(raw)+int(cut)))
+        if cut:
+            self.close_connection=True
         # Both endpoints deliberately offer bytes the client must reject on
         # headers. Capture this before the next subprocess can change mode.
         reject_body = (mode=="bad-range" or
@@ -351,7 +354,7 @@ class Peer(BaseHTTPRequestHandler):
                 assert (group==new)==(status==200)
                 if not committed:
                     committed.update({master:entry(master,"CPLMaster",resOriginalRes=dict(size=len(jpeg),downloadURL=f"https://{cdn}/readback?sig={flow}")),
-                                      asset:entry(asset,"CPLAsset",masterRef=dict(recordName=master),isDeleted=0)})
+                                      asset:entry(asset,"CPLAsset",masterRef=dict(recordName=master),isDeleted=0,assetDate=capture_ms,locationData=label)})
                 audit_events.append([case,sha(group.encode()),sha((master+asset).encode()),received[-1],status])
                 if mode=="audit-lost":
                     events.append([case,"POST",host,path,None])
@@ -509,18 +512,22 @@ class Peer(BaseHTTPRequestHandler):
                     assert filters.get("smartAlbum")== (None if kind in smart_types else kind)
                 if mode.startswith("probe-"):
                     assert {"assetDate","filenameEnc","resOriginalRes"}<=set(data["desiredKeys"])
+                    if mode=="probe-malformed":
+                        return self.send(200,dict(records=label))
+                    if mode=="probe-unavailable":
+                        return self.send(503)
                     rows=[entry(record,"CPLAsset",assetDate="secret-"+label if mode=="probe-type" else 12345678,masterRef=dict(recordName=master)),
                           entry(master,"CPLMaster",resOriginalRes={"size":0 if mode=="probe-size" else len(jpeg)},
                                 filenameEnc="%%" if mode=="probe-name" else base64.b64encode(label.encode()).decode()),
                           entry(subject,"CPLAsset",assetDate=int(mode!="probe-date"),masterRef=dict(recordName=rnd() if mode=="probe-ref" else master))]
                     if mode in ("probe-live","probe-live-repeat","probe-offset"):
-                        assert "resOriginalVidComplRes" in data["desiredKeys"]
+                        assert {"resOriginalVidComplRes","resOriginalFingerprint"}<=set(data["desiredKeys"])
                         if filters["startRank"]==0:
                             return self.send(200,dict(records=rows,syncToken=tokens[8]))
                         rows=[]
                         for kind,(aid,mid,data_bytes) in samples.items():
                             ext={"heic":"HEIC","live":"jpg","video":"mp4"}[kind]
-                            fields=dict(resOriginalRes=dict(size=len(data_bytes)),filenameEnc=base64.b64encode((rnd()+"."+ext).encode()).decode())
+                            fields=dict(resOriginalFingerprint=flow,resOriginalRes=dict(size=len(data_bytes)),filenameEnc=base64.b64encode((rnd()+"."+ext).encode()).decode())
                             if kind=="live":
                                 fields["resOriginalVidComplRes"]=dict(size=len(data_bytes))
                             rows.extend([entry(aid,"CPLAsset",assetDate=123,masterRef=dict(recordName=mid)),entry(mid,"CPLMaster",**fields)])
@@ -789,6 +796,11 @@ class Peer(BaseHTTPRequestHandler):
                     return self.send(200,dict(storageUsageInfo=dict(totalStorageInBytes=len(jpeg)+len(video)-1,usedStorageInBytes=0)))
                 if mode.startswith("audit-") or mode in ("probe-batch","probe-write","probe-bad","await-index","index-busy") or mode.startswith("dual-") or mode in ("upload","interrupted-upload","duplicate","quota-full","lost-commit","big","abort","private-slot"):
                     return self.send(200,dict(storageUsageInfo=dict(totalStorageInBytes=1<<34,usedStorageInBytes=used)))
+                if mode in ("categories","repeated-category"):
+                    media=[dict(mediaKey="PHOTO",displayLabel=label,usageInBytes=used),
+                           dict(mediaKey="VIDEO" if mode=="categories" else "PHOTO",usageInBytes=0)]
+                    return self.send(200,dict(storageUsageInfo=dict(totalStorageInBytes=10000,usedStorageInBytes=used),
+                        quotaStatus={"almost-full":True,"overQuota":False},storageUsageByMedia=media,familyStorageUsageInfo=dict(familyMembers=[dict(fullName=user,usageInBytes=used)])))
                 if mode=="invalid-quota":
                     return self.send(200,{"storageUsageInfo":{"usedStorageInBytes":used},"familyStorageUsageInfo":{"familyMembers":[{"fullName":user,"usageInBytes":used}]}})
                 return self.send(200, {"storageUsageInfo":{"totalStorageInBytes":10000,"usedStorageInBytes":used},"familyStorageUsageInfo":{"familyMembers":[{"fullName":user,"usageInBytes":used}]}})
@@ -863,6 +875,23 @@ with tempfile.TemporaryDirectory() as tmp:
 
     contracts=[]
     commands=[]
+    streams=[]
+    prompts=[]
+    # These forms must not enter the protected Direct transport. No
+    # credentials or response fixture are supplied to either process.
+    local=[]
+    before=len(events)
+    with tempfile.TemporaryDirectory(dir=root) as w:
+        folder=Path(w)/"media"
+        folder.mkdir()
+        (folder/"ferrylight-live-a.jpg").write_bytes(jpeg)
+        for args in (["--help"],["live-check","--write","media"]):
+            trial=subprocess.run([exe,"--mobile",*args],cwd=w,input=b"WRITE\n",capture_output=True,timeout=10)
+            assert not events[before:] and list(Path(w).iterdir())==[folder]
+            assert [file_sha(p) for p in folder.iterdir()]==[sha(jpeg)]
+            local.append([args,trial.returncode,sha(trial.stdout),sha(trial.stderr)])
+        assert local==[[["--help"],0,sha(Path("src/bin/mobile-help.txt").read_bytes()),sha(b"")],
+                       [["live-check","--write","media"],2,sha(b""),sha(b"An interactive terminal is required for hidden password and 2FA input.\n")]]
     def command_evidence(p,reply):
         # Record only CLI verbs, switches and operand positions. No titles,
         # vault names, URLs, tags or values from stderr are published.
@@ -876,6 +905,7 @@ with tempfile.TemporaryDirectory() as tmp:
             assert p.stdout==b""
             shape=None
         commands.append([case,syntax,p.returncode,shape,sha(p.stderr)])
+        streams.append([case,sha(p.stdout),sha(p.stderr)])
 
     def run(name, args, expected, stage, stdin="", behavior="", accepted=False, account=profile):
         global case, mode
@@ -942,6 +972,7 @@ with tempfile.TemporaryDirectory() as tmp:
                                 line+=os.read(terminal,512)
                                 assert len(line)<1024
                             assert line.strip()==prompt+b":" and not (termios.tcgetattr(slave)[3] & termios.ECHO)
+                            prompts.append([case,sha(line.strip()),bool(termios.tcgetattr(slave)[3] & termios.ECHO)])
                             os.write(terminal,value.encode()+b"\n")
                         output=child.communicate(timeout=20)[0]
                         assert termios.tcgetattr(slave)[3] & termios.ECHO
@@ -988,7 +1019,12 @@ with tempfile.TemporaryDirectory() as tmp:
     run("mobile-relogin",["live-check","--relogin"],0,"relogin",login,"rechallenge",accepted=True)
     run("mobile-trusted",["live-check","--relogin"],0,"relogin",credentials,"trusted-again")
     run("mobile-wrong-user",["live-check","--relogin"],1,"vault",rnd()+"@example.invalid\n","never")
-    assert run("mobile-storage",["live-check","--storage"],0,"quota")["used"]==used
+    account_report=run("mobile-storage",["live-check","--storage"],0,"quota",behavior="categories")
+    summary=dict(used=used,total=10000,almostFull=True,overQuota=False,free=10000-used,full=False,categoryBytes=[used,0],familyBytes=[used])
+    witness("mobile-storage",summary,{k:account_report[k] for k in summary})
+    run("mobile-storage-bad",["live-check","--storage"],1,"quota",behavior="repeated-category")
+    full=run("mobile-full",["live-check","--storage"],0,"quota",behavior="no-room")
+    assert full["full"] is True and full["free"]==0 and full["categoryBytes"]==[]
     # Observe the installed launcher independently of the compatibility harness.
     launcher=exe.with_name("ferrylight-download")
     options=[]
@@ -1084,6 +1120,13 @@ with tempfile.TemporaryDirectory() as tmp:
     for reason in ("clash","no-owner"):
         profiles(reason,listing,1,[dict(index=1,ok=False)],progress,reason)
     profiles("baseline",session_options,0,[first],progress)
+    prompt=[*session_options,"--password-provider","console","--mfa-provider","console"]
+    profiles("reauth-many",[*prompt,"-u",rnd()],2,[],b"Invalid direct options\n")
+    profiles("reauth-repeat",[*prompt,"--watch-with-interval","1"],2,[],b"Invalid direct options\n")
+    profiles("reauth-owner",prompt,1,[dict(index=1,ok=False)],progress,"never",secret=rnd()+"@example.invalid")
+    profiles("reauth-challenge",prompt,0,[first],progress,"rechallenge",secret=login.rstrip("\n"))
+    profiles("reauth-trusted",prompt,0,[first],progress,"trusted-again",secret=credentials.rstrip("\n"))
+    profiles("reauth-reopen",session_options,0,[first],progress)
     profiles("quiet",[*session_options,"--no-progress-bar"],0,[first])
     profiles("errors-only",[*session_options,"--log-level","error"],0,[first])
     profiles("invalid-ui",[*session_options,"--webui-api"],2,[],b"Invalid direct options\n")
@@ -1119,8 +1162,9 @@ with tempfile.TemporaryDirectory() as tmp:
         assert marker.read_bytes()==b"event\n"
     from local_notices import sink
     notices=[]
+    mail_times=[]
     def exercise_mail():
-        with sink(ca,key) as (seen,flags,auth_flags,secret):
+        with sink(ca,key) as (seen,flags,auth_flags,secret,reject,times):
             guard(secret.encode())
             def mail(name,options,status,result,expected,behavior="",secret=None):
                 seen.clear()
@@ -1136,6 +1180,20 @@ with tempfile.TemporaryDirectory() as tmp:
             mail("mail-tls",flags,1,expired,[["message",True,False]],"profile-expired")
             mail("mail-accepted",flags+auth_flags,1,expired,[["auth",True],["message",True,True]],"profile-expired",secret)
             mail("mail-denied",flags+auth_flags,1,[dict(index=1,ok=False,notified=False)],[["auth",False]],"profile-expired",rnd())
+            for scenario,statuses in (("retry",[451]),("persistent",[451,451]),("permanent",[550]),("unknown",[0])):
+                times.clear()
+                reject.extend(statuses)
+                expected=[]
+                for status in statuses:
+                    expected.extend([["auth",True],["refused",True,True,status]])
+                if scenario=="retry":
+                    expected.extend([["auth",True],["message",True,True]])
+                mail("mail-"+scenario,flags+auth_flags,1,[dict(index=1,ok=False,notified=scenario=="retry")],
+                     expected,"profile-expired",secret)
+                assert not reject and len(times)==len(expected)//2
+                if len(times)==2:
+                    assert 10**9<=times[1]-times[0]<10**10
+                    mail_times.append([case,times[1]-times[0]])
             for reason,args in (("unencrypted",flags+auth_flags+["--smtp-no-tls"]),("host",[flags[0],"0.0.0.0",*flags[2:]]),
                                 ("recipient",flags[:-1]+["to@example.invalid\r\nCc: user@example.invalid"]),
                                 ("partial",flags[2:])):
@@ -1155,8 +1213,8 @@ with tempfile.TemporaryDirectory() as tmp:
     run("mobile-offset",["live-check"],1,"seek",behavior="probe-offset")
     for phase in ("live","live-repeat"):
         live=run("mobile-"+phase,["live-check"],0,"live-check",behavior="probe-"+phase)
-        assert set(live)==common|{"ranges","libraries","snapshot","albumCount","changes","reset","thumbnail"}
-        expected=dict(libraries=libraries,snapshot=5,
+        assert set(live)==common|{"indexSummary","ranges","libraries","snapshot","albumCount","changes","reset","thumbnail"}
+        expected=dict(libraries=libraries,snapshot=5,indexSummary=dict(pages=2,images=4,videos=1,live=1,heic=1,missingFingerprint=2),
             ranges={k:dict(offset=1024,bytes=len(b[1024:2048]),sha256=sha(b[1024:2048])) for k,(_,_,b) in samples.items()},albumCount=1,changes={removed:None} if phase=="live" else {},
             reset=False,thumbnail=dict(bytes=len(photo),sha256=sha(photo)))
         witness("mobile-"+phase,expected,{k:live[k] for k in expected})
@@ -1172,6 +1230,9 @@ with tempfile.TemporaryDirectory() as tmp:
     refreshed=run("mobile-renewed",probe,0,"contract",behavior="probe-renew")
     assert refreshed["schema"]==report["schema"] and "reauthRequired" not in refreshed
     run("mobile-offline",probe,5,"validate",behavior="probe-offline")
+    run("mobile-cut",probe,5,"records/query",behavior="probe-cut")
+    run("mobile-malformed",probe,3,"records/query",behavior="probe-malformed")
+    run("mobile-unavailable",probe,5,"records/query",behavior="probe-unavailable")
     for failure in ("date","size","token","name","ref"):
         run("mobile-"+failure,probe,3,"records/query",behavior="probe-"+failure)
     for failure in ("ignore","range","prefix"):
@@ -1369,6 +1430,7 @@ with tempfile.TemporaryDirectory() as tmp:
     source_name,jpeg="new.jpg",still
     (folder_path/"new.jpg").rename(root/"new.jpg")
     folder_path.rmdir()
+    capture_ms=1700000000000+secrets.randbelow(1000000000)
     for lost in (False,True):
         new,received,committed,audit_jobs=str(uuid.uuid4()),[],{},set()
         master,asset,before_upload,after_upload=rnd(),rnd(),rnd(),rnd()
@@ -1382,8 +1444,13 @@ with tempfile.TemporaryDirectory() as tmp:
         else:
             for phase in ("verify","verified"):
                 checked=run("mobile-"+phase,audit_cmd,0,"duplicate-verified",behavior="audit-check")
-                witness("mobile-"+phase,[True,asset,master,len(jpeg)],[checked["duplicate"],checked["asset"],checked["master"],checked["bytes"]])
+                witness("mobile-"+phase,[True,asset,master,len(jpeg),capture_ms,True],
+                    [checked["duplicate"],checked["asset"],checked["master"],checked["bytes"],checked["captureTimeMs"],checked["hasLocation"]])
                 assert len(audit_jobs)==2 and len(committed)==2 and received==[sha(jpeg)]*2
+            committed[asset]["fields"]["assetDate"]["value"]+=1
+            run("mobile-metadata-change",audit_cmd,1,"records/lookup",behavior="audit-check")
+            committed[asset]["fields"]["assetDate"]["value"]=capture_ms
+            assert len(audit_jobs)==2 and len(received)==2
             cleanup=["live-check","--observe-cleanup",new]
             run("mobile-wait",cleanup,1,"audit",behavior="audit-wait")
             run("mobile-false",cleanup,1,"records/lookup",behavior="audit-false")
@@ -1593,7 +1660,7 @@ with tempfile.TemporaryDirectory() as tmp:
     if "FL_DIRECT" in os.environ:
         report = dict(revision=os.environ["EXPECTED_SHA"],run=os.environ["GITHUB_RUN_ID"],
             attempt=os.environ["GITHUB_RUN_ATTEMPT"], archive=sha(Path(os.environ["FL_ARCHIVE"]).read_bytes()),
-            audit=audit_events,registrations=registrations,readbacks=readbacks,indexChecks=index_checks,program=sha(exe.read_bytes()),launcher=sha(launcher.read_bytes()),notices=notices,commands=commands,controls=controls,interval=interval,contracts=contracts,options=options,profiles=profile_runs, cases=cases, server=events, files=files, source=sha(payload), uploaded=probe_received+first_upload+received, original=original, movie=movie, clip=clip,clipPrefix=clip_prefix,interrupted=interrupted,
+            audit=audit_events,registrations=registrations,readbacks=readbacks,indexChecks=index_checks,program=sha(exe.read_bytes()),launcher=sha(launcher.read_bytes()),notices=notices,mail_times=mail_times,local=local,prompts=prompts,streams=streams,commands=commands,controls=controls,interval=interval,contracts=contracts,options=options,profiles=profile_runs, cases=cases, server=events, files=files, source=sha(payload), uploaded=probe_received+first_upload+received, original=original, movie=movie, clip=clip,clipPrefix=clip_prefix,interrupted=interrupted,
             safety=safety,paired=live_events,collections=collections,edits=edits,streamed=streamed,big=big_hash,outcomes=outcomes,vectors=vectors,writes=writes,ranges=ranges,motion=sha(video),edited=sha(video[::-1]),prefix=sha(video[:65536]),cursors=observed,chain=[sha(x.encode()) for x in tokens])
         Path(os.environ["FL_DIRECT"]).write_text(json.dumps(report))
 print("PASS installed direct SRP, device and SMS challenges, session rotation, download and conditional favorite")

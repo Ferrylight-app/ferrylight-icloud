@@ -203,12 +203,18 @@ impl<'a> Direct<'a> {
         }
         Ok(())
     }
-    fn parse(mut r: Response) -> Result<V> {
+    fn parse(&mut self, mut r: Response) -> Result<V> {
         let mut bytes = Zeroizing::new(Vec::new());
         r.body_mut()
             .as_reader()
             .take(LIMIT as u64 + 1)
-            .read_to_end(&mut bytes)?;
+            .read_to_end(&mut bytes)
+            .map_err(|_| {
+                // Preserve the observed HTTP trace, but a truncated body
+                // is a transport failure even after a successful status.
+                self.last_status = None;
+                Failure
+            })?;
         check(bytes.len() <= LIMIT)?;
         if bytes.is_empty() {
             Ok(json!({}))
@@ -312,7 +318,7 @@ impl<'a> Direct<'a> {
                 }
             }
         }
-        let v = Self::parse(r)?;
+        let v = self.parse(r)?;
         if self.trace.is_some() && stage == "records/query" && self.result.get("schema").is_none() {
             // Only fixed field names and JSON types cross the diagnostic boundary.
             fn kind(v: &V) -> &'static str {
@@ -592,12 +598,25 @@ impl<'a> Direct<'a> {
             failure = code;
             self.result["status"] = json!(status);
             self.result["exitCode"] = json!(code);
+            let index = self.result["stage"] == "records/query";
             self.result["step"] = if success {
                 json!("done")
+            } else if index {
+                json!("index")
             } else {
                 self.result["stage"].clone()
             };
-            self.result["reason"] = json!(reason);
+            self.result["reason"] = match (index, code, self.last_status) {
+                (true, 5, Some(http)) => json!(format!("CloudKit (HTTP {http})")),
+                (true, 3, _)
+                    if self.result["schema"]
+                        .get("records")
+                        .is_some_and(|k| k != "array") =>
+                {
+                    json!("CloudKit records are missing")
+                }
+                _ => json!(reason),
+            };
             self.result["shape"] = json!(trace);
         }
         if !deliver(&self.result.to_string()) {
