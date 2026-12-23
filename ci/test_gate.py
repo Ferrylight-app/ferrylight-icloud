@@ -28,6 +28,18 @@ def timed_sample(row):
 
 
 class Evidence(unittest.TestCase):
+    def test_mobile_help_matches_both_reviewed_contracts(self):
+        import mobile_reports
+        import mobile_evidence
+        from observations import observation
+        usage = Path("src/bin/mobile-help.txt").read_text()
+        actual = observation((0, usage, "", []))
+        mobile_reports.verify("argv.0", actual)
+        self.assertEqual(actual["out"], mobile_evidence.OUTPUT["help"])
+        with self.assertRaises(ValueError):
+            mobile_reports.verify("argv.0", observation((0, usage.replace("--observe-location", "--ignored"), "", [])))
+
+
     def test_reference_diagnostics_cannot_echo_untrusted_strings(self):
         message=(b"helper password\nHELPER_FETCH 2 mirrors.edge.kernel.org 35\n"
                  b"HELPER_FETCH 3 other.invalid 35\nHELPER_FETCH 2 archive.ubuntu.com 35::error::token\n"
