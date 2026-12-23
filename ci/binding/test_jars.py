@@ -15,8 +15,15 @@ with tempfile.TemporaryDirectory() as work:
 set -eu
 echo call >> calls
 printf partial > "${!#}"
-if [[ $MODE == down || $* == *repo.maven.apache.org* ]]; then exit 22; fi
-[[ $* == *https://maven-central.storage-download.googleapis.com/maven2/test/sample.jar* ]]
+if [[ $MODE == down ]]; then exit 22; fi
+if [[ $* == *maven-central.storage-download.googleapis.com* ]]; then
+    if [[ $MODE == redirect ]]; then printf 302; exit 0; fi
+    if [[ $MODE == partial ]]; then printf 206; exit 0; fi
+    exit 22
+fi
+[[ $* == *https://repo.maven.apache.org/maven2/test/sample.jar* ]]
+printf 200
+if [[ $MODE == redirect || $MODE == partial ]]; then MODE=valid; fi
 printf %s "$MODE" > "${!#}"
 """)
     curl.chmod(0o700)
@@ -26,11 +33,28 @@ printf %s "$MODE" > "${!#}"
                          env=dict(PATH=work+":/usr/bin:/bin",MODE=mode))
         assert (p.returncode==0)==ok and (root/"calls").read_text()=="call\n"*count
         assert not list((root/"cache").glob(".fetch-*"))
+        text=p.stdout.decode()
+        assert "artifact=sample.jar" in text and "expected="+hashlib.sha256(b"valid").hexdigest() in text
+        assert "partial" not in text and "corrupt" not in text
+        if mode in ("redirect","partial"):
+            status="302" if mode=="redirect" else "206"
+            assert "source=transport-0 host=maven-central.storage-download.googleapis.com status="+status+" bytes=7" in text
+        if mode=="corrupt":
+            assert "source=download host=repo.maven.apache.org status=200 bytes=7" in text
+            assert "actual="+hashlib.sha256(b"corrupt").hexdigest() in text
+        if not count:
+            assert "source=cache host=local status=n/a" in text
+        if count==3:
+            assert text.count("source=transport-22")==3
     target=root/"cache/sample.jar"
     fetch("down",3,False)
     assert not target.exists()
     fetch("corrupt",2,False)
     assert not target.exists()
+    for response in ("redirect","partial"):
+        fetch(response,2,True)
+        assert target.read_bytes()==b"valid"
+        target.unlink()
     fetch("valid",2,True)
     assert target.read_bytes()==b"valid"
     fetch("down",0,True)

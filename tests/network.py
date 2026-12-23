@@ -249,12 +249,17 @@ def run(exercise=False):
                 for value in [".jpg","../tmp","tmp",".xmp",""]:
                     cli(*flags,value,code=2)
                     assert not calls
-                cli(*flags,".tmp",code=1)
-                saved,=output.glob("ferrylight-*.tmp")
-                mode="ok"
-                cli(*flags,".tmp")
-                assert not saved.exists() and (output/"asset.original").read_bytes()==blob
-                assert [r for p,t,r in calls if r]==["bytes=9000-"]
+                for suffix in [".tmp",".temp",".downloading",".incomplete",".crdownload"]:
+                    mode="interrupt"
+                    folder=output/suffix[1:]
+                    folder.mkdir(mode=0o700)
+                    args=["-d",str(folder),"--temp-suffix",suffix]
+                    cli(*args,code=1)
+                    saved,=folder.glob("ferrylight-*"+suffix)
+                    mode="ok"
+                    cli(*args)
+                    assert not saved.exists() and (folder/"asset.original").read_bytes()==blob
+                    assert [r for p,t,r in calls if r]==["bytes=9000-"]
                 print("PASS routed directories, XMP-only, verified sidecars and custom resume suffix")
                 mode="live"
                 output=root/"calendar"

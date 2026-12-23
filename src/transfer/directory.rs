@@ -417,9 +417,7 @@ mod linux {
             if key.0.len() != 64
                 || !key.0.bytes().all(|v| v.is_ascii_hexdigit())
                 || key.1.contains('.')
-                || ![".part", ".tmp", ".partial", ".download"]
-                    .iter()
-                    .any(|suffix| name.ends_with(suffix))
+                || !crate::transfer::checkpoint_suffix(&name["ferrylight-".len() + key.0.len()..])
             {
                 return Err(Error::UnsafePath);
             }

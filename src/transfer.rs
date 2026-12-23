@@ -151,3 +151,19 @@ pub fn write_fixture(root: &Path) -> Result<String, Error> {
     put("capture-epoch", epoch.as_bytes())?;
     Ok(name)
 }
+
+/// Checkpoint creation and removal share the same reserved suffixes. A
+/// checkpoint must never resemble a media asset or one of its sidecars.
+pub fn checkpoint_suffix(value: &str) -> bool {
+    matches!(
+        value,
+        ".part"
+            | ".partial"
+            | ".tmp"
+            | ".temp"
+            | ".download"
+            | ".downloading"
+            | ".incomplete"
+            | ".crdownload"
+    )
+}

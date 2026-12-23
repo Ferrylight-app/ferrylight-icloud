@@ -221,7 +221,7 @@ Gateway paths can be routed to existing private directories with `--video-direct
 `--screenshot-directory` and `--live-photo-directory`. The screenshot override takes priority over
 video. Each output gets the same account and library ownership checks. Conflicting skip switches
 fail before requesting a page. An explicit `--temp-suffix` selects resumable downloads with
-`.part`, `.tmp`, `.partial` or `.download`. A checkpoint includes a scoped resource digest.
+`.part`, `.tmp`, `.partial`, `.temp`, `.download`, `.downloading`, `.incomplete` or `.crdownload`. A checkpoint includes a scoped resource digest.
 `--xmp-sidecar` writes a verified companion beside each main rendition, including on restart
 when the original already exists. `--xmp-sidecar-only` skips media and Live companion requests.
 A locally modified sidecar is preserved and the command fails. Paths remain flat and use safe IDs.

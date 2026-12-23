@@ -57,3 +57,27 @@ if __name__ == "__main__":
     import batch
     batch.exercise(sys.argv[1], reference.parse)
     print("PASS upstream user defaults and overrides against ordered gateway plans")
+    import itertools
+    import network as net
+    import collections
+    results=collections.Counter()
+    with net.run() as host:
+        root=Path(host)
+        original={x.name:x.read_bytes() for x in root.iterdir()}
+        for mode,selection,options in itertools.product(
+               [['--dry-run'],['--only-print-filenames']],
+               [[],['--skip-photos'],['--skip-videos'],['--recent','1'],['--until-found','1'],['--skip-live-photos']],
+               [[],['--no-progress-bar'],['--threads-num','3'],['--size','medium'],['--force-size'],['--size','original','--size','thumb'],
+                ['--folder-structure','none'],['--xmp-sidecar'],['--live-photo-size','thumb'],['--temp-suffix','.downloading']]):
+            net.calls.clear()
+            flags=['-d',host,*mode,*selection,*options]
+            want=expected(flags)
+            p=subprocess.run([sys.argv[1],'-u','alice','--session',host+'/session','--allow-loopback',*flags],
+                             capture_output=True,timeout=10,input=net.probes(),text=True)
+            assert not any(path.startswith('/media?') for path,_,_ in net.calls)
+            assert all(t not in p.stdout+p.stderr for t in (net.secret,net.second))
+            assert {x.name:x.read_bytes() for x in root.iterdir()}==original
+            results[(want,p.returncode)]+=1
+            assert want==p.returncode==0
+    assert results=={(0,0):120}
+    print("PASS 120 dry-run and filename modes with parser statuses and no media writes")

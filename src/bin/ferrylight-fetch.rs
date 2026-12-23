@@ -312,7 +312,7 @@ impl Options {
             return Err(());
         }
         if let Some(suffix) = o.get("--temp-suffix") {
-            if !matches!(suffix, ".part" | ".partial" | ".tmp" | ".download") {
+            if !ferrylight_icloud::transfer::checkpoint_suffix(suffix) {
                 return Err(());
             }
         }

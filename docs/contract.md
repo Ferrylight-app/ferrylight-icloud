@@ -30,7 +30,7 @@ retention | age, delete list, downloaded variants | dry run, unique matches, lim
 cleanup | complete scans, ownership, recently deleted | baseline, quarantine or remove verified files | filtered or incomplete scans preserve data | run report | [Stateful loopback HTTPS and installed CLI](../tests/operations.py) | Revalidate the synthetic protocol on each SHA and attempt
 offline | cached library, queued work, reconnect | resume per account without double writes | conflict, invalid cache, lost connectivity | run report | [Synthetic HTTPS and restart evidence](../tests/cloud.py) | Revalidate on each SHA and attempt
 mobile_cli | session login, storage, albums, people, upload, write probes | scoped output, explicit mutation opt-in | bad args fail before IO | pending | [Session commands](../tests/auth_wire.py), [storage, people and writes](../tests/operations.py) and [replay](../tests/replay.rs) | Full command execution, help and stream parity
-options | global and per-user options, repeated groups | parity of defaults, conflicts, stdout, stderr, status | reject invalid combinations before IO | pending | [Two profiles](../tests/batch.py), [59 native refusals](../tests/unsupported.py), [173 malformed invocations](../tests/reference_options.py), [mirror effects](../tests/mirror.py), [26 parser statuses](../tests/cli_reference.py) and [16 behavioral cases](../tests/behavior.py) | Complete option combinations and output parity
+options | global and per-user options, repeated groups | parity of defaults, conflicts, stdout, stderr, status | reject invalid combinations before IO | pending | [Two profiles](../tests/batch.py), [59 native refusals](../tests/unsupported.py), [173 malformed invocations](../tests/reference_options.py), [mirror effects](../tests/mirror.py), [26 parser statuses and 120 read-only modes](../tests/cli_reference.py) and [16 filter cases and a 108-combination grid](../tests/behavior.py) | Complete option combinations and output parity
 automation | watch, threads, progress, SMTP, scripts, web UI | bounded workers, explicit notifications | cancellation, interval, provider errors | pending | [Watch](../tests/network.py) and [loopback automation](../tests/automation_wire.py) | Production provider workflow, per-file progress, multi-user UI and notification parity
 isolation | two accounts with overlapping IDs and zones | isolate caches, credentials, temp files and retries | refuse cross-owner access | run report | [Reject wrong session and foreign catalog](../tests/client.rs) | Revalidate on each SHA and attempt
 redaction | sentinel secrets in headers, payloads, paths, errors | no leaks in logs, reports or artifacts | fail closed on unknown error | run report | [Sentinel on errors and reflected JSON](../tests/network.py) | Check both streams and archive contents on each attempt
@@ -278,3 +278,20 @@ processes check the projection digest. diagnostics.json stores wall time and fou
 counters per sample (process CPU ns, GC pause ns, involuntary switches, minor
 faults). These probes run after the uninstrumented comparison. The manual mode
 is diagnostic only. Both cohorts and all original noisy measurements are retained.
+
+### JVM dependency integrity
+
+The JVM compiler and its dependencies are pinned in `ci/binding/jvm.lock`.
+Each cache read and download is checked against that file. Only a completed
+HTTP 200 response may be installed. An HTTP redirect, partial response or
+transport error is discarded before trying another fixed HTTPS mirror. A
+wrong digest on HTTP 200 or in the cache terminates the job immediately.
+Logs identify the artifact, source, status, size and both SHA-256 values.
+No response body, headers or credentials are logged. Run
+`python3 -B ci/binding/test_jars.py` for offline fault injection.
+
+The fixture context fingerprint includes the broader Rust and test trees.
+The checkpoint suffix and CLI grid changes affect those trees. The loopback
+Activity, manifest, Android session test, native session bridge, certificate
+generation, platform script and workflow are unchanged. Recheck the new
+revision independently before any release.

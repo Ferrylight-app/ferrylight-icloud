@@ -18,8 +18,19 @@ def compare(run, asset, master):
         ["--exclude-filename", "img_*.jpg"], ["--exclude-filename", "file?.jpg", "--exclude-filename", "*.MOV"],
         ["--exclude-filename", "img_??.jpg"], ["--skip-screenshots", "--exclude-filename", "*.JpG"],
     ]
+    import itertools
+    matrix = []
+    for media,screen,pattern,dates in itertools.product(
+            [[], ["--skip-photos"], ["--skip-videos"]],
+            [[], ["--skip-screenshots"]],
+            [[], ["--exclude-filename","IMG_42.jpg"], ["--exclude-filename","*.txt","--exclude-filename","photo??.jpg"]],
+            [[], ["--skip-created-after","1970-01-02T00:00:00+01:00"],
+             ["--skip-created-before","1970-01-01T00:00:00Z"],["--skip-created-before","1970-01-01","--skip-created-after","1970-01-02"],
+             ["--skip-created-after","1970-01-01T23:59:59-00:01"],
+             ["--skip-created-before","1969-12-31T23:59:59-01:00"]]):
+        matrix.append(media+screen+pattern+dates)
     import json
-    for flags in cases:
+    for flags in cases+matrix:
         def cutoff(key):
             if key not in flags:
                 return None
@@ -36,4 +47,5 @@ def compare(run, asset, master):
                 expected.append(key)
         actual = [v["id"] for v in json.loads(run(*flags))]
         assert actual == expected, (flags, actual, expected)
+    print(f"PASS {len(matrix)} filter combinations against where_builder")
     print(f"PASS {len(cases)} selected ID comparisons against where_builder")
