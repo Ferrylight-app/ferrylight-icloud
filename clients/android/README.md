@@ -69,3 +69,6 @@ authentication, refusal after code acceptance, account isolation, process
 restart, cursor replay, media integrity, a conditional write and local logout.
 The emulator executes x86_64. ARM64 is checked structurally and still needs
 device execution. No inference about the Gallery application is intended.
+
+For a permission-free smoke test of the actual distribution, use the separate
+[offline AAR kit](PHONE.md). Its JSON is independent of the timing kit.
