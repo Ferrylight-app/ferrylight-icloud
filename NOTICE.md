@@ -2,6 +2,8 @@
 
 The [icloudpd v1.32.3 Photos implementation](https://github.com/icloud-photos-downloader/icloud_photos_downloader/tree/v1.32.3/src/pyicloud_ipd)
 is a protocol reference for the asset/master relationship and paired media fields.
+The [icloudpd 1.36.2 release](https://github.com/icloud-photos-downloader/icloud_photos_downloader/tree/7c6eb78437be996e15adb8716e23d187387dc518)
+is the behavioral reference for variant selection, normalized metadata and SMS response tests.
 This repository contains an independent Rust implementation and synthetic records.
 No Python client or third-party backup program is bundled.
 

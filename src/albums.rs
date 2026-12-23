@@ -62,11 +62,15 @@ pub(crate) fn validate(
     albums: &mut Albums,
     items: &BTreeMap<String, Value>,
     changes: &BTreeMap<&str, Option<&Value>>,
+    visits: &mut usize,
 ) -> Result<(), Error> {
     for entry in albums.values() {
+        let cost = 1 + entry.members.as_ref().map_or(0, Vec::len);
+        *visits = visits.checked_sub(cost).ok_or(Error::Limit)?;
         let mut current = entry;
         let mut seen = HashSet::new();
         while let Some(parent) = &current.parent {
+            *visits = visits.checked_sub(1).ok_or(Error::Limit)?;
             if !seen.insert(parent) {
                 return Err(Error::Conflict);
             }

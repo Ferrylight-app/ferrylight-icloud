@@ -114,3 +114,7 @@ against the snapshot with checked arithmetic. The service remains authoritative 
 Use `Catalog::edit_album` on a detached catalog to create a folder or album, rename, add or remove
 up to 100 members, or delete an empty folder or any user album. Operations require an exact account
 and token. Deleting a collection preserves all media. Tests in tests/mutation.rs show rejected batches.
+
+Each terminal token validates staged album edits and removals. A later reappearance of a deleted ID
+does not restore former membership. A refresh allows at most one million album, parent and member
+visits across its checkpoints. Split large batches at complete transaction boundaries.

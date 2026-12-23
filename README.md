@@ -1,7 +1,9 @@
 # Ferrylight iCloud
 
-A small Rust experiment for reading **one normalized photo library page** offline.
-It joins photo records to their masters, identifies Live Photo pairs and computes the next cursor.
+An offline Rust library and CLI for normalized photo records.
+Use [library replay](docs/replay.md) for change tokens, media variants, metadata, scoped album edits
+and verified exports. Use [MCP over stdio](docs/mcp.md) for read-only projection of a single page.
+The replay CLI writes only to an explicit private destination. No command reads files from paths embedded in input.
 There is no sign-in, session storage, network transport or access to a photo library.
 This unofficial experiment is independent of Apple.
 
@@ -36,8 +38,8 @@ The caller supplies normalized JSON. Keep credentials and personal information o
 * Error labels are experimental. 401 and 421 map to expired, 429 and 5xx to retry, other non-200 codes to denied.
   Malformed JSON, missing masters and overflowing ranks give invalid. The caller owns retry and session policy.
 
-Scope covers the initial visible-photo query only. Videos as primary assets, master lookup, incremental changes,
-hidden and deleted collections, thumbnail retrieval and account workflows are outside this experiment.
+The read_page function covers the initial visible-photo query only.
+Use the separate replay format for videos, incremental changes, hidden and deleted collections.
 
 ## MCP for agents
 
@@ -68,7 +70,7 @@ Unknown properties are ignored. Duplicate object keys resolve to the last value.
 Only send data you intend to return to the caller, including IDs, zone and continuation markers.
 
 This preview implements a subset of the [release contract](docs/contract.md).
-It cannot authenticate, synchronize, download, upload, delete or restore photos.
+Authentication and transfers to or from a live service are unavailable.
 No release is approved while any acceptance evidence is missing.
 
 ## Incremental consumption of an initial listing

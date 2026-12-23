@@ -78,3 +78,18 @@ fn album_hierarchy_and_tombstones_are_atomic() {
     assert_eq!(c.members("trip").unwrap(), ["a"]);
     assert_eq!(c.members("year"), Err(Error::Missing));
 }
+
+#[test]
+fn batched_refresh_observes_membership_removal_at_each_checkpoint() {
+    let data = fixture();
+    let mut pages = data["libraries"][1]["pages"].as_array().unwrap().clone();
+    pages[0]["albums"] = json!([{"id":"trip","name":"Trip","kind":"album","members":["b","a"]}]);
+    pages.push(json!({"status":200,"zone":"SharedSync-test","base":"t2","token":"t3","changes":pages[1]["changes"]}));
+    let mut together = Catalog::new("one", "SharedSync-test").unwrap();
+    together.refresh("one", &pages, || false).unwrap();
+    let mut separate = Catalog::new("one", "SharedSync-test").unwrap();
+    separate.refresh("one", &pages[..3], || false).unwrap();
+    separate.refresh("one", &pages[3..], || false).unwrap();
+    assert_eq!(together.members("trip"), separate.members("trip"));
+    assert_eq!(together.members("trip").unwrap(), ["a"]);
+}

@@ -139,6 +139,8 @@ impl Catalog {
         let mut seen = HashSet::new();
         let mut tokens = HashSet::new();
         let mut staged = BTreeMap::new();
+        let mut validate_albums = false;
+        let mut visits = 1_000_000usize;
         for p in pages {
             if cancelled() {
                 return Err(Error::Cancelled);
@@ -177,10 +179,12 @@ impl Catalog {
                     crate::metadata::matches(&row["asset"], "visible")?;
                     groups::memberships(row)?;
                 }
+                validate_albums |= deleted;
                 staged.insert(id, (!deleted).then_some(row));
             }
             if let Some(rows) = p.get("albums") {
                 albums::apply(&mut albums, rows)?;
+                validate_albums = true;
             }
             cursor = optional(&p["next"])?;
             match (cursor, optional(&p["token"])?) {
@@ -188,6 +192,11 @@ impl Catalog {
                 (None, Some(token)) => {
                     if self.tokens.contains(token) || !tokens.insert(token) {
                         return Err(Error::Stale);
+                    }
+                    // Preserve tombstone effects even if a later transaction reuses the same ID.
+                    if validate_albums {
+                        albums::validate(&mut albums, &self.items, &staged, &mut visits)?;
+                        validate_albums = false;
                     }
                     base = Some(token);
                     seen.clear();
@@ -198,10 +207,6 @@ impl Catalog {
         if cursor.is_some() {
             return Err(Error::Cursor);
         }
-        if cancelled() {
-            return Err(Error::Cancelled);
-        }
-        albums::validate(&mut albums, &self.items, &staged)?;
         if cancelled() {
             return Err(Error::Cancelled);
         }

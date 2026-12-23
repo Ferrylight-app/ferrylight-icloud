@@ -1,4 +1,5 @@
-//! Offline MAIN-phase page projection. No client, cookie jar, filesystem or runtime.
+//! Offline projection and replay of normalized photo records.
+//! No network client or credential store. Only transfer::publish writes to a caller-selected directory.
 pub mod albums;
 pub mod cleanup;
 pub mod library;
