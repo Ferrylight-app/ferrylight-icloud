@@ -70,6 +70,12 @@ pub fn direct_session(profile: String, args: Vec<String>, vault: Box<dyn Vault>)
                 | "favorite"
                 | "plan-restore"
                 | "restore-asset"
+                | "plan-hide"
+                | "hide-asset"
+                | "plan-unhide"
+                | "unhide-asset"
+                | "plan-trash"
+                | "trash-asset"
                 | "rename-album"
         )
     ) {

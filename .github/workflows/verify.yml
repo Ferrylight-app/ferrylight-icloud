@@ -293,7 +293,12 @@ jobs:
       - id: seal
         if: ${{ !cancelled() }}
         run: |
-          python3 -B ci/security.py "$RUNNER_TEMP/scan" target/security/security.json
+          if ! python3 -B ci/security.py "$RUNNER_TEMP/scan" target/security/security.json; then
+            if test -s target/blocked/blocked.json; then
+              node ci/reconcile.cjs "$RUNNER_TEMP/scan/sarif" target/blocked/blocked.json
+            fi
+            exit 1
+          fi
           node ci/reconcile.cjs "$RUNNER_TEMP/scan/sarif" target/security/security.json
           python3 -B ci/gate.py record security target/security
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -306,7 +311,10 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: blocked-security-${{ env.EXPECTED_SHA }}-${{ github.run_attempt }}
-          path: target/blocked/*.sarif
+          path: |
+            target/blocked/*.sarif
+            target/blocked/blocked.json
+            target/blocked/reconciliation.json
           if-no-files-found: warn
           retention-days: 7
   delivery:

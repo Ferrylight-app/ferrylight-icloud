@@ -34,6 +34,7 @@ function main() {
     check(JSON.stringify(names) === JSON.stringify(Object.keys(code).sort().map(k=>k+".sarif")));
     check(names.length === runs.length && names.length > 0);
     const counts = {};
+    let blocking = false;
     for (const name of names) {
         const lang = name.slice(0,-6);
         const bytes = fs.readFileSync(path.join(input,name));
@@ -64,7 +65,8 @@ function main() {
             check(!(props.tags ?? []).includes("security") || Object.hasOwn(props,"security-severity"));
             check(hit.locations.length > 0);
             const score = Number(props["security-severity"] ?? 0);
-            check(Number.isFinite(score) && score >= 0 && score < 7);
+            check(Number.isFinite(score) && score >= 0);
+            blocking ||= score >= 7;
             return [hit.ruleId,score,level,hit.locations.map(loc=>fileLocation(run,loc,rev))];
         });
         const projected = safe.results.map(hit=>[hit.ruleId,Number(hit.properties["security-severity"]),hit.level,
@@ -79,5 +81,6 @@ function main() {
                         locations:original.reduce((n,r)=>n+r[3].length,0),entries};
     }
     fs.writeFileSync(path.join(dest,"reconciliation.json"),JSON.stringify({revision:rev,counts}));
+    if (blocking) { console.error("Blocking security severity"); process.exitCode = 1; }
 }
 try { main(); } catch { console.error("SARIF coverage mismatch"); process.exitCode = 1; }

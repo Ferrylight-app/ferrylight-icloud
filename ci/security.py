@@ -146,19 +146,49 @@ def sarif(report, on_block=None):
     return summary
 
 
-def collect(root, jvm=False):
+def collect(root, jvm=False, diagnostic_root=Path("target/blocked")):
     reports = {}
-    for path in (root / "sarif").glob("*.sarif"):
+    blockers=set()
+    expected={"java"} if jvm else LANGUAGES
+    for path in sorted((root / "sarif").glob("*.sarif")):
         name = path.stem
         require(name in ({"java"} if jvm else LANGUAGES) and name not in reports)
         print("Checking", name)
-        def diagnostic(summary):
-            # A failure artifact is never accepted as a sealed report.
-            out=Path("target/blocked")
-            out.mkdir(parents=True,exist_ok=True)
-            data={name:dict(sha256=sha(path), **summary)}
-            (out/(name+".sarif")).write_bytes(render(data,head()))
-        reports[name] = dict(sha256=sha(path), **sarif(json.loads(path.read_bytes()),diagnostic))
+        captured=[]
+        try:
+            row=sarif(json.loads(path.read_bytes()),captured.append)
+        except (ValueError,TypeError,KeyError,IndexError,OverflowError,OSError,subprocess.SubprocessError):
+            blockers.add(name)
+            if not captured or any(not math.isfinite(alert[1]) for alert in captured[0]["alerts"]):
+                continue
+            row=captured[0]
+        reports[name]=dict(sha256=sha(path),**row)
+    if blockers or set(reports)!=expected:
+        # Never seal a failure. Keep every independently validated projection
+        # including zero findings and the input file digest for each language.
+        diagnostic_root.mkdir(parents=True,exist_ok=True)
+        revision=head()
+        for lang,row in reports.items():
+            (diagnostic_root/(lang+".sarif")).write_bytes(render({lang:row},revision))
+        (diagnostic_root/"review.sarif").write_bytes(render(reports,revision))
+        failure=dict(revision=revision,accepted=False,blocked=sorted(blockers),
+                     missing=sorted(expected-set(reports)),code=reports)
+        if not jvm:
+            failure["lock"]=sha(Path("Cargo.lock"))
+            for key,filename in (("leaks","leaks.json"),("deny","deny.jsonl")):
+                path=root/filename
+                if path.is_file():
+                    failure[key]=sha(path)
+            if "leaks" in failure:
+                leaks=json.loads((root/"leaks.json").read_bytes())
+                require(isinstance(leaks,list))
+                failure["leakCount"]=len(leaks)
+            if "deny" in failure:
+                records=[json.loads(line) for line in (root/"deny.jsonl").read_text().splitlines() if line.strip()]
+                summary,=[r["fields"] for r in records if r["type"]=="summary"]
+                failure["dependency"]={k:{field:int(summary[k][field]) for field in ("warnings","errors")} for k in SCANS}
+        (diagnostic_root/"blocked.json").write_text(json.dumps(failure,sort_keys=True,allow_nan=False))
+        raise ValueError("security evidence incomplete or blocking")
     if jvm:
         return dict(code=reports)
     scan = root / "leaks.json"

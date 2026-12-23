@@ -33,7 +33,14 @@ scope=dict(zoneName=zone,zoneType="REGULAR_CUSTOM_ZONE")
 master,asset,album,person,face,trash,removed=[rnd() for _ in range(7)]
 restored=False
 photos="p99-photosupload.icloud.com"
-tokens=[rnd() for _ in range(6)]
+gap,subject=rnd(),rnd()
+merged,extra,retired,next_page=[rnd() for _ in range(4)]
+flags=dict(isHidden=0,isDeleted=0)
+versions=[tag,rnd(),rnd(),rnd()]
+tokens=[rnd() for _ in range(9)]
+def revision():
+    return sum(row[0] in flag_cases for row in writes)
+flag_cases=set()
 observed=[]
 sensitive=set()
 vectors=[]
@@ -179,13 +186,20 @@ class Peer(BaseHTTPRequestHandler):
             assert good and self.path.endswith("?dsid="+owner) and data["zoneName"]=="PrimarySync"
             if path.endswith("/createUploadUrl"):
                 assert data["assets"]=={new:len(jpeg)}
+                if mode=="quota-full":
+                    return self.send(403)
                 return self.send(200,{"uploadUrls":{new:"https://"+cdn+"/upload?sig="+flow}})
             assert path.endswith("/putAsset") and data["importGroup"]==new and not committed
             file, = data["files"]
             assert file["fileName"]==source_name and file["singleFileUploadRequest"]["receipt"]==flow
             committed.update({master:entry(master,"CPLMaster",resOriginalRes={"size":len(jpeg)}),
                               asset:entry(asset,"CPLAsset",masterRef={"recordName":master})})
-            return self.send(200,[dict(cplMaster=master,cplAsset=asset,response={"status":200})])
+            if mode=="lost-commit":
+                self.close_connection=True
+                events.append([case,"POST",host,path,None])
+                return
+            status=409 if mode=="duplicate" else 200
+            return self.send(status,[dict(cplMaster=master,cplAsset=asset,response={"status":status})])
         if host == cloud:
             assert good and self.path.endswith("?dsid="+owner)
             if "/shared/" in path:
@@ -199,11 +213,24 @@ class Peer(BaseHTTPRequestHandler):
                 assert req["zoneID"]==scope and req["reverse"] is False
                 cursor=req.get("syncToken")
                 if "CPLPerson" in req["desiredRecordTypes"]:
-                    assert cursor is None
-                    rows=[entry(album,"CPLAlbum",albumType=0),
+                    assert "position" in req["desiredKeys"]
+                    if mode=="cycle":
+                        rows=[entry(merged,"CPLPerson",mergeTargetRef=dict(recordName=merged)),
+                              entry(face,"CPLFaceCrop",personRef=dict(recordName=merged))]
+                    elif cursor==next_page:
+                        rows=[entry(merged,"CPLPerson",mergeTargetRef=dict(recordName=person)),
+                              entry(extra,"CPLFaceCrop",personRef=dict(recordName=merged)),
+                              dict(recordName=retired,deleted=True),
+                              entry(rnd(),"CPLContainerRelation",containerId=album,itemId=subject,position=-2),
+                              entry(rnd(),"CPLContainerRelation",containerId=album,itemId=record,position=10)]
+                    else:
+                        assert cursor is None
+                        rows=[entry(retired,"CPLFaceCrop",personRef=dict(recordName=person)),
+                          entry(album,"CPLAlbum",albumType=0),
                           entry(rnd(),"CPLContainerRelation",containerId=album,itemId=record),
                           entry(person,"CPLPerson",isDeleted=0),
                           entry(face,"CPLFaceCrop",personRef={"recordName":person})]
+                        return self.send(200,{"zones":[dict(zoneID=scope,records=rows,syncToken=next_page,moreComing=True)]})
                     return self.send(200,{"zones":[dict(zoneID=scope,records=rows,syncToken=rnd(),moreComing=False)]})
                 assert req["desiredRecordTypes"]==["CPLAsset"]
                 observed.append([case,sha(cursor.encode()) if cursor else None])
@@ -224,6 +251,9 @@ class Peer(BaseHTTPRequestHandler):
                 elif (cursor==tokens[3] or android and cursor==tokens[2]) and favorite:
                     next_id=4
                     rows=[entry(record,"CPLAsset",isExpunged=0)]
+                elif mode=="flag" and cursor==tokens[4+revision()]:
+                    next_id=5+revision()
+                    rows=[entry(subject,"CPLAsset",isExpunged=0)]
                 elif cursor==tokens[4] and restored:
                     next_id=5
                     rows=[entry(trash,"CPLAsset",isExpunged=0)]
@@ -232,6 +262,18 @@ class Peer(BaseHTTPRequestHandler):
                     rows=[]
                 return self.send(200,{"zones":[dict(zoneID=scope,records=rows,syncToken=tokens[next_id],moreComing=next_id==1)]})
             assert data["zoneID"] == scope
+            if mode.startswith("copy-"):
+                assert path.endswith("/lookup") and [r["recordName"] for r in data["records"]]==[subject,record]
+                photo=entry(subject,"CPLAsset",masterRef=dict(recordName=record),isHidden=0,isDeleted=0,isExpunged=0,assetDate=123456789)
+                original=entry(record,"CPLMaster",isExpunged=0,isDeleted=0,resOriginalRes=dict(size=len(payload)),
+                               resOriginalVidComplRes=dict(size=len(video)))
+                if mode=="copy-stale" and events[-1][3].endswith("/lookup"):
+                    photo["recordChangeTag"]=rnd()
+                if mode=="copy-date":
+                    del photo["fields"]["assetDate"]
+                if mode=="copy-trash":
+                    photo["fields"]["isDeleted"]["value"]=1
+                return self.send(200,dict(records=[original,photo]))
             if mode=="album":
                 if path.endswith("/modify"):
                     item,=data["operations"]
@@ -244,16 +286,28 @@ class Peer(BaseHTTPRequestHandler):
                 row=entry(album,"CPLAlbum",albumType=0,albumNameEnc=base64.b64encode(album_state["name"].encode()).decode())
                 row["recordChangeTag"]=album_state["tag"]
                 return self.send(200,dict(records=[row]))
-            if mode in ("upload","interrupted-upload"):
+            if mode in ("upload","interrupted-upload","duplicate","broken-link"):
                 assert path.endswith("/lookup") and [r["recordName"] for r in data["records"]]==[master,asset]
+                if mode=="broken-link":
+                    return self.send(200,{"records":[committed[master],entry(asset,"CPLAsset",masterRef={"recordName":rnd()})]})
                 return self.send(200,{"records":list(committed.values())})
             if path.endswith("/modify"):
                 op,=data["operations"]
                 change=op["record"]
                 name=change["recordName"]
-                assert op["operationType"]=="update" and change["recordChangeTag"]==tag
+                assert op["operationType"]=="update" and change["recordChangeTag"]==(versions[revision()] if name==subject else tag)
                 assert data["zoneID"]==scope and data["atomic"] is True
-                if name==trash:
+                if name==gap:
+                    assert mode=="gap" and change["fields"]=={"isDeleted":{"value":0}}
+                    writes.append([case,"CPLAsset","isDeleted",0])
+                    return self.send(200,dict(records=[dict(recordName=gap,recordType="CPLAsset",recordChangeTag=tag+"x",fields={})]))
+                if name==subject:
+                    k,n=[("isHidden",1),("isHidden",0),("isDeleted",1)][revision()]
+                    assert mode=="flag" and change["fields"]=={k:{"value":n}}
+                    flags[k]=n
+                    flag_cases.add(case)
+                    writes.append([case,"CPLAsset",k,n])
+                elif name==trash:
                     if mode=="restore-conflict":
                         return self.send(409)
                     if mode in ("wrong-zone","ambiguous"):
@@ -274,7 +328,15 @@ class Peer(BaseHTTPRequestHandler):
                 assert path.endswith("/lookup")
                 item,=data["records"]
                 name=item["recordName"]
-            if android and name==master:
+            if name==gap:
+                row=entry(gap,"CPLAsset",isDeleted=1,isHidden=0,isExpunged=0)
+                if mode=="gap" and writes[-1][0]==case:
+                    del row["fields"]["isDeleted"]
+                    row["recordChangeTag"]=tag+"x"
+            elif name==subject:
+                row=entry(subject,"CPLAsset",isExpunged=0,**flags)
+                row["recordChangeTag"]=versions[revision()]
+            elif android and name==master:
                 row=entry(master,"CPLMaster",resOriginalRes=dict(size=len(payload),downloadURL="https://"+cdn+"/media?sig="+flow))
             elif mode in ("media","cut","bad-range","resume","restart-video"):
                 row=entry(record,"CPLMaster",resOriginalRes=dict(size=len(payload),downloadURL="https://"+cdn+"/media?sig="+flow),
@@ -434,7 +496,7 @@ with tempfile.TemporaryDirectory() as tmp:
             confidential(stored.stdout+stored.stderr)
             assert json.loads(stored.stdout)["owner"]==owner and json.dumps(code).encode() not in stored.stdout
         assert (p.returncode,reply["stage"],reply["codeAccepted"],reply["ok"]) == (expected,stage,accepted,not expected), (name,p.returncode,reply["stage"])
-        assert reply["authenticated"] == (not expected and stage not in ("logout","local-logout") or stage in ("source","download","records/lookup","quota","participants","changes/zone","records/modify") and bool(expected))
+        assert reply["authenticated"] == (not expected and stage not in ("logout","local-logout") or stage in ("copy","reserve","commit","commit-uncertain","write-uncertain","source","download","records/lookup","quota","participants","changes/zone","records/modify") and bool(expected))
         cases.append([case,name,p.returncode,reply["stage"],reply["codeAccepted"],reply["authenticated"]])
         files.append([case, sorted(sha(x.read_bytes()) for x in root.iterdir() if x not in (ca,key))])
         return reply
@@ -485,12 +547,40 @@ with tempfile.TemporaryDirectory() as tmp:
     run("restart-video",restart,0,"download",behavior="restart-video")
     assert (root/"second.jpg").read_bytes()==payload and (root/"second.jpg.mov").read_bytes()==video
     assert not list(root.glob(".direct-*"))
+    verified=["check-cleanup",zone,subject,record,"pair.jpg"]
+    old=["check-retention",zone,subject,record,"pair.jpg","123456790"]
+    assert run("complete",verified,0,"copy-verified",behavior="copy-ok")["paired"] is True
+    assert run("aged",old,0,"copy-verified",behavior="copy-ok")["paired"] is True
+    run("fresh",old[:-1]+["123456789"],1,"copy",behavior="copy-ok")
+    run("no-date",old,1,"copy",behavior="copy-date")
+    run("copy-trash",verified,1,"copy",behavior="copy-trash")
+    run("changed",verified,1,"records/lookup",behavior="copy-stale")
+    run("no-pair",verified[:-1]+["image.bin"],1,"copy",behavior="copy-ok")
+    run("unowned",verified[:-1]+["other.jpg"],1,"copy",behavior="copy-ok")
+    motion_file=root/"pair.jpg.mov"
+    motion_file.write_bytes(video[::-1])
+    run("edited",verified,1,"copy",behavior="copy-ok")
+    assert motion_file.read_bytes()==video[::-1]
+    motion_file.write_bytes(video)
     run("upload-digest",["upload",zone,new,"new.jpg","0"*64],1,"source",behavior="upload")
     for step in ("upload","repeat-upload"):
         answer=run(step,["upload",zone,new,"new.jpg",sha(jpeg)],0,"readback",behavior="upload")
         assert answer["master"]==master and answer["asset"]==asset
     assert received == [sha(jpeg)] and len(committed)==2
     original=sha(jpeg)
+    new,committed=str(uuid.uuid4()),{}
+    request=["upload",zone,new,source_name,original]
+    run("quota-full",request,1,"reserve",behavior="quota-full")
+    assert received==[original] and not committed
+    run("duplicate",request,0,"readback",behavior="duplicate")
+    run("broken-link",request,1,"records/lookup",behavior="broken-link")
+    run("relinked",request,0,"readback",behavior="duplicate")
+    assert received==[original]*2
+    new,committed=str(uuid.uuid4()),{}
+    request=["upload",zone,new,source_name,original]
+    run("lost-commit",request,1,"commit",behavior="lost-commit")
+    run("uncertain",request,1,"commit-uncertain",behavior="lost-commit")
+    assert len(committed)==2 and received==[original]*3
     first_upload=received.copy()
     new,received,committed=str(uuid.uuid4()),[],{}
     master,asset=rnd(),rnd()
@@ -514,7 +604,8 @@ with tempfile.TemporaryDirectory() as tmp:
     assert run("idle",sync,0,"delta")["changes"]=={}
     assert run("reset",sync,0,"delta",behavior="reset")["reset"] is True
     listing=run("catalog",["catalog",zone],0,"catalog")
-    assert listing["albums"]=={album:[record]} and listing["people"]=={person:[face]}
+    assert listing["albums"]=={album:[subject,record]} and listing["people"]=={person:sorted([face,extra])}
+    run("cycle",["catalog",zone],1,"changes/zone",behavior="cycle")
     run("wrong-tag",["rename-album",zone,album,rnd()],1,"records/lookup",label+"\n","album")
     for step in ("rename","repeat-rename"):
         run(step,["rename-album",zone,album,tag],0,"rename",label+"\n","album")
@@ -536,6 +627,19 @@ with tempfile.TemporaryDirectory() as tmp:
     assert restored
     run("again",check,1,"records/lookup")
     assert run("confirmed",sync,0,"delta")["changes"]=={}
+    gap_plan=run("gap-plan",["plan-restore",zone,gap],0,"plan")
+    gap_args=["restore-asset",zone,gap,gap_plan["confirmation"]]
+    run("gap-apply",gap_args,1,"write-uncertain",behavior="gap")
+    run("gap-retry",gap_args,1,"write-uncertain")
+    for action in ("hide","unhide","trash"):
+        confirm=run("plan-"+action,["plan-"+action,zone,subject],0,"plan",behavior="flag")
+        call=[action+"-asset",zone,subject]
+        run(action+"-wrong",call+[gap_plan["confirmation"]],1,"records/lookup",behavior="flag")
+        valid=call+[confirm["confirmation"]]
+        change=run(action,valid,0,"delta",behavior="flag")["changes"][subject]
+        assert change["trash"] is (action=="trash") and change["hidden"] is (action=="hide")
+        run(action+"-stale",valid,1,"records/lookup",behavior="flag")
+    assert revision()==3
     run("logout",["logout"],0,"logout")
     assert cookie is None and token is None
     run("removed",["restore"],1,"vault")
@@ -575,6 +679,6 @@ with tempfile.TemporaryDirectory() as tmp:
         report = dict(revision=os.environ["EXPECTED_SHA"],run=os.environ["GITHUB_RUN_ID"],
             attempt=os.environ["GITHUB_RUN_ATTEMPT"], archive=sha(Path(os.environ["FL_ARCHIVE"]).read_bytes()),
             program=sha(exe.read_bytes()), cases=cases, server=events, files=files, source=sha(payload), uploaded=first_upload+received, original=original, clip=clip,clipPrefix=clip_prefix,interrupted=interrupted,
-            outcomes=outcomes,vectors=vectors,writes=writes,ranges=ranges,motion=sha(video),prefix=sha(video[:65536]),cursors=observed,chain=[sha(x.encode()) for x in tokens])
+            outcomes=outcomes,vectors=vectors,writes=writes,ranges=ranges,motion=sha(video),edited=sha(video[::-1]),prefix=sha(video[:65536]),cursors=observed,chain=[sha(x.encode()) for x in tokens])
         Path(os.environ["FL_DIRECT"]).write_text(json.dumps(report))
 print("PASS installed direct SRP, device and SMS challenges, session rotation, download and conditional favorite")

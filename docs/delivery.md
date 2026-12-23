@@ -19,17 +19,17 @@ the entire mobile and automation contract. No production service was contacted.
 | zones | Direct private and shared listing with an existing session | Other provider schemas and production mapping |
 | albums | Direct inventory and gateway membership readback | Complete mobile album behavior |
 | album_writes | Gateway create and append with token checks | Direct rename tested, creation, deletion and membership edits open |
-| people | Gateway person groups and visible covers | Direct crop associations tested, artwork and edits open |
+| people | Gateway person groups and visible covers | Direct crop associations and merge chains tested, artwork and edits open |
 | crawl | Direct paged snapshot and local cache | Complete reference library shapes |
 | delta | Direct cache refresh and gateway change verification | Production checkpoint interoperability |
 | variants | Selected normalized variants and paired resources | All upstream fallback combinations |
 | metadata | Selected sidecars and metadata projection | Complete metadata round trip |
 | download | Real pinned transfer, SHA-256, range restart | Production CDN shapes and redirects |
-| upload | Gateway chunk transfer, duplicate detection and reconciliation | Direct streaming restart tested. Large video timing, quota, unknown commits and Live registration open |
+| upload | Gateway chunk transfer, duplicate detection and reconciliation | Direct restart, denied reservation, duplicate, broken link and uncertain commit tested. Large video timing, reconciliation and Live registration open |
 | dedup | Gateway manifest identity and local ownership checks | Cross-provider identity reconciliation |
-| mutations | Gateway delta and direct conditional favorite readback | Direct delta confirmation and restore tested, trash and hard deletion open |
-| retention | Offline planning and disposable protocol | Product deletion approvals and remote confirmation |
-| cleanup | Offline filters and isolated quarantine | End-to-end authorized cleanup against a real provider |
+| mutations | Gateway delta and direct conditional favorite readback | Direct hide, unhide, soft trash and restore confirmed by lookup and delta. Permanent erasure unsupported |
+| retention | Direct age and complete-copy checks | Product deletion approvals and remote confirmation |
+| cleanup | Direct non-destructive local and remote copy checks | End-to-end authorized cleanup against a real provider |
 | offline | Cache read and queue, replay export | Complete offline mutation synchronization |
 | mobile_cli | Diagnostic subset and fixture aliases | Installed full command execution independent of private observations |
 | options | Native subset plus Python launcher | All 66 option families executed through product paths |
@@ -68,11 +68,15 @@ and hashes of files after each invocation. The preview seals copies of both
 installed executables for digest comparison. The delivery consumer never
 executes those copies. No request bodies or signed query strings are stored.
 The direct validator checks synthetic login, challenge, restore, renewal,
-account, delta, mutation and restore_deleted. Ferrylight direct logout
+account, delta, mutation, trash and restore_deleted. Ferrylight direct logout
 requires local removal, including a restart with no credential and zero
 outbound requests. Remote rejection of the old cookie is tested separately,
 including a successful HTTP response with an unchanged session. The gateway
 still requires revocation and byte resume. Direct upload retries from zero before registration. Direct download checks a full
 restart on a complete response and exact range continuation on partial
 responses. Partial upload, catalog and rename coverage remains open.
+The installed CLI also runs both read-only copy checks against the synthetic
+peer. Neither partial preflight counts as full retention or cleanup.
+The release Android consumer and separate loopback consumer run on x86_64.
+An arm64 ELF in the AAR does not establish physical device behavior.
 The 35 regression groups above and the delivery keys have different scopes.

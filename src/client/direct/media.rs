@@ -116,11 +116,27 @@ impl Direct<'_> {
         match (op, args) {
             ("catalog", []) => lib.pages(true),
             ("delta", []) => lib.pages(false),
-            ("plan-restore", [name]) => lib.update(op, name, ""),
-            ("favorite" | "restore-asset", [name, proof]) => lib.update(op, name, proof),
+            ("plan-restore" | "plan-hide" | "plan-unhide" | "plan-trash", [name]) => {
+                lib.update(op, name, "")
+            }
+            (
+                "favorite" | "restore-asset" | "hide-asset" | "unhide-asset" | "trash-asset",
+                [name, proof],
+            ) => lib.update(op, name, proof),
             ("rename-album", [name, version]) => {
                 let label = lib.session.prompt(ask, "Album name")?;
                 lib.rename(name, version, label.trim())
+            }
+            ("check-retention", [asset, master, name, cutoff]) => {
+                let cutoff = cutoff.parse::<u64>().map_err(|_| Failure)?;
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_err(|_| Failure)?;
+                check(cutoff > 0 && u128::from(cutoff) <= now.as_millis())?;
+                lib.check_copy(asset, id(master)?, name, Some(cutoff))
+            }
+            ("check-cleanup", [asset, master, name]) => {
+                lib.check_copy(asset, id(master)?, name, None)
             }
             ("upload", [group, name, digest]) => lib.upload(group, name, digest),
             ("original", [record, digest]) => lib.original(record, digest),
@@ -168,7 +184,7 @@ impl Library<'_, '_> {
     }
     fn pages(&mut self, catalog: bool) -> Result<()> {
         let mut req = if catalog {
-            json!({"desiredRecordTypes":["CPLAlbum","CPLContainerRelation","CPLPerson","CPLFaceCrop"],"desiredKeys":["albumNameEnc","isDeleted","containerId","itemId","personRef","mergeTargetRef","albumType"]})
+            json!({"desiredRecordTypes":["CPLAlbum","CPLContainerRelation","CPLPerson","CPLFaceCrop"],"desiredKeys":["albumNameEnc","isDeleted","containerId","itemId","position","personRef","mergeTargetRef","albumType"]})
         } else {
             json!({"desiredRecordTypes":["CPLAsset"],"desiredKeys":["isExpunged"]})
         };
@@ -265,19 +281,59 @@ impl Library<'_, '_> {
                 people[name] = json!([])
             }
         }
+        let mut membership = BTreeMap::new();
         for (name, row) in &rows {
-            if row["recordType"] == "CPLContainerRelation" {
-                if let Some(a) = albums[text(field(row, "containerId"))?].as_array_mut() {
-                    a.push(json!(id(text(field(row, "itemId"))?)?))
+            match row["recordType"].as_str() {
+                Some("CPLContainerRelation") => {
+                    let album = id(text(field(row, "containerId"))?)?;
+                    let item = id(text(field(row, "itemId"))?)?;
+                    let rank = if row["fields"].get("position").is_none() {
+                        0
+                    } else {
+                        field(row, "position").as_i64().ok_or(Failure)?
+                    };
+                    if albums.get(album).is_some() {
+                        membership
+                            .entry((album, item))
+                            .and_modify(|p: &mut i64| *p = (*p).min(rank))
+                            .or_insert(rank);
+                    }
                 }
-            }
-            if row["recordType"] == "CPLFaceCrop" {
-                if let Some(a) =
-                    people[text(&field(row, "personRef")["recordName"])?].as_array_mut()
-                {
-                    a.push(json!(name))
+                Some("CPLFaceCrop") => {
+                    let Some(mut person) = field(row, "personRef")["recordName"].as_str() else {
+                        continue;
+                    };
+                    let mut seen = HashSet::new();
+                    while let Some(parent) = rows.get(person) {
+                        check(
+                            seen.len() < 64
+                                && seen.insert(person)
+                                && parent["recordType"] == "CPLPerson",
+                        )?;
+                        let target = field(parent, "mergeTargetRef");
+                        if target.is_null() {
+                            people[person]
+                                .as_array_mut()
+                                .ok_or(Failure)?
+                                .push(json!(name));
+                            break;
+                        }
+                        person = id(text(&target["recordName"])?)?;
+                    }
                 }
+                _ => {}
             }
+        }
+        let mut ordered: Vec<_> = membership
+            .into_iter()
+            .map(|((album, item), rank)| (album, rank, item))
+            .collect();
+        ordered.sort_unstable();
+        for (album, _, item) in ordered {
+            albums[album]
+                .as_array_mut()
+                .ok_or(Failure)?
+                .push(json!(item));
         }
         self.session.stage("catalog");
         self.session.result["albums"] = albums;
@@ -316,48 +372,85 @@ impl Library<'_, '_> {
     }
     fn update(&mut self, op: &str, name: &str, proof: &str) -> Result<()> {
         let r = &self.lookup(&[name])?[0];
-        check(r["recordType"] == "CPLAsset" && !flag(r, "isExpunged")? && !flag(r, "isHidden")?)?;
+        let marker = hash(json!([self.key, name, proof]).to_string());
+        if self.session.state["unverified"][&marker] == true {
+            self.session.stage("write-uncertain");
+            return Err(Failure);
+        }
+        check(r["recordType"] == "CPLAsset" && !flag(r, "isExpunged")?)?;
         let version = tag(r)?;
-        let (key, value, property) = if op == "favorite" {
-            check(proof == version && !flag(r, "isDeleted")? && !flag(r, "isFavorite")?)?;
+        let action = op.trim_start_matches("plan-").trim_end_matches("-asset");
+        let (key, value, property) = if action == "favorite" {
+            check(
+                proof == version
+                    && !flag(r, "isDeleted")?
+                    && !flag(r, "isHidden")?
+                    && !flag(r, "isFavorite")?,
+            )?;
             ("isFavorite", 1, "favorite")
         } else {
             check(
-                field(r, "isDeleted") == 1
+                field(r, "isDeleted") == i32::from(action == "restore")
                     && field(r, "isExpunged") == 0
-                    && field(r, "isHidden") == 0,
+                    && field(r, "isHidden") == i32::from(action == "unhide"),
             )?;
-            let confirmation = hash(json!(["restore", self.key, name, version]).to_string());
-            if op == "plan-restore" {
+            let confirmation = hash(json!([action, self.key, name, version]).to_string());
+            if op.starts_with("plan-") {
                 self.session.stage("plan");
                 self.session.result["confirmation"] = json!(confirmation);
                 return Ok(());
             }
             check(confirmation == proof)?;
-            ("isDeleted", 0, "trash")
+            match action {
+                "hide" | "unhide" => ("isHidden", i32::from(action == "hide"), "hidden"),
+                "trash" | "restore" => ("isDeleted", i32::from(action == "trash"), "trash"),
+                _ => return Err(Failure),
+            }
         };
         if self.session.state["cursors"].get(&self.key).is_none() {
             self.pages(false)?;
         }
         let ack = self.modify(name, version, "CPLAsset", key, json!(value))?;
-        if ack.get("zoneID").is_none() || ack["fields"].get(key).is_none() {
+        if action != "favorite" || ack.get("zoneID").is_none() || ack["fields"].get(key).is_none() {
+            // Persist the uncertainty before readback, including interrupted lookups.
+            self.session.state["unverified"][&marker] = json!(true);
+            self.session.save()?;
             let saved = &self.lookup(&[name])?[0];
+            if field(saved, key).is_null() {
+                self.session.stage("write-uncertain");
+                return Err(Failure);
+            }
+            if tag(saved)? == version && field(saved, key) == field(r, key) {
+                // No change is visible. A new conditional attempt still requires the original version.
+                self.session.state["unverified"]
+                    .as_object_mut()
+                    .ok_or(Failure)?
+                    .remove(&marker);
+                self.session.save()?;
+                self.session.stage("records/lookup");
+                return Err(Failure);
+            }
             check(
                 saved["zoneID"] == self.z
                     && saved["recordType"] == "CPLAsset"
                     && tag(saved)? == tag(&ack)?
                     && field(saved, key) == value
                     && !flag(saved, "isExpunged")?
-                    && !flag(saved, "isHidden")?,
+                    && flag(saved, "isHidden")? == (action == "hide")
+                    && flag(saved, "isDeleted")? == (action == "trash"),
             )?;
+            self.session.state["unverified"]
+                .as_object_mut()
+                .ok_or(Failure)?
+                .remove(&marker);
         }
         self.pages(false)?;
         let change = &self.session.result["changes"][name];
         check(
             change["tag"] == tag(&ack)?
                 && change[property] == (value == 1)
-                && change["hidden"] == false
-                && change["trash"] == false,
+                && change["hidden"] == (action == "hide")
+                && change["trash"] == (action == "trash"),
         )
     }
 }

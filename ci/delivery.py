@@ -43,14 +43,14 @@ def gateway(row, revision, archive):
 def direct(row, revision, archive):
     """Check each observed operation against the installed product, never a gateway trace."""
     import os
-    require(set(row) == set("revision run attempt archive program cases server files source original uploaded writes ranges motion prefix cursors chain vectors outcomes clip clipPrefix interrupted".split()))
+    require(set(row) == set("revision run attempt archive program cases server files source original uploaded writes ranges motion edited prefix cursors chain vectors outcomes clip clipPrefix interrupted".split()))
     require(row["revision"] == revision and row["run"] == os.environ["GITHUB_RUN_ID"]
             and row["attempt"] == os.environ["GITHUB_RUN_ATTEMPT"])
     require(row["archive"] == hashlib.sha256(archive.read_bytes()).hexdigest())
     program = (archive.parent/"cloud.bin").read_bytes()
     require(program.startswith(b"\x7fELF") and row["program"] == hashlib.sha256(program).hexdigest())
     require(all(re.fullmatch("[0-9a-f]{64}",row[k]) for k in ("source","original")))
-    require(row["uploaded"] == [row["original"],row["clip"]] and row["source"] != row["original"])
+    require(row["uploaded"] == [row["original"]]*3+[row["clip"]] and row["source"] != row["original"])
     records, network, snapshots = [], [], []
     ids = set()
     outcomes=[]
@@ -134,13 +134,31 @@ def direct(row, revision, archive):
         expect("second-cut",1,"download",download+[["GET",cdn,"/video",200]],authenticated=True)
         expected_files[-1]=row["motion"]
         expect("restart-video",0,"download",read+[["GET",cdn,"/video",200]],authenticated=True)
+        expect("complete",0,"copy-verified",read+[lookup],authenticated=True)
+        expect("aged",0,"copy-verified",read+[lookup],authenticated=True)
+        for key in ("fresh","no-date","copy-trash"):
+            expect(key,1,"copy",read,authenticated=True)
+        expect("changed",1,"records/lookup",read+[lookup],authenticated=True)
+        expect("no-pair",1,"copy",read,authenticated=True)
+        expect("unowned",1,"copy",[validate],authenticated=True)
+        expected_files[expected_files.index(row["motion"])]=row["edited"]
+        expect("edited",1,"copy",read,authenticated=True)
+        expected_files[expected_files.index(row["edited"])]=row["motion"]
         expect("upload-digest",1,"source",[validate],authenticated=True)
         upload="p99-photosupload.icloud.com"
         expect("upload",0,"readback",[validate,["POST",upload,"/photosupload/createUploadUrl",200],
             ["POST",cdn,"/upload",200],["POST",upload,"/photosupload/putAsset",200],lookup],authenticated=True)
         expect("repeat-upload",0,"readback",read,authenticated=True)
-        expected_files.append(row["clip"])
         reserve=["POST",upload,"/photosupload/createUploadUrl",200]
+        commit=["POST",upload,"/photosupload/putAsset"]
+        transfer=[validate,reserve,["POST",cdn,"/upload",200]]
+        expect("quota-full",1,"reserve",[validate,reserve[:-1]+[403]],authenticated=True)
+        expect("duplicate",0,"readback",transfer+[commit+[409],lookup],authenticated=True)
+        expect("broken-link",1,"records/lookup",read,authenticated=True)
+        expect("relinked",0,"readback",read,authenticated=True)
+        expect("lost-commit",1,"commit",transfer+[commit+[None]],authenticated=True)
+        expect("uncertain",1,"commit-uncertain",[validate],authenticated=True)
+        expected_files.append(row["clip"])
         expect("auto-upload",0,"readback",[validate,reserve,["POST",cdn,"/upload",None],reserve,
                ["POST",cdn,"/upload",200],["POST",upload,"/photosupload/putAsset",200],lookup],authenticated=True)
         require(row["interrupted"]==[[records[-1],32768,row["clipPrefix"]]])
@@ -153,7 +171,8 @@ def direct(row, revision, archive):
         expect("restart",0,"delta",[validate,delta,delta,lookup],authenticated=True)
         expect("idle",0,"delta",[validate,delta],authenticated=True)
         expect("reset",0,"delta",[validate,delta,delta,lookup],authenticated=True)
-        expect("catalog",0,"catalog",[validate,delta],authenticated=True)
+        expect("catalog",0,"catalog",[validate,delta,delta],authenticated=True)
+        expect("cycle",1,"changes/zone",[validate,delta],authenticated=True)
         expect("wrong-tag",1,"records/lookup",read,authenticated=True)
         expect("rename",0,"rename",read+[modify,lookup],authenticated=True)
         expect("repeat-rename",0,"rename",read,authenticated=True)
@@ -171,15 +190,28 @@ def direct(row, revision, archive):
         require(row["ranges"]==[[by_name[k],65536] for k in ("bad-range","resume","restart-video")])
         require(row["writes"]==[[by_name["rename"],"CPLAlbum","albumNameEnc"],
                                 [by_name["favorite"],"CPLAsset","isFavorite",1],
-                                [by_name["recover"],"CPLAsset","isDeleted",0]])
-        hashes = [row[k] for k in ("motion","prefix","original","source","clip","clipPrefix")]+row["chain"]
-        require(len(hashes)==len(set(hashes))==12 and all(re.fullmatch("[a-f0-9]{64}",v) for v in hashes))
-        before, partial, checkpoint, rebuilt, changed, restored = row["chain"]
+                                [by_name["recover"],"CPLAsset","isDeleted",0],
+                                [by_name["gap-apply"],"CPLAsset","isDeleted",0],
+                                [by_name["hide"],"CPLAsset","isHidden",1],
+                                [by_name["unhide"],"CPLAsset","isHidden",0],
+                                [by_name["trash"],"CPLAsset","isDeleted",1]])
+        hashes = [row[k] for k in ("motion","edited","prefix","original","source","clip","clipPrefix")]+row["chain"]
+        require(len(hashes)==len(set(hashes))==16 and all(re.fullmatch("[a-f0-9]{64}",v) for v in hashes))
+        before, partial, checkpoint, rebuilt, changed, restored, hidden, visible, _ = row["chain"]
         require(row["cursors"]==[[by_name[k],token] for k,sequence in (
             ("closed-output",[None]),("initial",[None]),("cut-page",[before,partial]),("restart",[before,partial]),
             ("idle",[checkpoint]),("reset",[checkpoint,None]),("favorite",[rebuilt]),("recover",[changed]),
-            ("confirmed",[restored])) for token in sequence])
+            ("confirmed",[restored]),("hide",[restored]),("unhide",[hidden]),("trash",[visible])) for token in sequence])
         expect("confirmed",0,"delta",[validate,delta],authenticated=True)
+
+        expect("gap-plan",0,"plan",read,authenticated=True)
+        expect("gap-apply",1,"write-uncertain",read+[modify,lookup],authenticated=True)
+        expect("gap-retry",1,"write-uncertain",read,authenticated=True)
+        for action in ("hide","unhide","trash"):
+            expect("plan-"+action,0,"plan",read,authenticated=True)
+            expect(action+"-wrong",1,"records/lookup",read,authenticated=True)
+            expect(action,0,"delta",read+[modify,lookup,delta,lookup],authenticated=True)
+            expect(action+"-stale",1,"records/lookup",read,authenticated=True)
 
     def logout():
         expect("logout",0,"logout",[s("logout"),s("validate",401)])
@@ -221,7 +253,7 @@ def direct(row, revision, archive):
     require(len(records)==len(row["cases"]) and row["server"]==network and row["files"]==snapshots)
     # Separate media components and catalog reads cannot establish upload or album write parity.
     return {"direct.login","direct.challenge","direct.restore","direct.renewal",
-            "direct.logout","direct.account","direct.delta","direct.mutation","direct.restore_deleted"}
+            "direct.logout","direct.account","direct.delta","direct.mutation","direct.restore_deleted","direct.trash"}
 
 
 def missing(observed):

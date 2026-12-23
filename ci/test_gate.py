@@ -1,3 +1,4 @@
+import json
 import tempfile
 from pathlib import Path
 import copy
@@ -144,6 +145,28 @@ class Evidence(unittest.TestCase):
         projection=security.render({"python":dict(captured[0],sha256="0"*64)},commit)
         self.assertNotIn(b"DO_NOT_EXPORT",projection)
         self.assertIn(commit.encode(),projection)
+        with tempfile.TemporaryDirectory() as work:
+            folder=Path(work)
+            (folder/"sarif").mkdir()
+            (folder/"leaks.json").write_text("[]")
+            summary={k:dict(warnings=0,errors=0) for k in security.SCANS}
+            (folder/"deny.jsonl").write_text(json.dumps(dict(type="summary",fields=summary)))
+            for lang in security.LANGUAGES:
+                doc=blocked if lang in ("actions","rust") else report()
+                (folder/"sarif"/(lang+".sarif")).write_text(json.dumps(doc))
+            out=folder/"diagnostics"
+            with self.assertRaises(ValueError):
+                security.collect(folder,diagnostic_root=out)
+            result=json.loads((out/"blocked.json").read_text())
+            self.assertEqual(result["blocked"],["actions","rust"])
+            self.assertEqual(set(result["code"]),security.LANGUAGES)
+            self.assertFalse(result["accepted"])
+            self.assertNotIn("DO_NOT_EXPORT",str(result))
+            security.check_projection(out,result,commit)
+            test=subprocess.run(["node","ci/reconcile.cjs",folder/"sarif",out/"blocked.json"],
+                env=dict(os.environ,EXPECTED_SHA=commit),capture_output=True)
+            self.assertNotEqual(test.returncode,0)
+            self.assertEqual(json.loads((out/"reconciliation.json").read_text()),security.reconciliation(result["code"],commit))
         clean=security.sarif(report())
         self.assertEqual(clean["revisionSource"],"checkout")
         self.assertEqual(clean["alerts"][0][2],"warning")

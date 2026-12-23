@@ -145,11 +145,17 @@ impl Library<'_, '_> {
             s.save()?;
         }
         let job = s.state["imports"][group].clone();
-        check(job["digest"] == digest && job["name"] == name && job["pending"] == false)?;
+        if job["pending"] != false {
+            s.stage("commit-uncertain");
+            return Err(Failure);
+        }
+        check(job["digest"] == digest && job["name"] == name)?;
         let rows = self.lookup(&[text(&job["master"])?, text(&job["asset"])?])?;
         check(
             rows[0]["recordType"] == "CPLMaster"
                 && rows[1]["recordType"] == "CPLAsset"
+                && !flag(&rows[1], "isDeleted")?
+                && !flag(&rows[1], "isExpunged")?
                 && field(&rows[1], "masterRef")["recordName"] == job["master"]
                 && field(&rows[0], "resOriginalRes")["size"] == size,
         )?;
@@ -192,6 +198,100 @@ impl Library<'_, '_> {
                 && self.session.host.receive_media(bytes),
         )?;
         self.session.result["bytes"] = json!(size);
+        Ok(())
+    }
+    // A read-only prerequisite. Never emit a conditional write permit here.
+    pub(super) fn check_copy(
+        &mut self,
+        asset: &str,
+        master: &str,
+        name: &str,
+        cutoff: Option<u64>,
+    ) -> Result<()> {
+        self.session.stage("copy");
+        filename(name)?;
+        check(asset != master && File::open(".")?.metadata()?.mode() & 0o022 == 0)?;
+        let key = hash(json!([self.key, master, name]).to_string());
+        let receipt = self.session.state["copies"]
+            .get(&key)
+            .ok_or(Failure)?
+            .clone();
+        let rows = self.lookup(&[asset, master])?;
+        self.session.stage("copy");
+        check(
+            rows[0]["recordType"] == "CPLAsset"
+                && rows[1]["recordType"] == "CPLMaster"
+                && rows.iter().all(|r| {
+                    r["zoneID"] == self.z
+                        && field(r, "isExpunged") == 0
+                        && field(r, "isDeleted") == 0
+                })
+                && tag(&rows[1])? == receipt["tag"]
+                && field(&rows[0], "masterRef")["recordName"] == master
+                && field(&rows[0], "isHidden") == 0,
+        )?;
+        if let Some(limit) = cutoff {
+            let date = number(field(&rows[0], "assetDate"))?;
+            check(date > 0 && date < limit)?;
+        }
+        let motion = field(&rows[1], "resOriginalVidComplRes");
+        check(motion.is_null() == receipt["motion"].is_null())?;
+        let mut files = vec![(
+            name.to_owned(),
+            field(&rows[1], "resOriginalRes"),
+            &receipt["still"],
+        )];
+        if !motion.is_null() {
+            files.push((format!("{name}.mov"), motion, &receipt["motion"]));
+        }
+        for (path, res, digest) in files {
+            let size = number(&res["size"])?;
+            let mut f = options().open(&path)?;
+            let m = f.metadata()?;
+            check(
+                (1..=1 << 34).contains(&size)
+                    && m.is_file()
+                    && m.nlink() == 1
+                    && m.mode() & 0o077 == 0
+                    && m.len() == size,
+            )?;
+            let mut h = Sha256::new();
+            let mut buf = [0; 65536];
+            let mut left = size;
+            while left > 0 {
+                self.session.active()?;
+                let count = f.read(&mut buf)?;
+                check(count > 0 && count as u64 <= left)?;
+                h.update(&buf[..count]);
+                left -= count as u64;
+            }
+            let last = fs::symlink_metadata(&path)?;
+            check(
+                last.dev() == m.dev()
+                    && last.ino() == m.ino()
+                    && last.len() == size
+                    && last.nlink() == 1
+                    && last.ctime() == m.ctime()
+                    && last.ctime_nsec() == m.ctime_nsec()
+                    && crate::hex(&h.finalize()) == *digest,
+            )?;
+        }
+        let current = self.lookup(&[asset, master])?;
+        for (a, b) in rows.iter().zip(current.iter()) {
+            check(
+                tag(a)? == tag(b)?
+                    && b["zoneID"] == self.z
+                    && a["recordType"] == b["recordType"]
+                    && field(b, "isDeleted") == 0
+                    && field(b, "isExpunged") == 0,
+            )?;
+        }
+        check(
+            field(&current[0], "masterRef")["recordName"] == master
+                && field(&current[0], "isHidden") == 0,
+        )?;
+        self.session.stage("copy-verified");
+        self.session.result["paired"] = json!(!motion.is_null());
         Ok(())
     }
     pub(super) fn download(
@@ -335,6 +435,16 @@ impl Library<'_, '_> {
             fs::remove_file(tmp)?
         }
         dir.sync_all()?;
+        // Bound receipts so losing an old one only disables the preflight.
+        let key = hash(json!([self.key, record, name]).to_string());
+        if let Some(receipts) = self.session.state["copies"].as_object_mut() {
+            if receipts.len() >= 32 {
+                receipts.clear();
+            }
+        }
+        self.session.state["copies"][key] =
+            json!({"tag":tag(row)?,"still":expected,"motion":motion});
+        self.session.pending = true;
         self.session.result["bytes"] = json!(total);
         Ok(())
     }

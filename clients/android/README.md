@@ -52,7 +52,8 @@ codeAccepted and stage. Never log inputs, media or raw session state.
 Commands and prompt order follow [the direct client](../../docs/direct.md).
 Use a list of individual arguments, without the executable, profile or
 transport flags. Supported commands are login, restore, renew, account,
-catalog, delta, favorite, plan-restore, restore-asset, rename-album and
+catalog, delta, favorite, plan-restore, restore-asset, plan-hide, hide-asset,
+plan-unhide, unhide-asset, plan-trash, trash-asset, rename-album and
 local-logout. Local logout clears this profile only. The Android original
 command takes ZONE, MASTER and trusted lowercase SHA256. It delivers a
 verified original up to 8 MiB to media as a ByteArray. Returning false

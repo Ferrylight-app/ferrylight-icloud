@@ -73,10 +73,18 @@ cannot tell synthetic secrets from real ones.
   record and version still match before requesting isDeleted=0.
   Sparse acknowledgements without a zone or changed field require a
   separate scoped lookup and a matching new tag before delta confirmation.
-  A failed verification after a write has uncertain outcome. Read before
-  retrying. These commands do not implement deletion or permanent erasure.
+  If isDeleted is still absent after lookup, write-uncertain blocks a replay
+  of that same confirmation in this protected session. Clearing the profile
+  discards this protection. Reconcile independently before taking more action.
+* plan-hide, plan-unhide and plan-trash take ZONE ASSET. Supply the returned
+  confirmation to hide-asset, unhide-asset or trash-asset with ZONE ASSET.
+  The token binds the operation and current change tag to this profile and
+  zone. Trash is a conditional isDeleted update. No permanent erasure is
+  implemented. Only use the loopback test peer with disposable data.
 * catalog ZONE projects album membership and person-to-crop relationships
-  from changes/zone. It omits names, merged people and deleted entries.
+  from changes/zone. Album items use position then ID, with duplicate
+  membership collapsed. Person merges resolve across pages with a 64-hop
+  bound. Cycles fail. Deleted crops, unassigned crops and names are omitted.
   rename-album PrimarySync ALBUM TAG reads a new name on stdin. It checks
   the tag, then verifies by lookup and skips an already matching title.
 * download ZONE MASTER OUTPUT SHA256 checks the original against a trusted
@@ -90,6 +98,16 @@ cannot tell synthetic secrets from real ones.
   Both resources must verify before publication. Linking separate files
   cannot guarantee atomicity across a power loss. Clear stale private
   partials manually if abandoning the operation.
+* check-retention ZONE ASSET MASTER OUTPUT CUTOFF_MS requires an asset
+  date strictly before the UTC Unix cutoff in milliseconds, at most now.
+  check-cleanup ZONE ASSET MASTER OUTPUT omits the date filter. Both are
+  **read-only preflights**. They require a protected download receipt,
+  explicit live state, matching versions and a complete local digest check,
+  including the movie for a Live Photo. They repeat lookup to detect changes.
+  Receipts use a hash of the zone binding, master and output name. Up to 32
+  are kept per profile before rotating the set. A changed or missing file,
+  stale receipt or incomplete response fails closed. Neither command
+  authorizes removal or establishes a complete library baseline.
 * upload PrimarySync JOB_UUID INPUT SHA256 sends one JPEG, MOV or MP4 up
   to a 16 GiB input bound. Use an exclusively controlled regular file. It
   validates before and after transmission, reserves via createUploadUrl,
@@ -102,7 +120,7 @@ cannot tell synthetic secrets from real ones.
   including a disconnect after 32768 bytes. The per-request timeout is
   12 seconds. No 2 GiB completion claim is made. A completed job verifies
   instead of registering again. Pending jobs block automatic re-registration
-  after a lost response. No resumable upstream write or Live pair creation
+  after a lost response (commit-uncertain). No resumable upstream write or Live pair creation
   protocol has been verified. Upload and download are separate contracts.
 
 The output is one JSON object. Check exit status (0 success, 1 failure,
