@@ -101,9 +101,9 @@ if __name__ == "__main__":
     out = Path(base)
     release = out.parent/"android"
     sha = os.environ["EXPECTED_SHA"]
-    require(mode in ("release","peer"))
-    peer = (out/"peer.pem").read_bytes() if mode == "peer" else None
-    dest = out/"private" if peer else release
+    require(mode == "release")
+    peer = None
+    dest = release
     if action == "pack":
         pack(out,dest,sha,peer)
     elif action == "consumer":

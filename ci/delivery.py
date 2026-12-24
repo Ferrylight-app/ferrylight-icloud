@@ -800,7 +800,7 @@ if __name__=="__main__":
     digest=hashlib.sha256(sdk.read_bytes()).hexdigest()
     require(digest==needs["platform"]["outputs"]["sdk"])
     require((folder/"SHA256SUMS").read_text()==f"{digest}  {aar.AAR}\n")
-    aar.inspect(sdk,who["sha"])
+    components=aar.inspect(sdk,who["sha"])
     print("Verified Android release AAR, two ABIs and x86_64 consumer. Physical arm64 execution outstanding.")
     import acceptance
     gateway_report=gate.decode((root/"delivery.json").read_bytes())
@@ -824,6 +824,13 @@ if __name__=="__main__":
     print("Validated deterministic installed candidate",len(native),"cases. Reference comparisons are separate.")
     for name,pair in reports.get(acceptance.MOBILE,{}).items():
         require(pair["actual"][0]["id"]==native[name]["id"] and pair["input"]==native[name]["input"])
+    import android_delivery
+    require(acceptance.ANDROID not in reports)
+    cloud=gate.decode(Path("platform/android-cloud.json").read_bytes())
+    passed=android_delivery.validate(cloud,who,digest,gate.digest(components["jni/x86_64/"+aar.LIB]))
+    require(passed==set(requirements.pop(acceptance.ANDROID)))
+    observed.add(acceptance.ANDROID)
+    print("Validated same-AAR x86_64 emulator evidence",sorted(passed))
     additional, gaps=acceptance.evaluate(requirements,reports,who,artifacts)
     observed |= additional
     for group,names in gaps.items():

@@ -64,6 +64,10 @@ fn service(url: &str, names: &[&str]) -> Result<String> {
     Ok(host.into())
 }
 pub trait Host {
+    /// Absolute sandbox for host-managed single-component upload names.
+    fn upload_root(&self) -> Option<std::path::PathBuf> {
+        None
+    }
     /// Receive a verified small original. Hosts without a destination fail closed.
     fn receive_media(&self, _bytes: Vec<u8>) -> bool {
         false

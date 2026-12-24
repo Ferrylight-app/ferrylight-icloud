@@ -57,7 +57,13 @@ impl<'a> Source<'a> {
                 }),
         )?;
         filename(name)?;
-        let mut f = options().open(name)?;
+        let mut f = match s.host.upload_root() {
+            Some(root) => {
+                check(root.is_absolute() && root.canonicalize()? == root)?;
+                options().open(root.join(name))?
+            }
+            None => options().open(name)?,
+        };
         let m = f.metadata()?;
         let size = m.len();
         check(m.is_file() && m.nlink() == 1 && (8..=(1 << 34)).contains(&size))?;
@@ -812,7 +818,7 @@ impl Library<'_, '_> {
         self.session.result["bytes"] = json!(bytes.len());
         Ok(())
     }
-    pub(super) fn original(&mut self, record: &str, digest: &str) -> Result<()> {
+    pub(super) fn original(&mut self, record: &str, digest: &str, ranges: bool) -> Result<()> {
         let row = &self.lookup(&[record])?[0];
         check(row["recordType"] == "CPLMaster")?;
         self.session.stage("original");
@@ -824,19 +830,36 @@ impl Library<'_, '_> {
                 && digest.bytes().all(|c| c.is_ascii_hexdigit()),
         )?;
         let (cdn, path) = signed(&res["downloadURL"])?;
-        let req = self.session.request("GET", cdn, path);
-        let mut r = self.session.send(req, &[])?;
-        check(
-            r.status().as_u16() == 200
-                && r.headers()
-                    .get("content-length")
-                    .is_some_and(|x| x == size.to_string().as_str()),
-        )?;
         let mut bytes = Vec::with_capacity(size as usize);
-        r.body_mut()
-            .as_reader()
-            .take(size + 1)
-            .read_to_end(&mut bytes)?;
+        while (bytes.len() as u64) < size {
+            let start = bytes.len() as u64;
+            let mut req = self.session.request("GET", cdn, path);
+            let stop = if ranges {
+                let stop = (start + 65536).min(size);
+                req = req.header("Range", format!("bytes={start}-{}", stop - 1));
+                stop
+            } else {
+                size
+            };
+            let mut r = self.session.send(req, &[])?;
+            let headers = r.headers();
+            check(
+                r.status().as_u16() == if ranges { 206 } else { 200 }
+                    && headers.get_all("content-length").iter().count() == 1
+                    && headers["content-length"] == (stop - start).to_string(),
+            )?;
+            if ranges {
+                check(
+                    headers.get_all("content-range").iter().count() == 1
+                        && headers["content-range"] == format!("bytes {start}-{}/{size}", stop - 1),
+                )?;
+            }
+            r.body_mut()
+                .as_reader()
+                .take(stop - start + 1)
+                .read_to_end(&mut bytes)?;
+            check(bytes.len() as u64 == stop)?;
+        }
         self.session.active()?;
         check(
             bytes.len() as u64 == size

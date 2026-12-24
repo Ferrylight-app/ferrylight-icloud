@@ -110,6 +110,7 @@ class Evidence(unittest.TestCase):
             data=dict(version=2,memory={k:dict(beforeKiB=90,peakKiB=100,calls=250) for k in "AB"},revision=self.identity["sha"],base=gate.BASE,abi="x86_64",warmup=50,samples=200,
                       peakKiB=100,series=[[["B" if i>=12 and (i//2+s+i)%2 else "A",[1000]*200]
                                            for i in range(36)] for s in range(3)])
+            (root/"android-cloud.json").write_bytes(b"{}")
             (root/"device.json").write_bytes(gate.encode(data))
             log.write_text("PASS Isolated Android consumer of release AAR without network permission\nPASS Android direct HTTPS and Keystore restart with UniFFI\nPASS JVM Kotlin and direct UniFFI, disabled bridge and missing library\nPASS Android Kotlin and direct UniFFI on x86_64 with default-off and fallback\nPASS offline universal APK on x86_64 emulator, cold and reopened\nPASS Android Keystore restart, account switch, recovery, expiry and remote revocation\nPASS Chromium offline restart and CORS\nPASS Android projection and invalid input\nPASS WebView offline cache and CORS\nPASS Android replay, changes and integrity against Linux\n")
             raw = gate.encode(gate.evidence(root,"platform", self.identity))

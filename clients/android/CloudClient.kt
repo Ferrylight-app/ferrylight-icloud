@@ -11,6 +11,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import uniffi.projection_probe.Vault
 import uniffi.projection_probe.directSession
+import uniffi.projection_probe.isolatedSession
 
 private class DeviceVault(
     context: Context,
@@ -20,6 +21,8 @@ private class DeviceVault(
     private val cancelled: () -> Boolean,
     private val receive: (String) -> Boolean
 ) : Vault {
+    private val directory = context.filesDir.canonicalPath
+    override fun uploadRoot(): String = directory
     private val prefs = context.getSharedPreferences("app.ferrylight.icloud.sessions", Context.MODE_PRIVATE)
     private val keys = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
     override fun receiveMedia(bytes: ByteArray): Boolean = runCatching { media(bytes) }.getOrDefault(false)
@@ -58,7 +61,11 @@ private class DeviceVault(
 }
 
 /** Synchronous API for an Android worker thread. Use a single application process per profile. */
-class CloudClient(context: Context, private val profile: String) {
+class CloudClient private constructor(
+    context: Context, private val profile: String, private val local: Pair<Int, ByteArray>?
+) {
+    constructor(context: Context, profile: String) : this(context, profile, null)
+
     private val app = context.applicationContext
 
     init {
@@ -75,14 +82,23 @@ class CloudClient(context: Context, private val profile: String) {
     ): Int {
         synchronized(active) { check(active.add(profile)) { "Profile busy" } }
         return try {
-            val vault = DeviceVault(app, "app.ferrylight.icloud.$profile", media, prompt, cancelled, receive)
-            directSession(profile, command.toList(), vault).toInt()
+            val namespace = if (local == null) "icloud" else "isolated"
+            val vault = DeviceVault(app, "app.ferrylight.$namespace.$profile", media, prompt, cancelled, receive)
+            if (local == null) directSession(profile, command.toList(), vault).toInt()
+            else isolatedSession(profile, command.toList(), vault, local.first.toUShort(), local.second).toInt()
         } finally {
             synchronized(active) { active.remove(profile) }
         }
     }
 
     companion object {
+        /** Only disposable profiles in a debuggable consumer. No URL or user credentials accepted. */
+        fun isolated(context: Context, ticket: String, port: Int, certificate: ByteArray): CloudClient {
+            require(context.applicationContext.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0)
+            require(ticket.matches(Regex("[0-9a-f]{32}")) && port in 1024..65535 && certificate.size in 1..65536)
+            return CloudClient(context, ticket, port to certificate.copyOf())
+        }
+
         private val active = mutableSetOf<String>()
     }
 }

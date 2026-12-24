@@ -1,7 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="probe.bridge">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
     <uses-permission android:name="android.permission.INTERNET"/>
-    <application android:allowBackup="false" android:extractNativeLibs="true">
+    <application android:debuggable="true" android:allowBackup="false" android:extractNativeLibs="true">
         <activity android:name="probe.BridgeActivity" android:exported="true"/>
     </application>
 </manifest>

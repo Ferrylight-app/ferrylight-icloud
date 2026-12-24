@@ -80,7 +80,8 @@ launch() {
     local package=${2:-probe.bridge}
     adb shell am force-stop "$package"
     adb logcat -c
-    adb shell am start -W -n "$package/probe.BridgeActivity" --ez again "$1" --ez capture true
+    if adb shell pidof "$package" | grep -q '[0-9]'; then exit 1; fi
+    adb shell am start -W -n "$package/probe.BridgeActivity" --ez again "$1" --ez capture true --ez last "${3:-false}"
     for _ in {1..150}; do
         result=$(adb logcat -d -v raw -s ProjectionProbe:I)
         if grep -qx 'OK' <<<"$result"; then return 0; fi
@@ -111,7 +112,7 @@ cp target/android/ferrylight-icloud.aar "$kit/"
 printf '%s\n' "$EXPECTED_SHA" > "$kit/REVISION"
 python3 -B "$kit/check_phone.py" verify "$kit" target/aar-emulator/report.json "$EXPECTED_SHA" x86_64
 (cd "$kit"; sha256sum check.apk ferrylight-icloud.aar REVISION PHONE.md check_phone.py budget.py > SHA256SUMS)
-rm "$out/assets/build.json"
+
 echo 'PASS Isolated Android consumer of release AAR without network permission'
 export FL_SRP_WHEELS="$out/testdeps"
 python3 -m pip download --only-binary=:all: --require-hashes --no-deps -r tests/direct.lock -d "$FL_SRP_WHEELS"
@@ -122,17 +123,31 @@ trap 'kill "$peer" 2>/dev/null || true' EXIT
 for _ in {1..30}; do test -s "$out/port" && break; sleep 1; done
 test -s "$out/port"
 port=$(cat "$out/port")
-FERRY_TEST_PORT="$port" FERRY_TEST_ROOT="$out/peer.pem" "${native[@]}" --features peer
-python3 -B ci/binding/aar.py pack "$out" peer
-install_consumer peer ci/binding/AndroidManifest.xml
+install_consumer release ci/binding/AndroidManifest.xml
+# Private ephemeral inputs, never linked into either package.
+adb shell run-as probe.bridge mkdir -p files
+for input in local.json peer.pem new.jpg; do
+    adb shell -T run-as probe.bridge tee "files/$input" < "$out/$input" >/dev/null
+done
 unset SIGN_PASS
 rm "$out/test.jks"
 adb reverse "tcp:$port" "tcp:$port"
-launch false
-launch true
+for phase in initial reopened resumed; do
+    case "$phase" in
+        initial) launch false ;;
+        reopened) launch true ;;
+        resumed) launch true probe.bridge true ;;
+    esac
+    adb shell pidof probe.bridge | tr -d '\r' > "$out/$phase.pid"
+    adb exec-out run-as probe.bridge cat "files/$phase.json" > "$out/$phase.json"
+done
+adb exec-out run-as probe.bridge cat files/received.bin > "$out/received.bin"
 adb reverse --remove "tcp:$port"
 touch "$out/done"
 wait "$peer"
+adb shell am force-stop probe.bridge
+adb uninstall probe.bridge
+python3 -B ci/android_delivery.py "$out" target/android/ferrylight-icloud.aar target/platform/android-cloud.json
 trap - EXIT
 echo "PASS Android direct HTTPS and Keystore restart with UniFFI"
 echo 'PASS Android Kotlin and direct UniFFI on x86_64 with default-off and fallback'

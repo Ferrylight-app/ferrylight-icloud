@@ -342,6 +342,12 @@ class Peer(BaseHTTPRequestHandler):
                 offset=65535 if mode=="bad-range" else 65536
                 return self.send(206,video[65536:],**{"Content-Range":f"bytes {offset}-{len(video)-1}/{len(video)}"})
             assert self.path == "/media?sig="+flow
+            if android and "Range" in self.headers:
+                start=65536*len(ranges)
+                stop=min(start+65536,len(payload))
+                assert start<stop and self.headers["Range"]==f"bytes={start}-{stop-1}"
+                ranges.append([start,stop])
+                return self.send(206,payload[start:stop],**{"Content-Range":f"bytes {start}-{stop-1}/{len(payload)}"})
             return self.send(200, payload)
         good = cookie and self.headers.get("Cookie") == "X-APPLE-WEBAUTH-TOKEN="+cookie
         if host==photos:
@@ -694,6 +700,9 @@ class Peer(BaseHTTPRequestHandler):
             if mode=="await-index":
                 assert [r["recordName"] for r in data["records"]]==[master,asset] and len(committed)==2
                 return self.send(200,dict(records=[]))
+            if android and committed and path.endswith("/lookup") and len(data["records"])==2:
+                assert [r["recordName"] for r in data["records"]]==[master,asset]
+                return self.send(200,{"records":list(committed.values())})
             if mode in ("big","upload","interrupted-upload","duplicate","broken-link","bad-original","reconcile","moved","pair"):
                 assert path.endswith("/lookup") and [r["recordName"] for r in data["records"]]==[master,asset]
                 if mode=="moved" and events[-1][3]=="/readback":
@@ -735,7 +744,7 @@ class Peer(BaseHTTPRequestHandler):
                     restored=True
                 else:
                     assert name==record and change["fields"]=={"isFavorite":{"value":1}} and not favorite
-                    if mode=="conflict":
+                    if mode=="conflict" or android and not any(e[3].endswith("/modify") for e in events):
                         return self.send(409)
                     writes.append([case,"CPLAsset","isFavorite",1])
                     favorite=True
@@ -858,6 +867,8 @@ class Peer(BaseHTTPRequestHandler):
                     return self.send(200,{"storageUsageInfo":{"usedStorageInBytes":used},"familyStorageUsageInfo":{"familyMembers":[{"fullName":user,"usageInBytes":used}]}})
                 return self.send(200, {"storageUsageInfo":{"totalStorageInBytes":10000,"usedStorageInBytes":used},"familyStorageUsageInfo":{"familyMembers":[{"fullName":user,"usageInBytes":used}]}})
             assert path.endswith("/validate")
+        if android and path.endswith("/validate") and sum(e[3].endswith("/validate") for e in events)==3:
+            return self.send(403)
         switch=android and path.endswith("/validate") and sum(e[3].endswith("/validate") for e in events)==2
         return self.send(200, dict(dsInfo={"dsid":other if mode == "switch" or switch else owner,"hsaVersion":2},
             hsaChallengeRequired=not trusted,hsaTrustedBrowser=trusted,isADPEnabled=mode=="adp",
@@ -946,8 +957,16 @@ with tempfile.TemporaryDirectory() as tmp:
         import time
         case,mode=rnd(),"android"
         out=Path(sys.argv[2])
-        (out/"local.json").write_text(json.dumps(dict(profile=profile,user=user,password=password,code=code,
-            record=record,removed=removed,tag=tag,used=used,master=master,digest=sha(payload))))
+        import network
+        user,password,code=profile+"@example.invalid","fixture-"+profile,"123456"
+        used=123
+        jpeg=network.JPEG[:2]+b"\xff\xfe\x00\x22"+rnd().encode()+network.JPEG[2:]
+        root=out.parent
+        nonce=rnd()
+        (root/source_name).write_bytes(jpeg)
+        (root/"local.json").write_text(json.dumps(dict(profile=profile,nonce=nonce,port=server.server_port,
+            record=record,removed=removed,tag=tag,used=used,master=master,digest=sha(payload),group=new,
+            uploaded=sha(jpeg),size=len(jpeg),asset=asset)))
         (out.parent/"peer.pem").write_bytes(ca.read_bytes())
         (out.parent/"port").write_text(str(server.server_port))
         for _ in range(1200):
@@ -956,15 +975,19 @@ with tempfile.TemporaryDirectory() as tmp:
             time.sleep(1)
         server.shutdown()
         assert not errors and token and cookie and trusted
-        start=["init","complete","accountLogin"]
-        assert [e[3].split("/")[-1] for e in events]==start+start+["securitycode","trust"]+start+[
-            "securitycode","trust","accountLogin","validate","zone","lookup","validate","zone","lookup",
-            "validate","validate","validate","storageUsageInfo","validate","zone","zone","lookup",
-            "validate","lookup","media","validate","lookup","media","validate","lookup","modify","zone","lookup",
-            "validate","lookup"]
+        assert (root/"done").exists()
+        assert received==[sha(jpeg)] and len(committed)==2
+        assert registrations==[[case,sha(new.encode()),sha((master+asset).encode()),sha(jpeg)]]
+        assert readbacks==[[case,sha((master+asset).encode()),sha(jpeg)]]*2
+        assert index_checks==[[case,True]]
         assert favorite and writes==[[case,"CPLAsset","isFavorite",1]]
-        assert [e[-1] for e in events if e[3].endswith("/trust")]==[403,200]
         assert [x[1] for x in observed]==[None,None,sha(tokens[0].encode()),sha(tokens[1].encode()),sha(tokens[2].encode())]
+        assert all(row[0]==case for row in events)
+        endpoints=[e[3].split("/")[-1]+":"+str(e[4]) for e in events]
+        evidence=dict(nonce=nonce,requests=endpoints,ranges=ranges,media=sha(payload),size=len(payload),upload=received,
+                      checks=[r[-1] for r in readbacks],writes=len(writes),registrations=len(registrations),
+                      cursors=[None if h is None else [sha(t.encode()) for t in tokens].index(h) for _,h in observed])
+        (root/"server.json").write_text(json.dumps(evidence))
         sys.exit(0)
     fixture = subprocess.run([exe,"--mobile","fixtures","sample"],cwd=root,capture_output=True,check=True)
     photo = (root/"sample"/fixture.stdout.decode().strip()).read_bytes()

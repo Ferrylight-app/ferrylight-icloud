@@ -438,7 +438,10 @@ impl Direct<'_> {
             ("upload-live", [group, name, digest, slot, file, checksum]) => {
                 lib.upload(group, name, digest, Some((slot, file, checksum)))
             }
-            ("original", [record, digest]) => lib.original(record, digest),
+            ("original", [record, digest]) => lib.original(record, digest, false),
+            ("original", [record, digest, flag]) if flag == "--ranges" => {
+                lib.original(record, digest, true)
+            }
             ("download", [record, name, digest]) => lib.download(record, name, digest, None),
             ("download", [record, name, digest, opt, motion]) if opt == "--motion" => {
                 lib.download(record, name, digest, Some(motion))

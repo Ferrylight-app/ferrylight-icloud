@@ -20,60 +20,112 @@ import org.json.JSONObject
 
 class BridgeActivity : Activity() {
     private fun exercise() {
-        val fixture = JSONObject(assets.open("local.json").bufferedReader().use { it.readText() })
+        val fixture = JSONObject(File(filesDir, "local.json").readText())
+        val build = JSONObject(assets.open("build.json").bufferedReader().use { it.readText() })
+        val trace = org.json.JSONArray()
+        val keyStore = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         val profile = fixture.getString("profile")
-        val client = CloudClient(this, profile)
+        fun isolated(id: String) = CloudClient.isolated(this, id, fixture.getInt("port"), File(filesDir, "peer.pem").readBytes())
+        val client = isolated(profile)
+        val alias = "app.ferrylight.isolated.$profile"
+        val outputFile = File(filesDir, "received.bin")
+        val phase = when {
+            intent.getBooleanExtra("last", false) -> "resumed"
+            intent.getBooleanExtra("again", false) -> "reopened"
+            else -> "initial"
+        }
+        check(keyStore.containsAlias(alias) == (phase != "initial"))
+        var interrupt = false
+        var interrupted = false
         var accept = true
         var received = 0
         val login = listOf("login")
         val delta = listOf("delta", "PrimarySync")
-        val inputs = listOf("user", "password", "code").map { fixture.getString(it) }
+        val inputs = listOf("$profile@example.invalid", "fixture-$profile", "123456")
         fun call(args: List<String>, status: Int, stage: String, answers: List<String> = emptyList()): JSONObject {
             val input = answers.iterator()
             var output: JSONObject? = null
             val code = client.execute(args, media = { bytes ->
                 received++
                 val digest = java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
-                digest.joinToString("") { "%02x".format(it) } == fixture.getString("digest")
-            }, prompt = { if (input.hasNext()) input.next() else null }) {
+                check(digest.joinToString("") { "%02x".format(it) } == fixture.getString("digest"))
+                if (interrupt) interrupted = true else {
+                    check(outputFile.createNewFile())
+                    outputFile.writeBytes(bytes)
+                }
+                true
+            }, cancelled = { interrupted }, prompt = { if (input.hasNext()) input.next() else null }) {
                 output = JSONObject(it)
                 accept
             }
             val reply = checkNotNull(output)
             check(code == status && reply.getString("stage") == stage)
             check(inputs.none { reply.toString().contains(it) })
+            trace.put("${args.first()}:$code:$stage")
             return reply
         }
-        if (!intent.getBooleanExtra("again", false)) {
+        val original = listOf("original", "PrimarySync", fixture.getString("master"))
+        if (phase == "initial") {
+            call(login, 130, "vault", listOf("other@example.invalid"))
             check(!call(login, 130, "code", inputs.take(2)).getBoolean("codeAccepted"))
             val denied = call(login, 1, "trust", inputs)
             check(denied.getBoolean("codeAccepted") && !denied.getBoolean("authenticated"))
             call(listOf("restore"), 1, "vault")
+            check(!keyStore.containsAlias(alias))
             check(call(login, 0, "login", inputs).getBoolean("authenticated"))
             accept = false
             call(delta, 1, "delta")
             accept = true
             val changes = call(delta, 0, "delta").getJSONObject("changes")
             check(changes.getJSONObject(fixture.getString("record")).getString("tag") == fixture.getString("tag"))
-        } else {
+        } else if (phase == "reopened") {
             check(!call(listOf("restore"), 1, "validate").getBoolean("authenticated"))
-            check(CloudClient(this, "different").execute(listOf("restore")) { true } == 1)
+            check(isolated("0".repeat(32)).execute(listOf("restore")) { JSONObject(it).getString("stage") == "vault" } == 1)
+            check(!keyStore.containsAlias("app.ferrylight.icloud.$profile"))
+            check(!call(listOf("restore"), 1, "validate").getBoolean("authenticated"))
             check(call(listOf("restore"), 0, "restore").getBoolean("authenticated"))
             check(call(listOf("account"), 0, "quota").getInt("used") == fixture.getInt("used"))
             val changes = call(delta, 0, "delta").getJSONObject("changes")
             check(changes.length() == 2 && changes.isNull(fixture.getString("removed")))
-            val original = listOf("original", "PrimarySync", fixture.getString("master"))
             call(original + "0".repeat(64), 1, "original")
             check(received == 0)
-            call(original + fixture.getString("digest"), 0, "original")
+            interrupt = true
+            call(original + fixture.getString("digest"), 130, "original")
+            check(received == 1 && interrupted && !outputFile.exists())
+        } else {
+            check(!outputFile.exists())
+            call(original + fixture.getString("digest") + "--ranges", 0, "original")
             check(received == 1)
             val record = fixture.getString("record")
             val write = listOf("favorite", "PrimarySync", record, fixture.getString("tag"))
+            val upload = listOf("upload", "PrimarySync", fixture.getString("group"), "new.jpg", fixture.getString("uploaded"))
+            repeat(2) {
+                val result = call(upload, 0, "readback")
+                check(result.getString("master") == fixture.getString("master") && result.getString("asset") == fixture.getString("asset"))
+                check(result.getLong("bytes") == fixture.getLong("size"))
+            }
+            call(write, 1, "records/modify")
             check(call(write, 0, "delta").getJSONObject("changes").getJSONObject(record).getBoolean("favorite"))
             call(write, 1, "records/lookup")
             check(call(listOf("local-logout"), 0, "local-logout").getString("remote") == "not-requested")
             check(!call(listOf("restore"), 1, "vault").getBoolean("authenticated"))
         }
+        val keys = keyStore.containsAlias(alias)
+        check(keys == (phase != "resumed"))
+        val maps = File("/proc/self/maps").readLines()
+        fun library(name: String): String {
+            val file = File(applicationInfo.nativeLibraryDir, name).canonicalFile
+            val mappings = maps.filter { it.endsWith("/$name") && it.split(Regex("\\s+"))[1].contains("x") }
+            check(mappings.isNotEmpty() && mappings.all { File(it.substringAfterLast(" ")).canonicalFile == file })
+            return digest(file)
+        }
+        val observation = JSONObject().put("nonce", fixture.getString("nonce")).put("pid", Process.myPid())
+            .put("phase", phase).put("trace", trace).put("keystore", keys)
+            .put("native", library("libprojection_probe.so")).put("jna", library("libjnidispatch.so"))
+            .put("apk", digest(File(applicationInfo.sourceDir))).put("aar", build.getString("aar"))
+            .put("media", if (outputFile.exists()) digest(outputFile) else "")
+            .put("source", digest(File(filesDir, "new.jpg"))).put("received", received)
+        File(filesDir, "$phase.json").writeText(observation.toString())
     }
 
     private var report: String? = null
@@ -174,7 +226,7 @@ class BridgeActivity : Activity() {
             val result = runCatching {
                 val input = assets.open("pages.json").bufferedReader().use { it.readText() }
                 verify(input, true)
-                if (assets.list("")!!.contains("local.json")) {
+                if (packageName == "probe.bridge") {
                     exercise()
                 } else {
                     offlineResult()

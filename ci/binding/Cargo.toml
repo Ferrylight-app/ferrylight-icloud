@@ -15,7 +15,6 @@ path = "generate.rs"
 required-features = ["generator"]
 
 [features]
-peer = []
 generator = ["uniffi/cli"]
 
 [dependencies]
