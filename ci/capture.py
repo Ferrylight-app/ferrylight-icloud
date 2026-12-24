@@ -28,6 +28,11 @@ def failure_site(stderr):
                        stderr.decode("utf8", "replace"), re.MULTILINE)
     phases = re.findall(rb'^PACKAGE_STEP ([1-9][0-9]{0,2})$', stderr, re.MULTILINE)
     step = phases[-1].decode() if phases else "unknown"
+    errors = re.findall(rb"^STOP_COMPILER (unavailable|version)$", stderr, re.MULTILINE)
+    if errors:
+        step += ", stop compiler " + errors[-1].decode()
+    elif any(name == "stop_matrix" for name, _ in sites) and b"rustup could not choose a version of rustc" in stderr:
+        step += ", rustup selection failed"
     return "package line " + step + ", frames " + " ".join(f"{name}:{line}" for name,line in sites[-5:])
 
 

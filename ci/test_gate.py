@@ -7,6 +7,7 @@ import subprocess
 import os
 import unittest
 import gate
+from test_probe_adb import ProbeAdb
 from capture import scan, failure_site, reference_site
 
 
@@ -112,6 +113,45 @@ class Evidence(unittest.TestCase):
                b'  File "/tmp/sensitive/tests/automation_auth.py", line 58, in browser\n'
                b'AssertionError: token\nREFERENCE_STEP 26\n')
         self.assertEqual(reference_site(trace),"reference line 26 frames automation_study:189 automation_auth:58")
+
+    def test_isolated_stop_compiler(self):
+        script = Path("ci/stop_compiler.sh").resolve()
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            for name in ("ci", "tool", "vault"):
+                (root/name).mkdir()
+            (root/"ci/keyring.sh").write_text("""set -eu
+export HOME=$PWD/vault
+test -z "${RUSTUP_HOME+x}${CARGO_HOME+x}${RUSTUP_TOOLCHAIN+x}"
+test "$(command -v rustc)" = "$PWD/tool/rustc"
+rustc --version
+""")
+            def binary(name, command):
+                path = root/name
+                path.write_text("#!/bin/sh\n" + command + "\n")
+                path.chmod(0o700)
+
+            def run():
+                env = dict(PATH=f"{root}:/usr/bin:/bin", HOME=work, RUSTUP_HOME="private",
+                           CARGO_HOME="private", RUSTUP_TOOLCHAIN="wrong")
+                return subprocess.run(["bash", script, "unused"], cwd=root, env=env, capture_output=True)
+
+            binary("rustc", "exit 1")
+            binary("rustup", 'test "$*" = "which --toolchain 1.91.1 rustc" || exit 1\necho "$PWD/tool/rustc"')
+            binary("tool/rustc", 'test "$HOME" != "$PWD" || exit 1\necho "rustc 1.91.1 (test)"')
+            result = run()
+            self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"rustc 1.91.1 (test)\n", b""))
+            binary("tool/rustc", "echo 'rustc 1.91.10 (private)'")
+            for reason in ("version", "unavailable"):
+                result = run()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stderr, f"STOP_COMPILER {reason}\n".encode())
+                self.assertEqual(failure_site(result.stderr + b"STOP_COMPILER private\n"),
+                                 f"package line unknown, stop compiler {reason}, frames ")
+                binary("rustup", "echo private >&2; exit 1")
+            trace = (b"rustup could not choose a version of rustc: private\n"
+                     b'  File "/private/tests/stop_matrix.py", line 26, in exercise\n')
+            self.assertEqual(failure_site(trace), "package line unknown, rustup selection failed, frames stop_matrix:26")
 
     def test_package_failure_keeps_only_known_frame_numbers(self):
         message = (b'  File "/tmp/secret/tests/direct.py", line 812, in secret\n'

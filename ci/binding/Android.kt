@@ -32,6 +32,22 @@ class HarnessFiles : android.content.ContentProvider() {
     override fun openFile(uri: android.net.Uri, mode: String): android.os.ParcelFileDescriptor {
         check(Binder.getCallingUid() == 2000)
         val app = checkNotNull(context)
+        // The shell can confirm a completed write without reading inputs or their hashes.
+        val verify = when (uri.path) {
+            "/verify-local.json" -> "local.json"
+            "/verify-new.jpg" -> "new.jpg"
+            "/verify-peer.pem" -> "peer.pem"
+            else -> null
+        }
+        if (verify != null) {
+            require(mode == "r")
+            val bytes = File(app.filesDir, verify).readBytes()
+            val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+            check(app.assets.open("inputs.sha256").bufferedReader().use { it.readLines() }.contains("$hash  $verify"))
+            val (reader, writer) = android.os.ParcelFileDescriptor.createPipe()
+            android.os.ParcelFileDescriptor.AutoCloseOutputStream(writer).use { it.write("VERIFIED".toByteArray()) }
+            return reader
+        }
         val file = when (uri.path) {
             "/local.json" -> File(app.filesDir, "local.json")
             "/new.jpg" -> File(app.filesDir, "new.jpg")

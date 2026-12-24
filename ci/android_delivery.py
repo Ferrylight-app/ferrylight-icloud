@@ -8,7 +8,6 @@ import re
 import sys
 import zipfile
 
-from binding import aar
 
 PHASES=("initial","reopened","resumed")
 # code accepted, authenticated, profile alias exists
@@ -43,6 +42,14 @@ def requests():
     return [x if ":" in x else x+":200" for phase in phases for x in phase.split()]
 
 
+def validate_phase(value, phase, pid, nonce, apk, aar_hash, native, source, media):
+    i = PHASES.index(phase)
+    row = dict(loginStates=LOGIN_STATES[i], nonce=nonce, pid=pid, phase=phase, trace=TRACES[i].split(),
+               keystore=i!=2, native=native, jna=JNA, apk=apk, aar=aar_hash, media=media if i==2 else "",
+               source=source, received=int(i>0))
+    require(json.dumps(value, sort_keys=True) == json.dumps(row, sort_keys=True))
+
+
 def validate(data,who,aar_hash,native):
     require(set(data)=={"identity","apk","phases","server","file","input","pids","abi"})
     require(data["identity"]==who and data["abi"]=="x86_64")
@@ -60,9 +67,7 @@ def validate(data,who,aar_hash,native):
     require(json.dumps(peer,sort_keys=True)==json.dumps(expected,sort_keys=True))
     require(type(data["phases"]) is list and len(data["phases"])==3)
     for i,phase in enumerate(PHASES):
-        row=dict(loginStates=LOGIN_STATES[i],nonce=nonce,pid=pids[i],phase=phase,trace=TRACES[i].split(),keystore=i!=2,native=native,jna=JNA,
-                 apk=data["apk"],aar=aar_hash,media=data["file"] if i==2 else "",source=data["input"],received=int(i>0))
-        require(json.dumps(data["phases"][i],sort_keys=True)==json.dumps(row,sort_keys=True))
+        validate_phase(data["phases"][i], phase, pids[i], nonce, data["apk"], aar_hash, native, data["input"], data["file"])
     return {"session","rejection","isolation","data","write"}
 
 
@@ -103,6 +108,7 @@ def controls(data,*args):
 
 
 def collect(root,sdk,destination):
+    from binding import aar
     from gate import identity,decode,encode
     who=identity()
     blobs=aar.inspect(sdk,who["sha"])
