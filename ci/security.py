@@ -129,6 +129,8 @@ def sarif(report, on_block=None):
         props = rule.get("properties", {})
         score = float(props.get("security-severity", 0))
         level = hit.get("level", rule.get("defaultConfiguration", {}).get("level", "warning"))
+        if level not in ("none","note","warning") and re.fullmatch(r"[a-zA-Z0-9._/-]+", hit["ruleId"]):
+            print("Blocking SARIF level", hit["ruleId"], score)
         require(level in ("none","note","warning"))
         if re.fullmatch(r"[a-zA-Z0-9._/-]+", hit["ruleId"]):
             positions = [location(run, loc, commit) for loc in hit.get("locations", [])]
@@ -158,6 +160,10 @@ def collect(root, jvm=False, diagnostic_root=Path("target/blocked")):
         try:
             row=sarif(json.loads(path.read_bytes()),captured.append)
         except (ValueError,TypeError,KeyError,IndexError,OverflowError,OSError,subprocess.SubprocessError):
+            frame = sys.exc_info()[2]
+            while frame.tb_next and frame.tb_next.tb_frame.f_code.co_filename == __file__:
+                frame = frame.tb_next
+            print("Rejected scanner evidence", name, "validator line", frame.tb_lineno)
             blockers.add(name)
             if not captured or any(not math.isfinite(alert[1]) for alert in captured[0]["alerts"]):
                 continue

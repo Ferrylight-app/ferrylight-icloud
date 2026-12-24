@@ -32,20 +32,25 @@ class HarnessFiles : android.content.ContentProvider() {
     override fun openFile(uri: android.net.Uri, mode: String): android.os.ParcelFileDescriptor {
         check(Binder.getCallingUid() == 2000)
         val app = checkNotNull(context)
-        val name = checkNotNull(uri.lastPathSegment)
-        val flags = when (name) {
-            "local.json", "new.jpg", "peer.pem" -> {
-                require(mode == "w")
-                check(File(app.filesDir, name).createNewFile())
-                android.os.ParcelFileDescriptor.MODE_WRITE_ONLY
-            }
-            "initial.json", "reopened.json", "resumed.json", "received.bin" -> {
-                require(mode == "r")
-                android.os.ParcelFileDescriptor.MODE_READ_ONLY
-            }
+        val file = when (uri.path) {
+            "/local.json" -> File(app.filesDir, "local.json")
+            "/new.jpg" -> File(app.filesDir, "new.jpg")
+            "/peer.pem" -> File(app.filesDir, "peer.pem")
+            "/initial.json" -> File(app.filesDir, "initial.json")
+            "/reopened.json" -> File(app.filesDir, "reopened.json")
+            "/resumed.json" -> File(app.filesDir, "resumed.json")
+            "/received.bin" -> File(app.filesDir, "received.bin")
             else -> throw java.io.FileNotFoundException()
         }
-        return android.os.ParcelFileDescriptor.open(File(app.filesDir, name), flags)
+        val flags = if (file.name in setOf("local.json", "new.jpg", "peer.pem")) {
+            require(mode == "w")
+            check(file.createNewFile())
+            android.os.ParcelFileDescriptor.MODE_WRITE_ONLY
+        } else {
+            require(mode == "r")
+            android.os.ParcelFileDescriptor.MODE_READ_ONLY
+        }
+        return android.os.ParcelFileDescriptor.open(file, flags)
     }
 }
 
