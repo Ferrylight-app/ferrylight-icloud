@@ -755,6 +755,9 @@ fn pass(o: &Options, probes: &Probes, cache: &mut Option<(Vec<u8>, Catalog)>) ->
             }
         }
     }
+    use std::io::IsTerminal;
+    let progress = std::io::stdout().is_terminal() && !o.has("--no-progress-bar");
+    let mut published = 0usize;
     let mut found = 0;
     let mut recent = 0;
     let bound = |flag| {
@@ -1029,6 +1032,10 @@ fn pass(o: &Options, probes: &Probes, cache: &mut Option<(Vec<u8>, Catalog)>) ->
             }
             drop(bytes);
             companions(&mut client)?;
+            if progress {
+                published += 1;
+                eprintln!("{published} resources published");
+            }
         }
         found = if complete && (!dry || print || probe) {
             found + 1

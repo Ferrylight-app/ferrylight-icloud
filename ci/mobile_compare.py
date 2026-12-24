@@ -10,6 +10,25 @@ from delivery import require
 ROOT = "248fae64e806d63ac6795e8b78dd4763cb19fee2d9832a7b74a0f6c7c27084e5"
 
 
+def video(out,wire,state):
+    """Report only fixed predicate names and bounded timing, never response text."""
+    from mobile_dataset import media
+    delays=re.findall(rb"gained location ([0-9]{1,6}) s",out)
+    checks={
+        "capture-date": b"capture date kept" in out,
+        "initially-absent": b"no location" in out,
+        "later-present": state.get("located") is True,
+        "displayed-seconds": delays==[b"10"],
+        "one-transfer": state.get("transfers")==[sha(media("late-video")[1])],
+        "one-registration": type(state.get("commits")) is int and state.get("commits")==1 and wire.count(b"putAsset 200 ")==1,
+        "cleanup": state.get("removed") is True and b"deletions arrived" in out,
+    }
+    failed=[k for k,v in checks.items() if not v]
+    if failed:
+        seconds=int(delays[0]) if len(delays)==1 else None
+        raise ValueError(f"late-video predicates {failed}, displayed seconds {seconds}")
+
+
 def reference(name, code, out, err, calls, wire, state, files, source, argv):
     require(type(code) is int and source == INPUTS[name] and argv == CASES[name])
     require(type(calls) is list and all(type(x) is str for x in calls))
@@ -25,13 +44,12 @@ def reference(name, code, out, err, calls, wire, state, files, source, argv):
         value = json.loads(out)
         require(list(value) == ["status","exitCode","step","reason","shape"])
         require(value["exitCode"] == code and value["step"] == "index")
-    if name in ("write-metadata", "late-video"):
+    if name=="late-video":
+        video(out,wire,state)
+    if name=="write-metadata":
         require(b"capture date kept" in out and b"deletions arrived" in out)
         require(state["removed"] is True)
-        if name == "write-metadata":
-            require(b"location present" in out and b"409" in out and b"putAsset 409 " in wire)
-        else:
-            require(b"no location" in out and b"gained location 10 s" in out and state["located"] is True)
+        require(b"location present" in out and b"409" in out and b"putAsset 409 " in wire)
     if name == "storage":
         require(out.count(b"used 42 of 1000000 bytes") == 2 and out.count(b"PHOTO=42") == 2)
         require(out.count(b"family members 1 (42 bytes)") == 2)

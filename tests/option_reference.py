@@ -145,6 +145,27 @@ class Peer(BaseHTTPRequestHandler):
     do_GET=do_POST=do_PUT=serve
 
 
+def information():
+    """Run the same six isolated invocations as the installed gateway."""
+    trials=[]
+    for flag,other in (("--help","--version"),("--version","--help")):
+        group=[]
+        trials.append(group)
+        for args in ([],[flag],[other,flag]):
+            with tempfile.TemporaryDirectory() as work:
+                # The peer guard rejects DNS, listener creation and outbound
+                # traffic. Count attempted network operations even if caught.
+                env=dict(HOME=work,PATH=work,TZ="UTC",COLUMNS="80",LC_ALL="C.UTF-8",
+                         PYTHONPATH=os.environ["PYTHONPATH"],FL_INFORMATION="1")
+                entry=Path(__file__).with_name("option_peer.py").resolve()
+                p=subprocess.run([sys.executable,"-B",entry,"0","0",*args],cwd=work,env=env,
+                                 stdin=subprocess.DEVNULL,timeout=15,capture_output=True)
+                root=Path(work)
+                group.append([secrets.token_hex(16),args,p.returncode,digest(p.stdout),digest(p.stderr),
+                              int((root/"attempt").exists()),len(list(root.iterdir()))])
+    return trials
+
+
 def collect(output,selected):
     result={}
     with tempfile.TemporaryDirectory() as work,ThreadingHTTPServer(("127.0.0.1",0),Peer) as peer:
@@ -183,8 +204,14 @@ def collect(output,selected):
                         result[name].append(dict(id=secrets.token_hex(16),argv=args(name,side),source=stamp(name),watch=watch,status=p.returncode,parts=parts.close(),out=digest(out),
                                                  err=digest(err),files=files(root),server=peer.calls,mail=received.copy(),peak=peer.counter.peak,
                                                  profile=[(root/d/"alice").exists() for d in (".pyicloud","private")]))
+        from option_matrix import terminal_progress
+        tty=terminal_progress(None,work,peer)
         peer.shutdown()
-    Path(output).write_text(json.dumps(bound(result,os.environ["OPTION_SOURCE"])))
+    report=bound(result,os.environ["OPTION_SOURCE"])
+    if set(selected)==set(FLAGS):
+        report["info"]=information()
+        report["tty"]=tty
+    Path(output).write_text(json.dumps(report))
 
 
 if __name__=="__main__":

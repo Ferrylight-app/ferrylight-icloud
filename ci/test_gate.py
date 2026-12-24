@@ -45,6 +45,24 @@ class Evidence(unittest.TestCase):
             observe(out,False)
         self.assertNotEqual(m.commitment({name:row}),m.ROOT)
 
+    def test_late_video_observations(self):
+        import mobile_compare as m
+        from mobile_dataset import media
+        state=dict(located=True,removed=True,commits=1,transfers=[m.sha(media("late-video")[1])])
+        out=b"capture date kept no location gained location 10 s deletions arrived"
+        wire=b"putAsset 200 "
+        m.video(out,wire,state)
+        for timing in (b"9",b"11",b"missing"):
+            with self.assertRaisesRegex(ValueError,"displayed-seconds"):
+                m.video(out.replace(b"10",timing),wire,state)
+        for message,stream,response,changed in (
+                ("later-present",out,wire,dict(located=False)),("initially-absent",out[32:],wire,{}),
+                ("one-registration",out,wire*2,{}),("one-registration",out,wire,dict(commits=True)),
+                ("one-transfer",out,wire,dict(transfers=[])),("cleanup",out,wire,dict(removed=False)),
+                ("capture-date",out[10:],wire,{})):
+            with self.assertRaisesRegex(ValueError,message):
+                m.video(stream,response,dict(state,**changed))
+
     def test_mobile_help_matches_both_reviewed_contracts(self):
         import mobile_reports
         import mobile_evidence

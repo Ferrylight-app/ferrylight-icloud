@@ -1,4 +1,4 @@
-"""Cross-check diagnostic runs. A measured difference is never release evidence."""
+"""Validate independent observations before comparing per-switch effects."""
 import re
 from acceptance import OPTIONS, SOURCE
 from delivery import require
@@ -10,16 +10,41 @@ def check(root,native,decode):
     require(digest((root/"download.bin").read_bytes())==native["launcher"])
     policies(decode((root/"policies.json").read_bytes()),native)
     import policy_audit
-    policy_audit.audit([decode((root/("policy-"+key+".json")).read_bytes()) for key in ("reference","installed")],native,decode((root/"policy-links.json").read_bytes()))
+    paired=[decode((root/("policy-"+key+".json")).read_bytes()) for key in ("reference","installed")]
+    policy_audit.audit(paired,native,decode((root/"policy-links.json").read_bytes()))
     import automation_audit
-    automation_audit.check(root,native,decode)
-    return audit(reports,native)
+    automation=automation_audit.check(root,native,decode)
+    import delivery
+    effects=decode((root/"delivery.json").read_bytes())["effects"]
+    delivery.option_effects(effects)
+    stats=audit(reports,native)
+    require(reports[1]["reference"]==digest((root/"option-reference.json").read_bytes()))
+    ids={x[0] for trials in effects["info"] for x in trials}
+    require(not ids.intersection(item[0] for group in reports[0]["info"] for item in group))
+    return stats,reports,paired,automation
 
 
 def audit(reports,native):
     ids=set()
+    import option_contract
+    reference,installed=reports
+    for group,flag in zip(reference["info"],("--help","--version"),strict=True):
+        other="--version" if flag=="--help" else "--help"
+        for item,side in zip(group,range(3),strict=True):
+            ident=item[0]
+            require(re.fullmatch("[a-f0-9]{32}",ident) and ident not in ids)
+            ids.add(ident)
+            code,out,err,events=option_contract.expected(flag,side)
+            if flag=="--version" and side==1:
+                out="195ed9d7f7a446d88417071facaf96d82de0e68281c061db2e14fac9917ee580"
+            require(not events and all(type(item[i]) is int for i in (2,5,6)))
+            require(item[1:]==[([],[flag],[other,flag])[side],code,out,err,0,0])
+    checkpoints(installed["checkpoints"],ids)
+    require(re.fullmatch("[0-9a-f]{64}",installed["reference"]))
     for report,program in zip(reports,(SOURCE[OPTIONS],native["launcher"]),strict=True):
-        require(report==dict(cases=report["cases"],program=program,
+        terminal(report["tty"],report is reference,ids)
+        extra={"info","tty"} if report is reference else {"reference","checkpoints","tty"}
+        require(report==dict(cases=report["cases"],program=program,**{k:report[k] for k in extra},
                             **{k:native[k] for k in ("revision","run","attempt")}))
         require(set(report["cases"])==set(FLAGS))
     stats={field:[0,0] for field in ("status","out","err","files","mail")}
@@ -49,6 +74,10 @@ def audit(reports,native):
                 for path,value in row["files"]:
                     require(value==digest(b"ok\n" if path=="seen" else b"keep" if path=="out/unmanaged" else
                                           b"" if path.endswith(".lock") else network.JPEG))
+            require(all(type(v) is bool for row in (a,b) for event in row["mail"] for v in event[1:]))
+            require((a["out"]==digest(b""))==((name=="username" and not side) or (name=="log-level" and bool(side))))
+            if name not in MAIL and name!="watch-with-interval":
+                require(a["err"]==digest(b""))
             require(b["profile"] is bool(side and name=="cookie-directory"))
             require(not b["parts"])
             if name in MEDIA:
@@ -58,6 +87,40 @@ def audit(reports,native):
             for field in stats:
                 stats[field][side]+=int(a[field]==b[field])
     return stats
+
+
+def terminal(rows,reference,ids):
+    for quiet,r in zip((False,True),rows,strict=True):
+        ident=r["id"]
+        require(re.fullmatch("[a-f0-9]{32}",ident) and ident not in ids)
+        ids.add(ident)
+        require(type(r["status"]) is int and r["status"]==0 and r["progress"] is not quiet)
+        require(set(r)==set("id status progress files server argv out err".split()))
+        require(all(re.fullmatch("[a-f0-9]{64}",r[k]) for k in ("out","err")))
+        require(r["argv"]==["-u","alice","-d","out","--folder-structure","none"]+["--no-progress-bar"]*quiet)
+        require(r["files"]==[["out/"+name+(".JPG" if reference else ".original"),digest(network.JPEG)] for name in ("asset","second")])
+        if reference:
+            query="CPLAssetAndMasterByAssetDateWithoutHiddenOrDeleted"
+            require(r["server"]==["validate/com","list","CheckIndexingState","batch",query,"media","media",query])
+            require((r["err"]==digest(b""))==quiet and r["out"]!=digest(b""))
+        else:
+            require(r["server"]==[["/libraries",None],["/pages",None],["/pages",None]]+[["/media","bytes=0-"]]*2)
+            require(r["out"]==digest(b"") and r["err"]==digest(b"" if quiet else b"1 resources published\n2 resources published\n"))
+
+
+def checkpoints(rows,ids):
+    blob=bytes(range(256))*65
+    for i,row in zip(range(4),rows,strict=True):
+        ident=row["id"]
+        require(re.fullmatch("[a-f0-9]{32}",ident) and ident not in ids)
+        ids.add(ident)
+        cut=i%2==0
+        args=["-u","alice","--resume","-d","."]+["--temp-suffix",".partial"]*(i//2)
+        calls=[["/libraries",None],["/pages",None],["/pages",None]]
+        calls+=[["/media","bytes=0-"]]*cut+[["/media","bytes=9000-"]]*(3 if cut else 1)
+        require(type(row["status"]) is int and row==dict(id=ident,argv=args,status=int(cut),calls=calls,
+                out=digest(b""),err=digest(b"Retry\n" if cut else b""),content=digest(bytes.fromhex(digest(blob[:9000]))+blob[:9000] if cut else blob),
+                path=(".partial" if i>=2 else ".part") if cut else "asset.original"))
 
 
 def media(name,side,a,b):
@@ -71,7 +134,7 @@ def media(name,side,a,b):
     if listing and not side:
         require(a["status"]==2 and not a["server"] and not a["files"])
     elif name=="username" and not side:
-        require(not a["server"] and not a["files"])
+        require(a["status"]==0 and not a["server"] and not a["files"])
     else:
         require(a["status"]==-2 if watching else a["status"]==int(name=="delete-list-max"))
         require(a["server"][:2]==["validate/com","list"] and "CheckIndexingState" in a["server"])
@@ -91,6 +154,15 @@ def media(name,side,a,b):
             require(a["server"].count("media")==2)
         if watching:
             require(a["server"].count("CheckIndexingState")>=2)
+    if name in ("keep-unicode-in-filenames","temp-suffix","threads-num","use-os-locale","username","watch-with-interval") and not (
+            name=="username" and not side):
+        query="CPLAssetAndMasterByAssetDateWithoutHiddenOrDeleted"
+        start=["validate/com","list","CheckIndexingState","batch",query]
+        first=start+["media","media",query]
+        require(a["server"][:len(first)]==first)
+        rest=a["server"][len(first):]
+        require(rest==((start+[query])*len(rest))[:len(rest)] if watching else not rest)
+        require(len(a["files"])==len(b["files"])==2)
     if b["status"]==2:
         require(not b["server"] and b["err"]==digest(b"Invalid arguments\n"))
         require(listing or name=="prune-orphans-adopt-existing" or name=="username" and not side or
@@ -116,6 +188,7 @@ def media(name,side,a,b):
 def auth(name,side,a,b):
     require(a["profile"]==([False,True] if side and name=="cookie-directory" else [True,False]))
     require(a["status"]==int(name in MAIL))
+    require(all(type(v) is bool for v in a["profile"]))
     ref=["validate/cn" if side and name=="domain" else "validate/com"]
     actual=[["POST","validate",200]]
     approved=name=="webui-host" or name=="webui-api" and side
@@ -148,6 +221,7 @@ def auth(name,side,a,b):
             ["received",not (name=="smtp-no-tls" and side),bool(auth_flag and side),bool(auth_flag or name=="notification-email-from" and side)]]
         if side and auth_flag:
             received.insert(0,["auth",True])
+        require(a["err"]!=digest(b""))
         require(a["mail"]==received and b["mail"]==([] if invalid else received))
     if invalid:
         require(b["status"]==2 and b["body"]==digest(b"") and b["err"]==digest(b"Invalid direct options\n"))
@@ -214,3 +288,81 @@ def policies(report,native):
         verify(label+"-hold",flags,0,"quarantined","vzzlmclzz",True,True)
         verify(label+"-restore",flags+["--restore"],0,"restored-local","v",True,True)
     require(expected==set(cases))
+
+
+def compare(reports,policies,automation,required):
+    """Call after validating both collectors and the installed package.
+
+    Compare effects, not upstream human logs with the installed JSON protocol.
+    Additional policy/controller trials cannot erase a contradictory baseline.
+    """
+    from policy_pairs import NAMES
+    from option_contract import INFO
+    require(set(required)=={"--"+name for name in set(FLAGS)|INFO})
+    reference,installed=(r["cases"] for r in reports)
+    left,right=(r["cases"] for r in policies)
+    upstream,actual=(r["cases"] for r in automation)
+    passed=set(INFO)  # all six invocations checked on each side by check()
+    gaps={}
+    for name in FLAGS:
+        a,b=reference[name],installed[name]
+        for x,y in zip(a,b,strict=True):
+            require(x["source"]==y["source"] and x["argv"]==y["argv"])
+        def effect(ok,reason):
+            if ok:
+                passed.add(name)
+            else:
+                gaps[name]=reason
+        if name in NAMES:
+            last=left[name][-1]
+            commit=next(x for x in right[name] if x["step"] in ("hold","commit"))
+            require(last["source"]==commit["source"] and last["status"]==commit["status"]==0)
+            require(last["trashed"]==commit["trashed"])
+            if name=="auto-delete":
+                effect(last["after"]==commit["after"],"both components quarantined and recoverable vs unlinked")
+            elif name.startswith("prune"):
+                effect(last["after"]==commit["after"],"unowned JPEG and XMP retained vs moved on adoption")
+            else:
+                require(last["after"]==commit["after"] and len(commit["writes"])==2)
+                if name=="delete-after-download":
+                    partial=next(x for x in right["partial"] if x["step"]=="partial")
+                    require(left["partial"][-1]["trashed"]==right["partial"][-1]["trashed"])
+                    effect(left["partial"][0]["status"]==partial["status"],"409 stops with partial failure vs upstream success")
+                elif name=="keep-icloud-recent-days":
+                    effect(bool(set(commit["items"])-set(commit["writes"])),"old items only in paired trial, recent refusal tested separately")
+                elif name in ("delete-list-allow-undated","delete-list-max"):
+                    control="undated" if name.endswith("undated") else "limit"
+                    effect(left[control][0]["status"]==right[control][0]["status"]==2,"missing paired refusal")
+                else:
+                    effect(commit["writes"]==["asset","second"],"list targets differ")
+        elif name in MAIL:
+            effect(all(x["status"]==y["status"] and x["mail"]==y["mail"] and x["files"]==y["files"]
+                       for x,y in zip(a,b,strict=True)),
+                   "baseline rejects incomplete local SMTP configuration before login (2 vs 1)")
+        elif name=="username":
+            effect(a[0]["status"]==b[0]["status"],"missing owner rejected (2 vs silent 0)")
+        elif name=="watch-with-interval":
+            require(upstream["watch-sync"][0]["signal"]==actual["watch-sync"][0]["signal"]==2)
+            effect(128-a[1]["status"]==b[1]["status"]==130,"SIGINT differs")
+        elif name in MEDIA:
+            def files(row):
+                return [(p.removesuffix(".original").removesuffix(".JPG"),value) for p,value in row["files"]]
+            effect(all(files(x)==files(y) for x,y in zip(a,b,strict=True)),"published basename, directory or bytes differ")
+        elif name=="domain":
+            effect(a[0]["server"]!=a[1]["server"] and b[0]["server"]!=b[1]["server"],"domain not switched")
+        elif name=="cookie-directory":
+            effect(a[0]["profile"]!=a[1]["profile"] and not b[0]["profile"] and b[1]["profile"],"profile not switched")
+        elif name in ("adp-web-access","mfa-no-auto-push"):
+            effect(len(a[1]["server"])-len(a[0]["server"])==len(b[1]["server"])-len(b[0]["server"])!=0,"provider transition differs")
+        elif name=="log-level":
+            effect(a[0]["out"]!=a[1]["out"] and b[0]["err"]!=b[1]["err"],"error level did not suppress diagnostics")
+        elif name=="no-progress-bar":
+            effect(all([r["progress"] for r in rep["tty"]]==[True,False] for rep in reports),"no terminal progress contrast")
+        elif name.startswith("webui-"):
+            effect(a[0]["server"]!=a[1]["server"] and b[0]["browser"]!=b[1]["browser"],"upstream reused session without browser, paired web-login is separate")
+        else:
+            require(name in ("password","password-provider","mfa-provider"))
+            effect(a[0]["server"]!=a[1]["server"] and b[0]["server"]!=b[1]["server"],
+                   "upstream reused session or default provider, no isolated credential-source contrast")
+    require(passed.isdisjoint(gaps) and passed|set(gaps)==set(FLAGS)|INFO)
+    return passed,gaps

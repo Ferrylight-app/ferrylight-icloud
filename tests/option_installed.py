@@ -11,6 +11,35 @@ from option_matrix import communicate, environment, Requests, bound, Parts, MAIL
 from local_notices import sink
 
 
+def checkpoints(binary,work):
+    """Observe both checkpoint names after a 503, then verify the byte range and publication."""
+    import secrets
+    before=network.mode,network.blob
+    rows=[]
+    try:
+        network.blob=bytes(range(256))*65
+        for extra in ([],["--temp-suffix",".partial"]):
+            with tempfile.TemporaryDirectory(dir=work) as directory:
+                dest=Path(directory)
+                args=["-u","alice","--resume","-d",".",*extra]
+                for mode in ("interrupt","ok"):
+                    network.mode=mode
+                    network.calls.clear()
+                    p=subprocess.run([binary,"gateway","--allow-loopback","--session",str(Path(work)/"session"),*args],
+                                     input=network.probes().encode(),cwd=directory,capture_output=True,timeout=12)
+                    assert all(auth=="Bearer "+network.secret for _,auth,_ in network.calls)
+                    file,=dest.iterdir()
+                    assert not file.is_symlink() and file.is_file()
+                    if mode=="interrupt":
+                        assert re.fullmatch(r"ferrylight-[a-f0-9]+[.](part|partial)",file.name)
+                    rows.append(dict(id=secrets.token_hex(16),argv=args,status=p.returncode,out=digest(p.stdout),err=digest(p.stderr),
+                                     path=file.suffix if mode=="interrupt" else file.name,content=digest(file.read_bytes()),
+                                     calls=[[path.partition("?")[0],span] for path,_,span in network.calls]))
+        return rows
+    finally:
+        network.mode,network.blob=before
+
+
 def collect(exe,ca,key,port,profile,start,trace,login,confidential):
     binary=exe.with_name("ferrylight-download")
     result={}
@@ -111,4 +140,10 @@ def collect(exe,ca,key,port,profile,start,trace,login,confidential):
                 if os.getenv("DEBUG_OPTION"):
                     print(name,side,p.returncode,len(out),len(err),calls[:8],row["mail"],len(row["files"]),flush=True)
                 result[name].append(row)
-    Path(os.environ["FL_INSTALLED_OPTIONS"]).write_text(json.dumps(bound(result,digest(binary.read_bytes()))))
+        report=bound(result,digest(binary.read_bytes()))
+        from option_matrix import terminal_progress
+        report["tty"]=terminal_progress(binary,work)
+        report["checkpoints"]=checkpoints(binary,work)
+    path=Path(os.environ["FL_INSTALLED_OPTIONS"])
+    report["reference"]=digest(path.with_name("option-reference.json").read_bytes())
+    path.write_text(json.dumps(report))

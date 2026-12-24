@@ -26,9 +26,13 @@ def test(source, sha):
     delivery.direct(direct,sha,package)
     import option_audit
     reports=[gate.decode((source/("option-"+side+".json")).read_bytes()) for side in ("reference","installed")]
-    option_audit.check(source,direct,gate.decode)
+    _,measured,paired_policies,paired_auth=option_audit.check(source,direct,gate.decode)
     import automation_audit as auto
     import acceptance
+    required=acceptance.requirements(row["effects"])[acceptance.OPTIONS]
+    passed,gaps=option_audit.compare(measured,paired_policies,paired_auth,required)
+    assert {"version","help","temp-suffix","no-progress-bar","delete-list","prune-orphans","watch-with-interval"}<=passed
+    assert len(passed)+len(gaps)==35
     assert auto.qualify(source,direct,gate.decode,acceptance.EXTRA[acceptance.AUTOMATION])=={acceptance.AUTOMATION}
     runs=auto.check(source,direct,gate.decode)
     for role in ("cloud","fetch","download"):
@@ -150,10 +154,21 @@ def test(source, sha):
         except ValueError:
             pass
         else:
-            raise RuntimeError("option substitution accepted "+field)
+            raise RuntimeError("option substitution accepted "+str(field))
         finally:
             row[field]=saved
+    for group in reports[0]["info"]:
+        for trial in group:
+            for field,value in ((1,["--unknown"]),(2,False),(3,"f"*64),(4,"f"*64),(5,1),(6,1)):
+                reject_change(trial,field,value)
+    for step in reports[1]["checkpoints"]:
+        for field,value in (("calls",[]),("path","wrong"),("content","a"*64),("status",False)):
+            reject_change(step,field,value)
     for report in reports:
+        for terminal in report["tty"]:
+            reject_change(terminal,"progress",not terminal["progress"])
+            reject_change(terminal,"files",[])
+            reject_change(terminal,"server",[])
         cases=report["cases"]
         reject_change(cases["watch-with-interval"][1],"watch",None)
         for base,item in cases.values():

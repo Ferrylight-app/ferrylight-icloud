@@ -1,4 +1,5 @@
 """Run unmodified pinned CLI. Map only HTTP transport and SMTP endpoints to isolated peers."""
+import os
 import socket
 import sys
 import urllib.parse
@@ -9,6 +10,10 @@ sys.argv[0]="icloudpd"
 
 
 def guard(event,values):
+    if event.startswith("socket.") and inspecting and event!="socket.__new__":
+        with open("attempt","ab") as trace:
+            trace.write(event.encode())
+        raise RuntimeError("network in informational invocation")
     if event=="socket.connect" and values[1] not in (("127.0.0.1",peer),("127.0.0.1",mail)):
         raise RuntimeError("non-local connect")
     if event=="socket.bind" and values[1][0]!="127.0.0.1":
@@ -17,6 +22,7 @@ def guard(event,values):
         raise RuntimeError("non-local DNS")
 
 
+inspecting=False
 sys.addaudithook(guard)
 import requests
 import smtplib
@@ -53,7 +59,6 @@ socket.getfqdn=lambda *args:"localhost.invalid"
 if "--smtp-password" in sys.argv:
     sys.argv[sys.argv.index("--smtp-password")+1]=sys.stdin.readline().strip()
 # Passive observation of the isolated null backend. Never inspect credentials.
-import os
 if os.environ.get("FL_PROBE_KEYRING")=="1":
     def observe(frame,event,result):
         if (event=="return" and frame.f_globals.get("__name__")=="keyring.backends.null"
@@ -61,4 +66,5 @@ if os.environ.get("FL_PROBE_KEYRING")=="1":
             with open("provider.trace","ab") as trace:
                 trace.write(b"miss\n")
     sys.setprofile(observe)
+inspecting=os.getenv("FL_INFORMATION")=="1"
 sys.exit(cli())

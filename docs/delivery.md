@@ -130,7 +130,7 @@ The 35 regression groups above and the delivery keys have different scopes.
 ### Additional installed evidence
 
 The base Direct, gateway, Android package and emulator checks remain mandatory.
-The preview job can also seal commands-extra.json for options and mobile CLI.
+The consumer rejects commands-extra.json declarations for options and mobile CLI.
 The platform job must seal android-cloud.json from the release AAR consumer.
 Supplemental declarations cannot confer Android credit. Each additional comparison must bind the run,
 attempt, commit and exact binary or AAR to distinct invocations, input digest,
@@ -207,13 +207,38 @@ information checks with COLUMNS=80. Each information check starts with no
 option and verifies exact output, status, a quiet filesystem and no HTTP
 requests. The observed outputs are never substituted for upstream runs.
 
-ci/option_contract.py specifies planned normalized experiments for the
-remaining comparisons. The seven observer channels separate filesystem,
-network, provider, recipient, browser, console and interval observations.
-Matching declarations alone cannot authenticate execution. Independent
-collectors for all those channels and the reference are still outstanding.
-Their in-memory unit controls cannot contribute to the installed count.
+The supplemental matrix now runs 33 switches with and without the flag
+against the pinned source and the installed launcher. Six more invocations
+on each side cover help and version, including conflicts. The installed
+report binds the reference artifact by SHA-256. ci/option_audit.py checks
+each observation before joining the matrix to the Direct policy and
+automation trials. Only a complete set can supply commands.options.
+ci/option_contract.py also describes separate in-memory negative controls.
+They supply no installed evidence.
 
+The functional comparison preserves separate stream digests and statuses.
+Human logs and installed JSON are different interfaces. The producer
+report seals variable logs. The verifier checks the installed protocol,
+not every word of upstream diagnostics. Names ending in .original and
+.JPG are compared by stem only for the two verified JPEGs. Both full
+paths are checked first. --threads-num is deprecated and always serial
+in 1.36.2. Both peers hold the first transfer to observe concurrency.
+For --temp-suffix, upstream inotify observes staging, while the installed
+client exposes a checksummed checkpoint only on interruption. A separate
+503 trial checks both suffixes, the exact 9000-byte prefix, subsequent
+Range and final publication. --no-progress-bar additionally uses real
+terminal stdout and separate stderr for two downloads. The gateway reports
+only publication counts. The reference reports a progress bar.
+
+A Direct write with approval cannot authorize a gateway deletion. Check
+the Direct manifests after both committed writes, rejected undated and
+over-limit plans, conflict recovery and quarantine separately. A difference
+in the result of a 409, reversible quarantine instead of unlink, or retaining
+unmanaged files stays visible. Explicit local SMTP settings, credentials
+in private input, ownership checks and the loopback-only browser boundary
+are mandatory. An existing upstream session can hide the chosen provider.
+A successful combined login does not prove a single-switch contrast.
+CI lists each unresolved switch and the reason it did not qualify.
 
 ### Paired evidence limits
 
@@ -279,9 +304,8 @@ upstream. Both are checked independently, including absence of side effects.
 To distinguish a silently ignored help flag, the package also tests the
 mutually exclusive --version and --help in both orders. The upstream source
 build and the installed product must identify their own versions. A literal
-version mismatch is expected. Each of the 35 outstanding supplemental option
-contracts now pins the sanitized argument plan and reference revision.
-Those plans describe tests still needed. A valid plan digest cannot prove
+version mismatch is expected. The 35 supplemental option contracts pin the
+sanitized argument plan and reference revision. A valid plan digest cannot prove
 that a command ran, that credentials were accepted or that media changed.
 
 The tagged Linux launcher checks both helper files for the expected embedded

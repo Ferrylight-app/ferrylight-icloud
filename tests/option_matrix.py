@@ -168,3 +168,55 @@ def communicate(p,data,watch):
             p.communicate()
             raise
         return out,err,[int(signal.SIGINT),5,(sent-started)//1000000,(time.monotonic_ns()-sent)//1000000,p.returncode]
+
+
+def terminal_progress(binary,work,peer=None):
+    """Use a real stdout terminal while capturing stderr separately."""
+    import pty
+    import subprocess
+    import secrets
+    from automation_study import cli,isolated
+    import tempfile
+    trials=[]
+    for quiet in (False,True):
+        with tempfile.TemporaryDirectory(dir=work) as directory:
+            root=Path(directory)
+            (root/"out").mkdir(mode=0o700)
+            flags=["-u","alice","-d","out","--folder-structure","none"]+["--no-progress-bar"]*quiet
+            if peer:
+                path=root/".pyicloud"
+                path.mkdir(mode=0o700)
+                (path/"alice.session").write_text(json.dumps(dict(session_token="offline",session_id="fake",scnt="state")))
+                peer.flag="progress"
+                peer.removed=set()
+                peer.calls=[]
+                env=isolated(root)
+                cmd=cli(peer.server_port)
+                data=b""
+            else:
+                network.mode="matrix"
+                network.blob=network.JPEG
+                network.calls.clear()
+                network.server.counter=None
+                cmd=[binary,"gateway","--allow-loopback","--session",str(Path(work)/"session")]
+                data=network.probes().encode()
+                env=dict(os.environ,PATH="/nonexistent")
+            master,slave=pty.openpty()
+            try:
+                result=subprocess.run([*cmd,*flags],input=data,stdout=slave,stderr=subprocess.PIPE,timeout=25,cwd=root,env=env)
+                os.set_blocking(master,False)
+                try:
+                    output=os.read(master,65536)
+                except BlockingIOError:
+                    output=b""
+            finally:
+                os.close(master)
+                os.close(slave)
+            if peer:
+                calls=peer.calls
+            else:
+                assert all(auth=="Bearer "+network.secret for _,auth,_ in network.calls)
+                calls=[[path.partition("?")[0],span] for path,_,span in network.calls]
+            trials.append(dict(id=secrets.token_hex(16),argv=flags,status=result.returncode,files=files(root),server=calls,
+                               out=digest(output),err=digest(result.stderr),progress=(b"\r" in result.stderr and b"it/s" in result.stderr) if peer else bool(result.stderr)))
+    return trials

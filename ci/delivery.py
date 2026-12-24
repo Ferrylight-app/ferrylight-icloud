@@ -812,7 +812,14 @@ def main(private_mobile=None):
     import mobile_evidence
     native=mobile_evidence.validate(gate.decode((root/"mobile-installed.json").read_bytes()),direct_report)
     import option_audit
-    stats=option_audit.check(root,direct_report,gate.decode)
+    require(acceptance.OPTIONS not in reports)
+    stats,trials,policies,automation=option_audit.check(root,direct_report,gate.decode)
+    qualified,unresolved=option_audit.compare(trials,policies,automation,requirements.pop(acceptance.OPTIONS))
+    print("Paired option effects",len(qualified),"/35 beyond 31 installed comparisons",sorted(qualified))
+    for flag,reason in sorted(unresolved.items()):
+        print("Unresolved option --"+flag,reason)
+    if not unresolved:
+        observed.add(acceptance.OPTIONS)
     print("Diagnostic option comparisons against pinned upstream (33 pairs, no automatic credit)",stats)
     print("Validated Direct vs upstream diagnostics: eight policies, four controls. Auto-delete quarantines, adoption skips unowned files, partial failures differ. No gateway credit.")
     import automation_audit
