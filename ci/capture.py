@@ -40,7 +40,8 @@ def reference_site(stderr):
             stderr,re.MULTILINE):
         phase="TLS handshake" if status==b"35" else "download"
         detail.append(f"helper {int(index)} {mirror.decode()} curl {int(status)} {phase}")
-    return "reference line "+line+" "+" ".join(detail[-2:])
+    frames=failure_site(stderr).split(", frames ",1)[1]
+    return "reference line "+line+" "+" ".join(detail[-2:] + (["frames "+frames] if frames else []))
 
 
 def capture(stage):

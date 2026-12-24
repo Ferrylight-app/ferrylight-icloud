@@ -63,6 +63,10 @@ class Evidence(unittest.TestCase):
                  b"REFERENCE_STEP 29\nREFERENCE_STEP 19::error::secret\n")
         self.assertEqual(reference_site(message),"reference line 29 helper 2 mirrors.edge.kernel.org curl 35 TLS handshake")
         self.assertEqual(reference_site(b"secret"),"reference line unknown ")
+        trace=(b'  File "/tmp/sensitive/tests/automation_study.py", line 189, in main\n'
+               b'  File "/tmp/sensitive/tests/automation_auth.py", line 58, in browser\n'
+               b'AssertionError: token\nREFERENCE_STEP 26\n')
+        self.assertEqual(reference_site(trace),"reference line 26 frames automation_study:189 automation_auth:58")
 
     def test_package_failure_keeps_only_known_frame_numbers(self):
         message = (b'  File "/tmp/secret/tests/direct.py", line 812, in secret\n'
