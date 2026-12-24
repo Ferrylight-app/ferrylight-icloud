@@ -73,6 +73,8 @@ def test(source, sha):
                     changed=dict(observation,**{key:value})
                     changed["seal"]=auto.seal(run["revision"],run["program"],i,changed)
                     reject_run(rows,i,changed)
+    if row!=gate.decode((source/"delivery.json").read_bytes()):
+        raise RuntimeError("automation checks changed the gateway report")
     import policy_audit
     pairs=[gate.decode((source/("policy-"+side+".json")).read_bytes()) for side in ("reference","installed")]
     def reject_policy(item,key,value):
@@ -99,6 +101,11 @@ def test(source, sha):
                     reject_policy(rows[-1],key,val)
             else:
                 reject_policy(rows[-1],"argv",rows[-1]["argv"]+["--extra"])
+    for steps in pairs[1]["cases"].values():
+        for observed in steps:
+            for field in ("out","projection","used"):
+                reject_policy(observed,field,"a"*64)
+    assert len(pairs[1]["cases"]["partial"])==11
     for item in pairs[1]["cases"]["partial"]:
         if item["completed"] is not None:
             for bad in (bool(item["completed"]),float(item["completed"]),str(item["completed"]),-1,3):

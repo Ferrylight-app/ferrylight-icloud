@@ -233,8 +233,9 @@ The common contract covers these observed effects on the same disposable inputs.
 
 * A single run writes A, stops at denied B and leaves C untouched. Reopening
   downloads B and C without touching A. In watch, C continues after B fails.
-  The reference rechecks B on the next pass. The candidate suspends that owner
-  until explicit restart. Both must restore B separately without rewriting A or C.
+  Restore access to B after the first pass. Both programs must download B
+  exactly once in the same process, preserve A and C, finish a third pass
+  and reopen B separately without downloading any file again.
 * An empty keyring leads to console MFA. A separate process restores the session
   without another challenge. The reference uses an isolated null keyring and
   session files. Direct uses disposable Secret Service storage.
@@ -275,3 +276,15 @@ version mismatch is expected. Each of the 35 outstanding supplemental option
 contracts now pins the sanitized argument plan and reference revision.
 Those plans describe tests still needed. A valid plan digest cannot prove
 that a command ran, that credentials were accepted or that media changed.
+
+The tagged Linux launcher checks both helper files for the expected embedded
+role and package before starting Python. The directory must be trusted and
+immutable during use. This check detects mixed installations. It cannot
+authenticate an executable replaced by someone able to forge the marker.
+
+For policy plans, the producer validates canonical JSON before discarding
+the private confirmation. A later invocation independently reconstructs
+the expected plan digest from the approval it uses. The consumer checks the
+masked structure, links the two digests by target set and verifies the
+ordered server operations, confirmed writes and resulting local manifests.
+Download byte totals include both components when a motion asset was served.

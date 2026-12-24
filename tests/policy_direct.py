@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import re
 import subprocess
 import tempfile
 
@@ -107,6 +108,12 @@ def collect(exe,ca,port,profile,root,start,trace,confidential,server,owner):
             if lib.shared:
                 base.extend(["--library",zone[0],"--shared-owner",owner])
                 zone.extend(["--shared-owner",owner])
+            # Reconstruct a plan independently from the approval consumed by
+            # the next operation. The approval itself never leaves this process.
+            def encode(reply):
+                sort="completed" not in reply
+                return (json.dumps(reply,separators=(",",":"),sort_keys=sort)+"\n").encode() if reply else b""
+            plans={}
             def run(label,argv,status=0,mode="policy-pair",keys=(),options=()):
                 case=start(mode)
                 before=manifest(folder)
@@ -124,11 +131,24 @@ def collect(exe,ca,port,profile,root,start,trace,confidential,server,owner):
                     if stage=="planned":
                         expected["confirmation"]=reply["confirmation"]
                     assert p.stdout==(json.dumps(expected,separators=(",",":"))+"\n").encode()
+                assert p.stdout==encode(reply)
+                projection=dict(reply)
+                if stage=="planned":
+                    token=projection["confirmation"]
+                    assert re.fullmatch("[a-f0-9]{64}",token)
+                    projection["confirmation"]="<protected>"
+                    plans[tuple(keys)]=projection
+                used=None
+                if "--confirm-write" in argv and label!="wrong-proof":
+                    approval=argv[argv.index("--confirm-write")+1]
+                    claimed=dict(plans[tuple(keys)],confirmation=approval)
+                    used=digest(encode(claimed))
                 assert not p.stderr and p.returncode==status,(name,label,stage,p.returncode,trace())
                 assert (reply.get("ok") is (status==0)) if status!=2 else not reply
                 after=manifest(folder)
                 steps.append(dict(id=case,source=source(name),step=label,items=list(keys),options=list(options),status=p.returncode,
                                   stage=stage,completed=reply.get("completed"),out=digest(p.stdout),err=digest(p.stderr),
+                                  projection=digest(encode(projection)),used=used,
                                   before=before,after=after,server=trace(),trashed=sorted("p"+k for k in lib.trash),
                                   absent=["passet"] if lib.absent else [],writes=lib.writes.copy()))
                 return reply.get("confirmation")

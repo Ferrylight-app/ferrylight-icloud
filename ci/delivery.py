@@ -820,7 +820,7 @@ if __name__=="__main__":
     # observations from the two collectors, including the second watch pass.
     require(acceptance.AUTOMATION not in reports)
     observed |= automation_audit.qualify(root,direct_report,gate.decode,requirements.pop(acceptance.AUTOMATION))
-    print("Validated five paired automation effects and multi-watch. Signal encoding, second denial, UI, filenames and SMTP retry scope differ.")
+    print("Validated five paired automation effects and multi-watch. Signal encoding, UI, filenames and SMTP retry scope differ.")
     print("Validated deterministic installed candidate",len(native),"cases. Reference comparisons are separate.")
     for name,pair in reports.get(acceptance.MOBILE,{}).items():
         require(pair["actual"][0]["id"]==native[name]["id"] and pair["input"]==native[name]["input"])

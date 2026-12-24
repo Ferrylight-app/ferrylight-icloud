@@ -1129,7 +1129,7 @@ fn main() -> ExitCode {
     if std::env::args_os().skip(1).eq(["--package-id"]) {
         println!(
             "{} {}",
-            env!("CARGO_BIN_NAME"),
+            concat!("fl-role-v1-", env!("CARGO_BIN_NAME")),
             option_env!("FL_PACKAGE_ID").unwrap_or("unbound")
         );
         return ExitCode::SUCCESS;

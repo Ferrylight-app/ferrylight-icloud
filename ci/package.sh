@@ -27,7 +27,7 @@ export FL_PACKAGE_ID="fl-package-v1-$(sha256sum "$out/$name.crate" | cut -d' ' -
 cargo install --locked --offline --path . --root "$temp/root"
 bin="$temp/root/bin"
 for role in download cloud fetch; do
-    test "$("$bin/ferrylight-$role" --package-id)" = "ferrylight-$role $FL_PACKAGE_ID"
+    test "$("$bin/ferrylight-$role" --package-id)" = "fl-role-v1-ferrylight-$role $FL_PACKAGE_ID"
 done
 export FL_SRP_WHEELS="$temp/testdeps"
 python3 -m pip download --only-binary=:all: --require-hashes --no-deps -r tests/direct.lock -d "$FL_SRP_WHEELS"

@@ -98,6 +98,7 @@ def direct(name,rows):
     trash=[]
     writes=[]
     i=0
+    plans={}
     def step(label,stage,events,keys,opts=(),code=0,done=None):
         nonlocal i
         require(i<len(rows))
@@ -107,9 +108,28 @@ def direct(name,rows):
         require(type(x["completed"]) is type(done))
         if done is not None:
             require(0<=done<=len(keys) and done==len(x["writes"])-len(writes))
-            if stage!="planned":
-                expected=dict(ok=code==0,stage=stage,completed=done,total=len(keys))
-                require(x["out"]==digest((json.dumps(expected,separators=(",",":"))+"\n").encode()))
+            expected=dict(ok=code==0,stage=stage,completed=done,total=len(keys))
+        elif code==2:
+            expected={}
+        else:
+            expected=dict(authenticated=True,codeAccepted=False,ok=code==0,stage=stage)
+            if stage=="download":
+                expected["bytes"]=len(MEDIA[keys[0]])+(len(MOVIE) if "m" in events else 0)
+            if (stage in ("adopted","baseline","retained") or label.startswith("inspect-")
+                    or stage in ("planned","quarantined") and not shared):
+                expected["paired"]=name==CLEAN[0] and keys[0]=="asset"
+        scope=tuple(keys)
+        if stage=="planned":
+            expected["confirmation"]="<protected>"
+            plans[scope]=x["out"]
+        projection=(json.dumps(expected,separators=(",",":"),sort_keys=done is None)+"\n").encode() if expected else b""
+        require(x["projection"]==digest(projection))
+        if stage!="planned":
+            require(x["out"]==digest(projection))
+        consumes=label in ("hold","undo","returned","stale","changed","alias","cut","partial","commit","resume","repeat") or label.startswith("own-")
+        if label=="cut" and name in CLEAN:
+            consumes=False
+        require(x["used"]==(plans[scope] if consumes else None))
         require(all(type(call[2]) is int for call in x["server"]))
         require(x["items"]==list(keys) and x["options"]==list(opts) and x["err"]==digest(b""))
         require((x["out"]==digest(b""))==(code==2))

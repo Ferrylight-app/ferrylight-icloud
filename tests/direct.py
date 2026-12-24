@@ -903,9 +903,26 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert path.is_file() and not path.is_symlink()
                 hashes[role]=sha(path.read_bytes())
                 check=subprocess.run([path,"--package-id"],stdin=subprocess.DEVNULL,capture_output=True,timeout=5,check=True)
-                assert not check.stderr and check.stdout==f"ferrylight-{role} fl-package-v1-{archive}\n".encode()
+                assert not check.stderr and check.stdout==f"fl-role-v1-ferrylight-{role} fl-package-v1-{archive}\n".encode()
             return hashes
         original_install=installed_programs()
+        # Real executable and altered peers, before a credential or peer is used.
+        with tempfile.TemporaryDirectory(dir=root) as mixed:
+            directory=Path(mixed)
+            for role in original_install:
+                peer=exe.with_name("ferrylight-"+role)
+                shutil.copyfile(peer,directory/peer.name)
+                (directory/peer.name).chmod(0o700)
+            for role in ("cloud","fetch"):
+                selected=directory/("ferrylight-"+role)
+                content=selected.read_bytes()
+                for other in (content.replace(archive.encode(),b"0"*64),
+                              (directory/("ferrylight-fetch" if role=="cloud" else "ferrylight-cloud")).read_bytes()):
+                    selected.write_bytes(other)
+                    rejected=subprocess.run([directory/"ferrylight-download","gateway"],cwd=mixed,
+                                           stdin=subprocess.DEVNULL,capture_output=True,timeout=10)
+                    assert (rejected.returncode,rejected.stdout,rejected.stderr)==(2,b"",b"Inconsistent Ferrylight installation\n")
+                selected.write_bytes(content)
         reference=Path(os.environ["FL_INSTALLED_OPTIONS"]).with_name("automation-reference.json").read_bytes()
         from automation_study import sync,report
         user,password,code=sample()

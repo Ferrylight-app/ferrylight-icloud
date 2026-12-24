@@ -9,7 +9,7 @@ fn main() {
     if std::env::args_os().skip(1).eq(["--package-id"]) {
         println!(
             "{} {}",
-            env!("CARGO_BIN_NAME"),
+            concat!("fl-role-v1-", env!("CARGO_BIN_NAME")),
             option_env!("FL_PACKAGE_ID").unwrap_or("unbound")
         );
         return;
@@ -21,6 +21,30 @@ fn main() {
     if args.len() == 1 && args[0] == "--version" {
         println!("ferrylight-icloud {}", env!("CARGO_PKG_VERSION"));
         return;
+    }
+    if let Some(package) = option_env!("FL_PACKAGE_ID") {
+        // Validate the installed set before starting an interpreter or helper.
+        // CI separately anchors the hashes. A marker alone is not a signature.
+        for role in ["cloud", "fetch"] {
+            let path = bin.join(format!("ferrylight-{role}"));
+            let tag = format!("fl-role-v1-ferrylight-{role}");
+            if !std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.len() <= 128 << 20)
+                || !std::fs::read(path).is_ok_and(|bytes| {
+                    let contains = |needle: &str| {
+                        bytes
+                            .windows(needle.len())
+                            .any(|part| part == needle.as_bytes())
+                    };
+                    bytes.starts_with(b"\x7fELF")
+                        && !package.is_empty()
+                        && contains(package)
+                        && contains(&tag)
+                })
+            {
+                eprintln!("Inconsistent Ferrylight installation");
+                std::process::exit(2);
+            }
+        }
     }
     // Only compile-time constants enter Python source. User input stays in argv/stdin.
     let scripts = serde_json::json!({

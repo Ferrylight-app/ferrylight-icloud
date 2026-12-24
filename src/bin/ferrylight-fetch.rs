@@ -598,19 +598,14 @@ fn run(users: Vec<Options>) -> Result<(), Error> {
     // Keep an independent cursor per configured profile. Only completed
     // passes can become the base of another pass.
     let mut previous: Vec<Option<(Vec<u8>, Catalog)>> = users.iter().map(|_| None).collect();
-    // A denied profile requires a new invocation. Keep healthy owners running,
-    // without reusing credentials or retrying the denied owner on every tick.
-    let mut denied = vec![false; users.len()];
     let mut cycles = 0;
     loop {
         if STOP.load(Ordering::Acquire) {
             return Err(Error::Cancelled);
         }
         let mut failure = None;
-        for ((user, cache), suspended) in users.iter().zip(&mut previous).zip(&mut denied) {
-            if *suspended {
-                continue;
-            }
+        let mut denied = 0;
+        for (user, cache) in users.iter().zip(&mut previous) {
             if STOP.load(Ordering::Acquire) {
                 return Err(Error::Cancelled);
             }
@@ -618,7 +613,9 @@ fn run(users: Vec<Options>) -> Result<(), Error> {
                 Ok(()) => (),
                 Err(Error::Cancelled) => return Err(Error::Cancelled),
                 Err(Error::Denied) if seconds > 0 && users.len() > 1 && !user.has("--logout") => {
-                    *suspended = true;
+                    // A fresh pass must establish authorization before using any cursor.
+                    *cache = None;
+                    denied += 1;
                     eprintln!("Denied");
                 }
                 Err(error) => {
@@ -634,7 +631,7 @@ fn run(users: Vec<Options>) -> Result<(), Error> {
         if let Some(error) = failure {
             return Err(error);
         }
-        if denied.iter().all(|v| *v) {
+        if denied == users.len() {
             return Err(Error::Denied);
         }
         if seconds == 0 {
@@ -1060,7 +1057,7 @@ fn main() -> ExitCode {
     if std::env::args_os().skip(1).eq(["--package-id"]) {
         println!(
             "{} {}",
-            env!("CARGO_BIN_NAME"),
+            concat!("fl-role-v1-", env!("CARGO_BIN_NAME")),
             option_env!("FL_PACKAGE_ID").unwrap_or("unbound")
         );
         return ExitCode::SUCCESS;

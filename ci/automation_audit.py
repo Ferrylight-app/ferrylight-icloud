@@ -40,7 +40,7 @@ def transfers(name,rows,reference):
         require(r["status"]==code and r["signal"]==(2 if running else None))
         if reference:
             require(r["out"]!=EMPTY and (r["err"]!=EMPTY)==running)
-            passes={"multi-sync":[1,3],"multi-watch":[4,1],"watch-sync":[3,1,1]}
+            passes={"multi-sync":[1,3],"multi-watch":[8,1],"watch-sync":[3,1,1]}
             require(type(r["passes"]) is int and r["passes"]==passes[name][i] and r["interrupted"] is running)
         else:
             require(r["out"]==EMPTY and r["err"]==(digest(b"Denied\n") if not watch and not i else EMPTY))
@@ -67,8 +67,10 @@ def transfers(name,rows,reference):
                     current=sorted(current+[file])
                     events.append(owner+"/asset")
             if cycles and not i:
-                events+=["alice/validate"]+(["bob/403"] if reference else [])+["carol/validate"]
-                timing(r["intervals"][2:3],1)
+                events+=["alice/validate","bob/validate","bob/asset","carol/validate"]
+                events+=[owner+"/validate" for owner in OWNERS]
+                timing(r["intervals"][2::3],2)
+                current=sorted(current+[["bob","asset"+suffix,digest(picture(1))]])
             require(len(r["intervals"])==sum(e.endswith(("/403","/validate")) for e in events)-1)
             require(all(type(t) is int and 0<=t<20000 for t in r["intervals"]))
         require(r["after"]==current and r["server"]==events)
@@ -226,6 +228,7 @@ def check(root,native,decode):
         binary=(root/(exe+".bin")).read_bytes()
         observed=reports[1]["program"] if exe=="download" else reports[1].pop(exe)
         identity(binary,package,observed)
+        require(("fl-role-v1-ferrylight-"+exe).encode() in binary)
         if exe=="cloud":
             require(observed==native["program"])
     audit(reports,native)
@@ -244,11 +247,7 @@ def compare(upstream,client):
                 require(assets(left)==assets(right))
             require(left["signal"]==right["signal"])
             require((130 if left["status"]==-2 and left["signal"]==2 else left["status"])==right["status"])
-            # Second watch cycle: upstream rechecks B, Ferrylight suspends B.
-            if name=="multi-watch" and i==0:
-                require(left["server"][:6]==right["server"][:6] and left["server"][7:]==right["server"][6:])
-            else:
-                require(left["server"]==right["server"])
+            require(left["server"]==right["server"])
     for name in ("providers","web-login"):
         runs={x["step"]:x for x in client[name]}
         for ref,step in zip(upstream[name],("authenticate","restore"),strict=True):

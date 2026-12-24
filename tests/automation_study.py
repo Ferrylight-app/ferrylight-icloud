@@ -106,14 +106,25 @@ def run_sync(root,peer,exe,scenario):
                     p.stdin.close()
                     p.stdin=None
                     limit=time.monotonic()+15
-                    required=(6 if pinned else 5) if multi else 3
+                    required=9 if multi else 3
+                    stable={}
+                    suffix=".JPG" if pinned else ".original"
                     while time.monotonic()<limit and p.poll() is None:
-                        if len(peer.timing)>=required and (not multi or (root/"carol"/("asset.JPG" if pinned else "asset.original")).exists()):
+                        if multi and peer.denied and (root/"carol"/("asset"+suffix)).exists():
+                            assert len(peer.timing)==3 and not list((root/"bob").iterdir())
+                            for who in ("alice","carol"):
+                                path=root/who/("asset"+suffix)
+                                stable[path]=(path.stat().st_ino,path.stat().st_mtime_ns)
+                            peer.denied=False
+                        if len(peer.timing)>=required:
                             time.sleep(.2)
                             break
                         time.sleep(.025)
                     assert len(peer.timing)==required,(scenario,peer.sequence)
                     assert p.poll() is None,"early watch exit"
+                    if multi:
+                        assert len(stable)==2 and (root/"bob"/("asset"+suffix)).read_bytes()==picture(1)
+                        identities.update(stable)
                     p.send_signal(signal.SIGINT)
                     data=None
                 out,err=p.communicate(data,timeout=20)
