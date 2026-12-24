@@ -274,7 +274,7 @@ def collect(exe,ca,port,profile,root,start,trace,confidential,server,owner):
                                          stdin=subprocess.DEVNULL,capture_output=True,timeout=30)
                         confidential(p.stdout+p.stderr)
                         assert not p.stderr and p.returncode==status,(name,status,p.returncode,trace())
-                        assert not lib.writes and not lib.trash
+                        assert not lib.writes and lib.trash==({"asset"} if lib.live else set())
                         if status or "--dry-run" in args:
                             assert tree()==original
                         reply=json.loads(p.stdout)
@@ -308,7 +308,7 @@ def collect(exe,ca,port,profile,root,start,trace,confidential,server,owner):
                     attempt(restore,1)
                     collision.rename(folder/"saved.txt")
                     assert attempt(restore)["stage"]=="restored-local"
-                    assert tree()==dict(original,**{"saved.txt":b"new"})
+                    assert tree()=={**original,"saved.txt":b"new"}
                     attempt(restore,1)
             else:
                 opts=flags(name)

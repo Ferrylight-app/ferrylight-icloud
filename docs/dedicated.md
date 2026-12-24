@@ -84,3 +84,12 @@ slowest one percent by wall time, 300 observations for paired and 60 for
 cross. Counter reads bracket a slightly wider interval than wall timing.
 This later cohort cannot reconstruct a previous stall. It never replaces
 a primary series or changes the 10% limit.
+
+The paired diagnostic run at 04a9f5b saw 14,182 minor faults inside
+measured calls in each of six processes. The 36 uninstrumented A/A
+processes saw 320–324 each over their entire lifetime. The diagnostic
+trace grew on the heap during measurement. Its buffer is now allocated
+and touched before warmup. Check the six measured minor and major fault
+totals against the whole-process controls before attributing a tail to
+paging. These intervals differ and neither identifies individual causes
+in an uninstrumented run.

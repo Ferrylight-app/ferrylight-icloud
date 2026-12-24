@@ -25,7 +25,9 @@ def summary(rows, *, paired=False):
         return round(100*statistics.pstdev(a)/statistics.mean(a),2)
     raw=[list(zip(row["samples"],row["trace"])) for row in rows]
     slow=[sample for run in raw for sample in sorted(run,key=lambda sample:sample[0])[-count:]]
-    return dict(slow_count=len(slow),p99_cv=cv([sorted(n for n,t in run)[rank] for run in raw]),
+    return dict(minor_per_process=[sum(t[2] for n,t in run) for run in raw],
+                major_per_process=[sum(t[3] for n,t in run) for run in raw],
+                slow_count=len(slow),p99_cv=cv([sorted(n for n,t in run)[rank] for run in raw]),
                 cpu99_cv=cv([sorted(t[0] for n,t in run)[rank] for run in raw]),
                 slow_off_cpu=sum(t[0]<n*0.90 for n,t in slow),
                 slow_switch=sum(t[1]>0 for n,t in slow),

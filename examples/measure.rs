@@ -48,6 +48,13 @@ fn main() {
     } else {
         1
     };
+    if diagnostic {
+        // Avoid growing the trace allocation in the middle of a measured run.
+        // Fault in the diagnostic buffer before warmup. Keep the primary
+        // samples vector and all primary timer boundaries unchanged.
+        trace.resize(1000 * factor, [1; 4]);
+        std::hint::black_box(&trace);
+    }
     for i in 0..1100 * factor {
         let input = template.replace("z0000", &format!("z{i:04}"));
         let before = diagnostic.then(counters);
@@ -57,7 +64,7 @@ fn main() {
         if let Some(before) = before {
             let after = counters();
             if i >= 100 * factor {
-                trace.push(std::array::from_fn(|j| after[j] - before[j]));
+                trace[i - 100 * factor] = std::array::from_fn(|j| after[j] - before[j]);
             }
         }
         digest.update(output.as_bytes());
