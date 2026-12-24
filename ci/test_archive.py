@@ -28,11 +28,18 @@ def test(source, sha):
     reports=[gate.decode((source/("option-"+side+".json")).read_bytes()) for side in ("reference","installed")]
     option_audit.check(source,direct,gate.decode)
     policy=gate.decode((source/"policies.json").read_bytes())
-    for name,row in policy["cases"].items():
-        for key,value in (("calls",row["calls"][:-1] if row["calls"] else [["GET","media",200]]),
+    for field,spoof in (("revision","other"),("run","other"),("attempt","other"),("program",direct["program"]),
+                        ("cases",{k:v for k,v in policy["cases"].items() if k!="adopt"})):
+        try:
+            option_audit.policies(dict(policy,**{field:spoof}),direct)
+        except ValueError:
+            continue
+        raise RuntimeError(f"accepted policy substitution {field}")
+    for name,policy_case in policy["cases"].items():
+        for key,value in (("calls",policy_case["calls"][:-1] if policy_case["calls"] else [["GET","media",200]]),
                           ("files",[]),("writes",2),("code",3),("flags",[]),("id",""),("stage","invalid")):
             cases=dict(policy["cases"])
-            cases[name]=dict(row,**{key:value})
+            cases[name]=dict(policy_case,**{key:value})
             try:
                 option_audit.policies(dict(policy,cases=cases),direct)
             except ValueError:
