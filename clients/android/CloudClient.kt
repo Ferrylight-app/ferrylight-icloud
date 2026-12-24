@@ -92,9 +92,9 @@ class CloudClient private constructor(
     }
 
     companion object {
-        /** Only disposable profiles in a debuggable consumer. No URL or user credentials accepted. */
+        /** Only disposable profiles in a test-only consumer. No URL or user credentials accepted. */
         fun isolated(context: Context, ticket: String, port: Int, certificate: ByteArray): CloudClient {
-            require(context.applicationContext.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0)
+            require(context.applicationContext.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_TEST_ONLY != 0)
             require(ticket.matches(Regex("[0-9a-f]{32}")) && port in 1024..65535 && certificate.size in 1..65536)
             return CloudClient(context, ticket, port to certificate.copyOf())
         }

@@ -11,6 +11,12 @@ import zipfile
 from binding import aar
 
 PHASES=("initial","reopened","resumed")
+# code accepted, authenticated, profile alias exists
+LOGIN_STATES=[
+    [[False,False,False],[False,False,False],[True,False,False],[False,False,False],[True,True,True]],
+    [[False,False,True],[False,False,True],[False,True,True]],
+    [[False,False,False],[False,False,False]],
+]
 JNA="3809247e9b804a05ed8377b87d545cf5b5e97f960f75e725bc8497b40260e417"
 TRACES=[
     "login:130:vault login:130:code login:1:trust restore:1:vault login:0:login delta:1:delta delta:0:delta",
@@ -54,7 +60,7 @@ def validate(data,who,aar_hash,native):
     require(json.dumps(peer,sort_keys=True)==json.dumps(expected,sort_keys=True))
     require(type(data["phases"]) is list and len(data["phases"])==3)
     for i,phase in enumerate(PHASES):
-        row=dict(nonce=nonce,pid=pids[i],phase=phase,trace=TRACES[i].split(),keystore=i!=2,native=native,jna=JNA,
+        row=dict(loginStates=LOGIN_STATES[i],nonce=nonce,pid=pids[i],phase=phase,trace=TRACES[i].split(),keystore=i!=2,native=native,jna=JNA,
                  apk=data["apk"],aar=aar_hash,media=data["file"] if i==2 else "",source=data["input"],received=int(i>0))
         require(json.dumps(data["phases"][i],sort_keys=True)==json.dumps(row,sort_keys=True))
     return {"session","rejection","isolation","data","write"}
@@ -74,6 +80,10 @@ def controls(data,*args):
     for i,phase in enumerate(data["phases"]):
         for field in ("native","jna","aar","nonce","source","media","apk"):
             reject(phase,field,"a"*64)
+        reject(phase,"loginStates",[])
+        for state in phase["loginStates"]:
+            for index in range(3):
+                reject(state,index,not state[index])
         reject(phase,"keystore",int(phase["keystore"]))
         reject(phase,"received",bool(phase["received"]))
         for j in range(len(phase["trace"])):

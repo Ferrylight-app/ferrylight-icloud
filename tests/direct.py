@@ -167,6 +167,8 @@ class Peer(BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         if path.endswith("/validate"):
             validations.append((case,time.monotonic_ns()))
+            if mode.startswith("policy-pair"):
+                self.server.approvals.request()
         if host==cdn and self.command=="POST" and mode in ("abort","big"):
             assert self.path=="/upload?sig="+flow and not self.headers.get("Cookie") and not self.headers.get("Authorization")
             amount=int(self.headers["Content-Length"])

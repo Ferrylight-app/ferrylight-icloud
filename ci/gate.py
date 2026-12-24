@@ -27,7 +27,7 @@ FILES = {
     "jvm-scan": {"jvm.json", "review.sarif", "reconciliation.json"},
     "cross": {"runtime.json","ffi-cost.json","diagnostics.json","rust-trace.json"},
     "security": {"security.json", "review.sarif", "reconciliation.json"},
-    "preview": {"automation-reference.json","automation-installed.json","policy-reference.json","policy-installed.json","policies.json","option-reference.json","option-installed.json","mobile-installed.json","direct.json","cloud.bin","download.bin","fetch.bin","delivery.json","comparisons.jsonl","fuzz.log", "rust.log", "package.log", "reference.log", "COMMIT", "SHA256SUMS", CRATE+".crate"},
+    "preview": {"automation-reference.json","automation-installed.json","policy-reference.json","policy-installed.json","policy-links.json","policies.json","option-reference.json","option-installed.json","mobile-installed.json","direct.json","cloud.bin","download.bin","fetch.bin","delivery.json","comparisons.jsonl","fuzz.log", "rust.log", "package.log", "reference.log", "COMMIT", "SHA256SUMS", CRATE+".crate"},
     "performance": {"paired.json", "revisions.txt", "control-trace.json"},
     "platform": {"platform.log","device.json","android-cloud.json"},
 }
@@ -143,6 +143,15 @@ def fuzz_cases(log):
     return transcript(log, FUZZ)
 
 
+def emulator_cases(root,sha):
+    result=budget.audit(decode((root/"device.json").read_bytes()),sha,"x86_64")
+    states=[row["status"] for row in result["series"]]
+    require(len(states)==3 and all(s in ("pass","inconclusive","regression") for s in states))
+    if sys.argv[1:2]==["record"]:
+        print("x86_64 emulator measured",states,"budget",result["status"],"physical arm64 unmeasured")
+    return ["device_budget"] if result["status"]=="pass" and states==["pass"]*3 else []
+
+
 def cases(root, job, sha):
     if job == "cross":
         runtime = decode((root/"runtime.json").read_bytes())
@@ -163,8 +172,7 @@ def cases(root, job, sha):
         paired.audit(decode((root/"paired.json").read_bytes()))
         return ["paired"]
     if job == "platform":
-        budget.audit(decode((root/"device.json").read_bytes()),sha,"x86_64")
-        return ["device_budget"] + transcript(root/"platform.log", {"device_aar":"Isolated Android consumer of release AAR without network permission","device_direct":"Android direct HTTPS and Keystore restart with UniFFI","jvm_ffi":"JVM Kotlin and direct UniFFI, disabled bridge and missing library", "device_ffi":"Android Kotlin and direct UniFFI on x86_64 with default-off and fallback", "offline_apk":"offline universal APK on x86_64 emulator, cold and reopened","android_vault":"Android Keystore restart, account switch, recovery, expiry and remote revocation", "chromium":"Chromium offline restart and CORS", "android":"Android projection and invalid input", "webview":"WebView offline cache and CORS", "replay_device":"Android replay, changes and integrity against Linux"})
+        return emulator_cases(root,sha) + transcript(root/"platform.log", {"device_aar":"Isolated Android consumer of release AAR without network permission","device_direct":"Android direct HTTPS and Keystore restart with UniFFI","jvm_ffi":"JVM Kotlin and direct UniFFI, disabled bridge and missing library", "device_ffi":"Android Kotlin and direct UniFFI on x86_64 with default-off and fallback", "offline_apk":"offline universal APK on x86_64 emulator, cold and reopened","android_vault":"Android Keystore restart, account switch, recovery, expiry and remote revocation", "chromium":"Chromium offline restart and CORS", "android":"Android projection and invalid input", "webview":"WebView offline cache and CORS", "replay_device":"Android replay, changes and integrity against Linux"})
     archive(root, sha)
     import mobile_evidence
     native=decode((root/"direct.json").read_bytes())

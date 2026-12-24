@@ -10,7 +10,7 @@ def check(root,native,decode):
     require(digest((root/"download.bin").read_bytes())==native["launcher"])
     policies(decode((root/"policies.json").read_bytes()),native)
     import policy_audit
-    policy_audit.audit([decode((root/("policy-"+key+".json")).read_bytes()) for key in ("reference","installed")],native)
+    policy_audit.audit([decode((root/("policy-"+key+".json")).read_bytes()) for key in ("reference","installed")],native,decode((root/"policy-links.json").read_bytes()))
     import automation_audit
     automation_audit.check(root,native,decode)
     return audit(reports,native)

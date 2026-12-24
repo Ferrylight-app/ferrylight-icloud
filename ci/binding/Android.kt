@@ -18,11 +18,46 @@ import android.util.Log
 import app.ferrylight.icloud.CloudClient
 import org.json.JSONObject
 
+// Registered only by the disposable test-only application. No paths or modes
+// other than the fixed one-way channels are accepted from the shell.
+class HarnessFiles : android.content.ContentProvider() {
+    override fun onCreate() = true
+    override fun getType(uri: android.net.Uri) = "application/octet-stream"
+    override fun query(uri: android.net.Uri, projection: Array<out String>?, selection: String?,
+                       selectionArgs: Array<out String>?, sortOrder: String?): android.database.Cursor? = null
+    override fun insert(uri: android.net.Uri, values: android.content.ContentValues?): android.net.Uri? = null
+    override fun delete(uri: android.net.Uri, selection: String?, selectionArgs: Array<out String>?) = 0
+    override fun update(uri: android.net.Uri, values: android.content.ContentValues?,
+                        selection: String?, selectionArgs: Array<out String>?) = 0
+    override fun openFile(uri: android.net.Uri, mode: String): android.os.ParcelFileDescriptor {
+        check(Binder.getCallingUid() == 2000)
+        val app = checkNotNull(context)
+        val name = checkNotNull(uri.lastPathSegment)
+        val flags = when (name) {
+            "local.json", "new.jpg", "peer.pem" -> {
+                require(mode == "w")
+                check(File(app.filesDir, name).createNewFile())
+                android.os.ParcelFileDescriptor.MODE_WRITE_ONLY
+            }
+            "initial.json", "reopened.json", "resumed.json", "received.bin" -> {
+                require(mode == "r")
+                android.os.ParcelFileDescriptor.MODE_READ_ONLY
+            }
+            else -> throw java.io.FileNotFoundException()
+        }
+        return android.os.ParcelFileDescriptor.open(File(app.filesDir, name), flags)
+    }
+}
+
 class BridgeActivity : Activity() {
     private fun exercise() {
+        val pins = assets.open("inputs.sha256").bufferedReader().use { it.readLines() }
+        val names = listOf("local.json", "peer.pem", "new.jpg")
+        check(pins == names.map { name -> "${digest(File(filesDir, name))}  $name" })
         val fixture = JSONObject(File(filesDir, "local.json").readText())
         val build = JSONObject(assets.open("build.json").bufferedReader().use { it.readText() })
         val trace = org.json.JSONArray()
+        val loginStates = org.json.JSONArray()
         val keyStore = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         val profile = fixture.getString("profile")
         fun isolated(id: String) = CloudClient.isolated(this, id, fixture.getInt("port"), File(filesDir, "peer.pem").readBytes())
@@ -61,6 +96,10 @@ class BridgeActivity : Activity() {
             val reply = checkNotNull(output)
             check(code == status && reply.getString("stage") == stage)
             check(inputs.none { reply.toString().contains(it) })
+            if (args.first() in listOf("login", "restore", "local-logout")) {
+                loginStates.put(org.json.JSONArray().put(reply.getBoolean("codeAccepted"))
+                    .put(reply.getBoolean("authenticated")).put(keyStore.containsAlias(alias)))
+            }
             trace.put("${args.first()}:$code:$stage")
             return reply
         }
@@ -120,7 +159,7 @@ class BridgeActivity : Activity() {
             return digest(file)
         }
         val observation = JSONObject().put("nonce", fixture.getString("nonce")).put("pid", Process.myPid())
-            .put("phase", phase).put("trace", trace).put("keystore", keys)
+            .put("loginStates", loginStates).put("phase", phase).put("trace", trace).put("keystore", keys)
             .put("native", library("libprojection_probe.so")).put("jna", library("libjnidispatch.so"))
             .put("apk", digest(File(applicationInfo.sourceDir))).put("aar", build.getString("aar"))
             .put("media", if (outputFile.exists()) digest(outputFile) else "")

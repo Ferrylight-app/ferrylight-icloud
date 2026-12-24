@@ -10,6 +10,27 @@ import tempfile
 from policy_pairs import MEDIA, MOVIE, EXISTING, DATE, CLEAN, CASES, EXTRA, manifest, flags, listing, source, digest, bound
 
 
+class Approvals:
+    """Observe the plan pipe and the live launcher while its request is blocked on our TLS peer."""
+    def __init__(self):
+        self.raw={}
+        self.links={}
+        self.pending=None
+
+    def request(self):
+        if self.pending is None:
+            return
+        case,child,keys=self.pending
+        args=Path(f"/proc/{child.pid}/cmdline").read_bytes().split(b"\0")
+        assert b"--direct-policy" in args and args.count(b"--confirm-write")==1
+        approval=args[args.index(b"--confirm-write")+1]
+        assert [args[i+1] for i,x in enumerate(args) if x==b"--downloaded-name"]==[(k+".JPG").encode() for k in keys]
+        plan,raw=self.raw[keys]
+        assert json.loads(raw)["confirmation"].encode()==approval
+        self.links[case]=[plan,digest(raw)]
+        self.pending=None
+
+
 class Library:
     def __init__(self,name,owner):
         self.shared=name.startswith("prune") or name=="adoption-off"
@@ -86,7 +107,9 @@ def collect(exe,ca,port,profile,root,start,trace,confidential,server,owner):
     binary=exe.with_name("ferrylight-download")
     endpoint=["direct","--local-ca",str(ca),"--port",str(port)]
     results={}
+    witness=server.approvals=Approvals()
     for name in CASES:
+        witness.raw.clear()
         flag=EXTRA.get(name,name)
         with tempfile.TemporaryDirectory(dir=root) as work:
             folder=Path(work)
@@ -118,8 +141,19 @@ def collect(exe,ca,port,profile,root,start,trace,confidential,server,owner):
                 case=start(mode)
                 before=manifest(folder)
                 prior=len(lib.writes)
-                p=subprocess.run(argv,cwd=folder,env=dict(os.environ,PATH="/nonexistent"),capture_output=True,
-                                 timeout=45,stdin=subprocess.DEVNULL)
+                with subprocess.Popen(argv,cwd=folder,env=dict(os.environ,PATH="/nonexistent"),stdout=subprocess.PIPE,
+                                      stderr=subprocess.PIPE,stdin=subprocess.DEVNULL) as child:
+                    if "--confirm-write" in argv and label!="wrong-proof":
+                        witness.pending=(case,child,tuple(keys))
+                    try:
+                        raw,err=child.communicate(timeout=45)
+                    except subprocess.TimeoutExpired:
+                        child.kill()
+                        raise RuntimeError("Policy command timed out") from None
+                    assert witness.pending is None
+                    if raw and json.loads(raw).get("stage")=="planned":
+                        witness.raw[tuple(keys)]=(case,raw)
+                    p=subprocess.CompletedProcess([],child.returncode,raw,err)
                 confidential(p.stdout+p.stderr)
                 reply=json.loads(p.stdout) if p.stdout else {}
                 stage=reply.get("stage")
@@ -230,4 +264,7 @@ def collect(exe,ca,port,profile,root,start,trace,confidential,server,owner):
             assert (folder/"keep.txt").read_bytes()==b"untouched"
             print("Direct policy",name,len(steps),len(lib.writes),flush=True)
             listing_file.unlink()
+    witness.raw.clear()
+    Path(os.environ["FL_INSTALLED_OPTIONS"]).with_name("policy-links.json").write_text(
+        json.dumps(bound(witness.links,digest(binary.read_bytes()))))
     return bound(results,digest(binary.read_bytes()))

@@ -130,8 +130,9 @@ The 35 regression groups above and the delivery keys have different scopes.
 ### Additional installed evidence
 
 The base Direct, gateway, Android package and emulator checks remain mandatory.
-The preview and platform jobs can also seal commands-extra.json and
-android-extra.json respectively. Each additional comparison must bind the run,
+The preview job can also seal commands-extra.json for options and mobile CLI.
+The platform job must seal android-cloud.json from the release AAR consumer.
+Supplemental declarations cannot confer Android credit. Each additional comparison must bind the run,
 attempt, commit and exact binary or AAR to distinct invocations, input digest,
 reference and candidate outputs, events, observed file state and an observer
 receipt. The workflow report digest covers every supplied file. The base
@@ -143,8 +144,14 @@ The supplemental collectors are incomplete. Missing groups stay blocked.
 The in-memory reachability test in ci/test_acceptance.py never emits artifacts.
 It tests the verifier only. As with other job outputs the evidence depends on
 review of the producing workflow. A digest alone cannot authenticate a run
-outside the producing job. The offline AAR probe and a separate network-enabled
-peer build do not establish cloud behavior of the packaged AAR.
+outside the producing job. The permission-free offline probe alone cannot establish
+cloud behavior of the packaged AAR. The three network consumer processes
+must use the same APK, release AAR and pinned JNA. The consumer checks
+executable mappings and hashes their backing files. Independent host
+observations include process IDs, pulled media, TLS request order, ranges,
+registration counts, two readbacks and exactly one successful mutation.
+The report binds these to a nonce and the workflow run. No private inputs,
+responses, user directories or device identifiers are exported.
 
 ### Installed mobile and profile observations
 
@@ -288,3 +295,12 @@ the expected plan digest from the approval it uses. The consumer checks the
 masked structure, links the two digests by target set and verifies the
 ordered server operations, confirmed writes and resulting local manifests.
 Download byte totals include both components when a motion asset was served.
+
+
+During installed Linux policy tests, the disposable peer also checks the
+running launcher's actual argument vector at validation time via procfs.
+It compares the supplied approval and ordered filenames with the previously
+captured plan pipe. The sealed policy-links.json file contains only run
+metadata, observation IDs and plan output hashes. Missing or substituted
+links invalidate a comparison even when every use in the main report is
+changed to match the forged output. This relies on a trusted CI collector.

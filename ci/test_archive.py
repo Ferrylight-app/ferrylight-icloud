@@ -77,11 +77,12 @@ def test(source, sha):
         raise RuntimeError("automation checks changed the gateway report")
     import policy_audit
     pairs=[gate.decode((source/("policy-"+side+".json")).read_bytes()) for side in ("reference","installed")]
+    witness=gate.decode((source/"policy-links.json").read_bytes())
     def reject_policy(item,key,value):
         original=item[key]
         item[key]=value
         try:
-            policy_audit.audit(pairs,direct)
+            policy_audit.audit(pairs,direct,witness)
         except ValueError:
             return
         finally:
@@ -106,6 +107,13 @@ def test(source, sha):
             for field in ("out","projection","used"):
                 reject_policy(observed,field,"a"*64)
     assert len(pairs[1]["cases"]["partial"])==11
+    reject_policy(witness,"cases",{})
+    for plan in ("preview","replan"):
+        rows=pairs[1]["cases"]["partial"]
+        old=next(r["out"] for r in rows if r["step"]==plan)
+        assert any(r["used"]==old for r in rows)
+        forged=[dict(r,out="f"*64) if r["step"]==plan else dict(r,used="f"*64) if r["used"]==old else r for r in rows]
+        reject_policy(pairs[1]["cases"],"partial",forged)
     for item in pairs[1]["cases"]["partial"]:
         if item["completed"] is not None:
             for bad in (bool(item["completed"]),float(item["completed"]),str(item["completed"]),-1,3):

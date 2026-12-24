@@ -103,6 +103,39 @@ class Evidence(unittest.TestCase):
         with self.assertRaises(ValueError):
             gate.verify(self.raw,self.anchor,self.identity,"performance")
 
+    def test_emulator_budget_requires_three_passes(self):
+        import itertools
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            revision=self.identity["sha"]
+            with self.assertRaises(FileNotFoundError):
+                gate.emulator_cases(root,revision)
+            data=dict(version=2,memory={k:dict(beforeKiB=90,peakKiB=100,calls=250) for k in "AB"},
+                      revision=revision,base=gate.BASE,abi="x86_64",warmup=50,samples=200,peakKiB=100)
+            def series(i,state):
+                blocks=[]
+                for n in range(36):
+                    role="B" if n>=12 and (n//2+i+n)%2 else "A"
+                    slow=(role=="B" and state=="regression") or (state=="inconclusive" and n==0)
+                    blocks.append([role,[2000 if slow else 1000]*200])
+                return blocks
+            def cases():
+                (root/"device.json").write_bytes(gate.encode(data))
+                return gate.emulator_cases(root,revision)
+            for states in itertools.product(("pass","inconclusive","regression"),repeat=3):
+                data["series"]=[series(i,state) for i,state in enumerate(states)]
+                with self.subTest(states=states):
+                    self.assertEqual(cases(),["device_budget"] if states==("pass",)*3 else [])
+            data["series"]=[series(i,"pass") for i in range(3)]
+            data["abi"]="arm64-v8a"
+            with self.assertRaises(ValueError):
+                cases()
+            self.assertEqual(gate.budget.audit(data,revision,"arm64-v8a")["status"],"pass")
+            data["abi"]="x86_64"
+            data["series"].pop()
+            with self.assertRaises(ValueError):
+                cases()
+
     def test_real_producer_and_swaps(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

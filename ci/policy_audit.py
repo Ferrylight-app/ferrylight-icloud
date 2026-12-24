@@ -90,7 +90,7 @@ def upstream(name,steps):
         require(x["server"]==events and x["trashed"]==trash and x["after"]==tree(files,held))
 
 
-def direct(name,rows):
+def direct(name,rows,links):
     files=initial(name)
     shared=name in (*CLEAN[1:],"adoption-off")
     held=set()
@@ -121,7 +121,7 @@ def direct(name,rows):
         scope=tuple(keys)
         if stage=="planned":
             expected["confirmation"]="<protected>"
-            plans[scope]=x["out"]
+            plans[scope]=[x["id"],x["out"]]
         projection=(json.dumps(expected,separators=(",",":"),sort_keys=done is None)+"\n").encode() if expected else b""
         require(x["projection"]==digest(projection))
         if stage!="planned":
@@ -129,7 +129,9 @@ def direct(name,rows):
         consumes=label in ("hold","undo","returned","stale","changed","alias","cut","partial","commit","resume","repeat") or label.startswith("own-")
         if label=="cut" and name in CLEAN:
             consumes=False
-        require(x["used"]==(plans[scope] if consumes else None))
+        require(x["used"]==(plans[scope][1] if consumes else None))
+        if consumes:
+            require(links.pop(x["id"],None)==plans[scope])
         require(all(type(call[2]) is int for call in x["server"]))
         require(x["items"]==list(keys) and x["options"]==list(opts) and x["err"]==digest(b""))
         require((x["out"]==digest(b""))==(code==2))
@@ -215,7 +217,9 @@ def direct(name,rows):
     require(len(rows)==i)
 
 
-def audit(reports,native):
+def audit(reports,native,witness):
+    require(witness==dict(cases=witness["cases"],program=native["launcher"],**{k:native[k] for k in ("revision","run","attempt")}))
+    links=witness["cases"].copy()
     seen=set()
     for report,program,test in zip(reports,(SOURCE[OPTIONS],native["launcher"]),(upstream,direct),strict=True):
         require(report==dict(cases=report["cases"],program=program,**{k:native[k] for k in ("revision","run","attempt")}))
@@ -226,4 +230,8 @@ def audit(reports,native):
                 require(x["id"] not in seen and re.fullmatch("[0-9a-f]{32}",x["id"]))
                 seen.add(x["id"])
                 require(all(re.fullmatch("[0-9a-f]{64}",x[k]) for k in ("out","err")))
-            test(name,rows)
+            if test is direct:
+                direct(name,rows,links)
+            else:
+                upstream(name,rows)
+    require(not links)

@@ -73,7 +73,7 @@ install_consumer() {
         zip -q check.apk classes.dex
         zipalign -P 16 4 check.apk aligned.apk
         apksigner sign --ks test.jks --ks-pass env:SIGN_PASS --out probe.apk aligned.apk
-        adb install probe.apk
+        adb install -t probe.apk
     )
 }
 launch() {
@@ -123,11 +123,12 @@ trap 'kill "$peer" 2>/dev/null || true' EXIT
 for _ in {1..30}; do test -s "$out/port" && break; sleep 1; done
 test -s "$out/port"
 port=$(cat "$out/port")
+(cd "$out"; sha256sum local.json peer.pem new.jpg > assets/inputs.sha256)
 install_consumer release ci/binding/AndroidManifest.xml
 # Private ephemeral inputs, never linked into either package.
-adb shell run-as probe.bridge mkdir -p files
+provider=content://probe.bridge.evidence
 for input in local.json peer.pem new.jpg; do
-    adb shell -T run-as probe.bridge tee "files/$input" < "$out/$input" >/dev/null
+    adb shell -T content write --uri "$provider/$input" < "$out/$input"
 done
 unset SIGN_PASS
 rm "$out/test.jks"
@@ -139,9 +140,9 @@ for phase in initial reopened resumed; do
         resumed) launch true probe.bridge true ;;
     esac
     adb shell pidof probe.bridge | tr -d '\r' > "$out/$phase.pid"
-    adb exec-out run-as probe.bridge cat "files/$phase.json" > "$out/$phase.json"
+    adb exec-out content read --uri "$provider/$phase.json" > "$out/$phase.json"
 done
-adb exec-out run-as probe.bridge cat files/received.bin > "$out/received.bin"
+adb exec-out content read --uri "$provider/received.bin" > "$out/received.bin"
 adb reverse --remove "tcp:$port"
 touch "$out/done"
 wait "$peer"

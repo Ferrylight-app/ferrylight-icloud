@@ -4,7 +4,7 @@ The CI artifact named `android-sdk-<commit>-<attempt>` contains
 `ferrylight-icloud.aar` and SHA256SUMS. Check `sha256sum -c SHA256SUMS`
 and compare with the platform job digest. The AAR embeds the source SHA
 in META-INF/ferrylight.revision. It targets Android 26+, x86_64 and
-arm64-v8a. No credentials, test certificate, endpoint selector, Activity or
+arm64-v8a. No credentials, test certificate, arbitrary destination, Activity or
 permission are supplied. The consumer must declare INTERNET for cloud use.
 Do not connect a real account. Live provider interoperability is unverified.
 
@@ -58,18 +58,38 @@ plan-unhide, unhide-asset, plan-trash, trash-asset, rename-album and
 local-logout. Local logout clears this profile only. The Android original
 command takes ZONE, MASTER and trusted lowercase SHA256. It delivers a
 verified original up to 8 MiB to media as a ByteArray. Returning false
-rejects delivery. It accepts no local path. File upload is unavailable
-through this wrapper.
+rejects delivery. The optional final
+`--ranges` switch checks consecutive 64 KiB responses for exact status,
+Content-Length and Content-Range before delivery of the whole verified object.
+A cancelled delivery can restart from byte zero. No partial data is committed
+by the SDK. The host decides when to publish its output.
 
-CI compiles the consumer separately with classes.jar extracted from the AAR.
-The shipping AAR is tested without network permission for cancellation,
-missing sessions and projection. Only a separate, non-distributed native
-build with the peer feature can use the ephemeral certificate and loopback
-endpoint. Its consumer uses the same Kotlin bytecode and checks HTTPS
-authentication, refusal after code acceptance, account isolation, process
-restart, cursor replay, media integrity, a conditional write and local logout.
-The emulator executes x86_64. ARM64 is checked structurally and still needs
-device execution. No inference about the Gallery application is intended.
+For `upload`, stage a private regular file in `context.filesDir`. Pass
+`listOf("upload", "PrimarySync", importUuid, basename, sha256)` on a worker
+thread. Use an ASCII basename with no directories. The library rejects
+symlinks, hardlinks, invalid media headers, wrong checksums and quota failures.
+Save the import UUID and reuse it for the same immutable input after interruption.
+The library verifies both remote records and downloads the committed original
+for comparison. An uncertain registration can require separate reconciliation.
+Do not start a new import to retry an unresolved registration.
+
+CI compiles two consumers with classes.jar and libraries extracted from one
+release AAR. The offline phone kit needs no network permission. A separate
+test-only consumer exercises Direct against disposable loopback TLS. Its
+private certificate, ticket and test JPEG arrive after APK installation.
+Neither package contains this certificate. The ordinary constructor has no
+endpoint selector. The explicit isolated factory requires a test-only app
+and a distinct Keystore namespace. Rust pins a single ephemeral trust root,
+connects only to 127.0.0.1 and refuses login inputs outside the ticket-derived
+synthetic identity, password and fixed test code. Never use real credentials.
+
+On x86_64 the network consumer checks code acceptance followed by denied
+trust, login, rejected cursor delivery and replay, owner mismatch, HTTP 403,
+recovery, delta, cancellation at the media callback, restart, ranged reads,
+upload replay, 409 during a conditional favorite update, readback and local logout.
+It checks executable mappings of JNA and the native client in all three
+processes. ARM64 is checked structurally and still needs device execution.
+No inference about the Gallery application is intended.
 
 For a permission-free smoke test of the actual distribution, use the separate
 [offline AAR kit](PHONE.md). Its JSON is independent of the timing kit.

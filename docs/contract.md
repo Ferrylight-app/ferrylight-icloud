@@ -200,7 +200,7 @@ never packaged in this APK. Do not send device logs or photos.
 
 ### Standalone bridge and security evidence
 
-The [binding](../ci/binding/build.sh) is a test-only cdylib built from this checkout. Kotlin bindings
+The [binding](../ci/binding/build.sh) builds the cdylib for the Android AAR and the JVM comparison. Kotlin bindings
 are generated from its UniFFI metadata. The independent public Kotlin projection and direct Rust
 calls must match all twelve fixture results on both the JVM and the x86_64 emulator. A separate
 JVM starts without the native library. Tests cover disabled selection and injected runtime and
@@ -327,8 +327,8 @@ Missing traces invalidate the comparison.
 The universal Offline Check package runs the same golden page against two
 locked builds. See tests/offline/README.md for the three-series protocol.
 CI replays the emulator report against the exact revision and ABI. The
-device_budget case establishes execution only. An unstable control remains
-inconclusive. Emulator timings cannot establish arm64 performance or independent
+device_budget case requires all three x86_64 series to pass. Inconclusive
+or regressed series preserve evidence of execution but withhold that case. Emulator timings cannot establish arm64 performance or independent
 per-library memory use. Physical evidence and stable comparative budgets are
 still outstanding.
 

@@ -17,7 +17,7 @@ The APK uses app.ferrylight.aarcheck and embeds the two-ABI AAR consumer.
 It checks page projection, missing credentials, cancellation and profile
 validation in two successive service processes. A random marker must survive
 process death. The activity and phone stay running. The app requests no
-permissions. A separate disposable peer build handles HTTPS and Keystore
+permissions. A separate test-only app uses the same AAR for HTTPS and Keystore
 integration in CI. The release smoke check cannot prove successful online login.
 
 One report contains the revision, version, APK, AAR and native digests, ABI,
