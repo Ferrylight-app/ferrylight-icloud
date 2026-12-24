@@ -587,3 +587,48 @@ second=(--asset-id SECOND --master-id MASTER2 --downloaded-name second.JPG)
 ferrylight-download "${item[@]}" "${second[@]}" --delete-after-download --dry-run
 ferrylight-download direct -u home -d /private/mirror "${second[@]}" --delete-list /private/pending.tsv --dry-run
 ```
+
+### Explicit input and reversible mirror selection
+
+For a fresh Direct profile use a private pipe on file descriptor 3. Supply
+account, password and optional verification code on separate lines. Empty
+input cancels the command. An empty password fails before the proof is sent.
+An existing profile is never replaced by this command. The existing
+`--password -` input convention remains available. Neither form interprets
+a password on the command line.
+
+```bash
+ferrylight-download direct --auth-only -u home --password-stdin --mfa-provider console <&3
+```
+
+Append `--show-quarantine` to an auto-delete or prune preview to see
+`quarantine.files` (local basenames and lengths), total logical bytes and
+the undo flag. This is retained data, including any Live Photo companion.
+Moving files within the directory does not reclaim this space. Keep the
+output private. Preserve the profile, approval and directory for undo.
+
+In a dedicated shared mirror only, the owner can explicitly include up to
+eight additional private, single-link JPEG files and their named
+`.JPG.xmp` sidecars with a missing managed asset. Use the item and zone
+arrays above after the managed baseline. Review the full list and sizes,
+then set approval from that preview. Keep the exact ordered arguments.
+
+```bash
+extras=(--mirror-file extra.JPG --mirror-file extra.JPG.xmp)
+ferrylight-download "${item[@]}" "${zone[@]}" "${extras[@]}" --dry-run
+ferrylight-download "${item[@]}" "${zone[@]}" "${extras[@]}" --confirm-write "$approval"
+ferrylight-download "${item[@]}" "${zone[@]}" "${extras[@]}" --confirm-write "$approval" --restore
+```
+
+Explicit selection is the owner's assertion about those additional paths.
+It proves no remote match. A nonempty complete shared inventory is required,
+and is read twice on apply. The plan binds zone, owner, directory, managed
+receipt, inventory and the additional names, inodes and byte digests.
+Unlisted arrivals remain untouched. Each move is individually durable.
+If interrupted, use the same approval to resume or restore without replacing
+existing names. There is no multi-file atomic rename. Do not run another
+writer concurrently. No automatic discovery or permanent deletion is added.
+
+For batch stage `inspect` the process exits 1. `completed` counts confirmed
+writes. `unconfirmed` includes the ambiguous or conflicting row and any
+unattempted suffix. Inspect remote state before planning outstanding work.

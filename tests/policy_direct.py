@@ -171,6 +171,8 @@ def collect(exe,ca,port,profile,root,start,trace,confidential,server,owner):
                     assert type(completed) is int and completed==len(lib.writes)-prior
                     assert type(reply["total"]) is int and reply["total"]==len(keys)
                     expected=dict(ok=status==0,stage=stage,completed=completed,total=len(keys))
+                    if stage=="inspect":
+                        expected["unconfirmed"]=len(keys)-expected["completed"]
                     if stage=="planned":
                         expected["confirmation"]=reply["confirmation"]
                     assert p.stdout==(json.dumps(expected,separators=(",",":"))+"\n").encode()
@@ -248,6 +250,66 @@ def collect(exe,ca,port,profile,root,start,trace,confidential,server,owner):
                 proof=policy("preview",["asset"],opts)
                 policy("hold",["asset"],opts,proof)
                 policy("undo",["asset"],opts+["--restore"],proof)
+                if adopt or lib.live:
+                    # Additional reversible Direct opt-in. Never include these runs
+                    # in the unsolicited-adoption comparison with upstream.
+                    asset,master=lib.ids["asset"]
+                    cmd=base+["--asset-id",asset,"--master-id",master,"--downloaded-name","asset.JPG",*opts,"--show-quarantine"]
+                    chosen={"asset.JPG":MEDIA["asset"]}
+                    if adopt:
+                        for k in EXISTING:
+                            (folder/k).chmod(0o600)
+                            cmd+=["--mirror-file",k]
+                        chosen.update(EXISTING)
+                    else:
+                        chosen["asset.JPG.mov"]=MOVIE
+                    expected=dict(files=[dict(name=k,bytes=len(v)) for k,v in chosen.items()],
+                                  bytes=sum(map(len,chosen.values())),restoreFlag="--restore")
+                    def tree():
+                        return {f.name:f.read_bytes() for f in folder.iterdir()}
+                    def attempt(args,status=0,mode="policy-pair"):
+                        start(mode)
+                        original=tree()
+                        p=subprocess.run(cmd+args,cwd=folder,env=dict(os.environ,PATH="/nonexistent"),
+                                         stdin=subprocess.DEVNULL,capture_output=True,timeout=30)
+                        confidential(p.stdout+p.stderr)
+                        assert not p.stderr and p.returncode==status,(name,status,p.returncode,trace())
+                        assert not lib.writes and not lib.trash
+                        if status or "--dry-run" in args:
+                            assert tree()==original
+                        reply=json.loads(p.stdout)
+                        if not status:
+                            assert reply["ok"] and reply["quarantine"]==expected
+                        return reply
+                    if adopt:
+                        for mode in ("policy-pair-owner","policy-pair-empty","policy-pair-cut"):
+                            attempt(["--dry-run"],1,mode)
+                        for bad in ("extra.JPG","second.JPG","keep.txt"):
+                            attempt(["--mirror-file",bad,"--dry-run"],1)
+                    plan=attempt(["--dry-run"])
+                    assert plan["stage"]=="planned"
+                    apply=["--confirm-write",plan["confirmation"]]
+                    if adopt:
+                        sidecar=folder/"extra.JPG.xmp"
+                        sidecar.write_bytes(b"edited")
+                        attempt(apply,1)
+                        sidecar.write_bytes(EXISTING[sidecar.name])
+                        attempt(apply,1,"policy-pair-owner")
+                        (folder/"late.JPG").write_bytes(MEDIA["second"])
+                    original=tree()
+                    assert attempt(apply)["stage"]=="quarantined"
+                    held=tree()
+                    assert {k:v for k,v in held.items() if not k.startswith(".hold-")}=={k:v for k,v in original.items() if k not in chosen}
+                    assert sorted(v for k,v in held.items() if k.startswith(".hold-"))==sorted(chosen.values())
+                    assert attempt(apply)["stage"]=="quarantined" and tree()==held
+                    restore=apply+["--restore"]
+                    collision=folder/next(reversed(chosen))
+                    collision.write_bytes(b"new")
+                    attempt(restore,1)
+                    collision.rename(folder/"saved.txt")
+                    assert attempt(restore)["stage"]=="restored-local"
+                    assert tree()==dict(original,**{"saved.txt":b"new"})
+                    attempt(restore,1)
             else:
                 opts=flags(name)
                 if name in AGE:

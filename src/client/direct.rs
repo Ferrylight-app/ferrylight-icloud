@@ -633,6 +633,7 @@ impl<'a> Direct<'a> {
                     "heldCopies",
                     "baselines",
                     "holds",
+                    "holdManifest",
                     "cursors",
                     "albumCursors",
                     "creates",

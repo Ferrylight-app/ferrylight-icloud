@@ -147,6 +147,27 @@ def collect(report,ca,key,installed=None):
                             check=observe(p,confidential=None if pinned else confidential)
                         check.update(server=peer.calls.copy() if pinned else trace(),argv=["owner" if v==owner else v for v in reopen])
                         row["reopen"]=check
+                        if not pinned:
+                            # Additional Direct contract, outside the upstream pair.
+                            for payload in (b"", (identity+"\n\n").encode(), data):
+                                start("")
+                                explicit=base+["--auth-only","--username",secrets.token_hex(14),
+                                               "--password-stdin","--mfa-provider","console"]
+                                with subprocess.Popen(explicit,cwd=root,env=env,stdin=subprocess.PIPE,
+                                                      stdout=subprocess.PIPE,stderr=subprocess.PIPE) as p:
+                                    command=Path(f"/proc/{p.pid}/cmdline").read_bytes()
+                                    assert command and credential.encode() not in command
+                                    result=observe(p,data=payload,confidential=confidential)
+                                if payload==data:
+                                    assert result["status"]==0 and trace()==row["server"]
+                                    assert result["out"]==row["out"] and result["err"]==row["err"]
+                                else:
+                                    assert result["status"] in (1,130)
+                                    assert trace()==row["server"][:int(bool(payload))]
+                            start("")
+                            bad=subprocess.run(explicit+["--password","-"],cwd=root,env=env,input=b"",capture_output=True,timeout=5)
+                            assert bad.returncode==2 and not trace()
+                            confidential(bad.stdout+bad.stderr)
                     row["binding"]=binding(report,name,side,row)
                     results[name].append(row)
                     if os.getenv("DEBUG_OPTION"):

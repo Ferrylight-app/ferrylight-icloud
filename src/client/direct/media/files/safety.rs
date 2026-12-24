@@ -30,6 +30,12 @@ struct Component {
 }
 impl Component {
     fn verify(&self, s: &mut Direct<'_>) -> Result<bool> {
+        let (held, identity, digest, _) = self.observe(s)?;
+        check(self.identity == identity && self.digest == digest)?;
+        Ok(held)
+    }
+
+    fn observe(&self, s: &mut Direct<'_>) -> Result<(bool, V, String, u64)> {
         s.stage("local-copy");
         let exists = |path: &str| match fs::symlink_metadata(path) {
             Ok(_) => Ok(true),
@@ -46,8 +52,7 @@ impl Component {
                 && m.uid() == File::open(".")?.metadata()?.uid()
                 && m.nlink() == 1
                 && m.mode() & 0o077 == 0
-                && (1..=1 << 34).contains(&m.len())
-                && self.identity == json!([m.dev(), m.ino()]),
+                && (1..=1 << 34).contains(&m.len()),
         )?;
         let mut left = m.len();
         let mut digest = Sha256::new();
@@ -64,10 +69,14 @@ impl Component {
             last.ino() == m.ino()
                 && last.dev() == m.dev()
                 && last.ctime() == m.ctime()
-                && last.ctime_nsec() == m.ctime_nsec()
-                && self.digest == crate::hex(&digest.finalize()),
+                && last.ctime_nsec() == m.ctime_nsec(),
         )?;
-        Ok(held)
+        Ok((
+            held,
+            json!([m.dev(), m.ino()]),
+            crate::hex(&digest.finalize()),
+            m.len(),
+        ))
     }
     fn place(&self, s: &mut Direct<'_>, dir: &File, hold: bool) -> Result<()> {
         if self.verify(s)? != hold {
@@ -289,9 +298,17 @@ impl Library<'_, '_> {
         if op.ends_with("-adopt") {
             return self.adopt(asset, master, name, planning, args);
         }
-        check(
-            args.len() == usize::from(retention) + 2 * usize::from(list) + usize::from(!planning),
-        )?;
+        let n = usize::from(retention) + 2 * usize::from(list) + usize::from(!planning);
+        check(args.len() >= n)?;
+        let (args, extra) = args.split_at(n);
+        if !extra.is_empty() {
+            check(
+                matches!(op, "plan-cleanup" | "quarantine" | "restore-local")
+                    && extra[0] == "--show-quarantine"
+                    && extra.len() <= 9
+                    && (extra.len() == 1 || self.z.get("ownerRecordName").is_some()),
+            )?;
+        }
         let mut elapsed_policy = None;
         let cutoff = if baseline {
             Some(u64::MAX)
@@ -350,9 +367,78 @@ impl Library<'_, '_> {
                 digest: text(&receipt[kind])?.to_owned(),
             });
         }
+        let mut manifest = Vec::new();
+        if !extra.is_empty() {
+            let mut files = Vec::new();
+            let mut total = 0;
+            let managed = parts.len();
+            let selected = &extra[1..];
+            for path in selected {
+                filename(path)?;
+                let lower = path.to_ascii_lowercase();
+                let jpeg = lower.strip_suffix(".xmp").unwrap_or(&lower);
+                check(
+                    path.len() <= 120
+                        && (jpeg.ends_with(".jpg") || jpeg.ends_with(".jpeg"))
+                        && !parts.iter().any(|p| p.visible.eq_ignore_ascii_case(path))
+                        && (jpeg == lower
+                            || selected
+                                .iter()
+                                .any(|base| base.as_str() == &path[..path.len() - 4])),
+                )?;
+                parts.push(Component {
+                    visible: path.clone(),
+                    held: format!(".hold-{scope}.extra-{path}"),
+                    identity: V::Null,
+                    digest: String::new(),
+                });
+            }
+            for (i, part) in parts.iter_mut().enumerate() {
+                let (held, identity, digest, size) = part.observe(self.session)?;
+                if i >= managed {
+                    // A second managed receipt cannot be co-opted as a sidecar.
+                    check(
+                        !self.session.state["copies"]
+                            .as_object()
+                            .ok_or(Failure)?
+                            .values()
+                            .any(|copy| {
+                                copy["ownership"]
+                                    .as_array()
+                                    .is_some_and(|ids| ids.contains(&identity))
+                            }),
+                    )?;
+                    manifest.push(json!([part.visible, identity, digest, size]));
+                    part.identity = identity;
+                    part.digest = digest;
+                }
+                check(!held || !planning)?;
+                files.push(json!({"name":part.visible,"bytes":size}));
+                total += size;
+            }
+            self.session.result["quarantine"] =
+                json!({"files":files,"bytes":total,"restoreFlag":"--restore"});
+        }
+        let binding = if manifest.is_empty() {
+            V::Null
+        } else {
+            json!(hash(json!(manifest).to_string()))
+        };
         let moving = matches!(op, "quarantine" | "restore-local");
+        if moving {
+            let previous = &self.session.state["holds"][&scope];
+            check(
+                (previous.is_null()
+                    || previous.as_str() == Some(args[0].as_str())
+                        && self.session.state["holdManifest"][&scope] == binding)
+                    && (!previous.is_null() || self.session.state["heldCopies"][&key] != true),
+            )?;
+        }
         for part in &parts {
-            check(!part.verify(self.session)? || moving)?;
+            check(
+                !part.verify(self.session)?
+                    || moving && !self.session.state["holds"][&scope].is_null(),
+            )?;
         }
         if op == "restore-local" {
             self.session.stage("approval");
@@ -362,7 +448,11 @@ impl Library<'_, '_> {
             check(matches!(op, "plan-cleanup" | "quarantine"))?;
             let initial = text(&self.session.state["baselines"][&scope])?.to_owned();
             let version = self.inventory(asset, master, None, true)?;
-            let proof = hash(json!(["shared-prune", scope, initial, version]).to_string());
+            let proof = if binding.is_null() {
+                hash(json!(["shared-prune", scope, initial, version]).to_string())
+            } else {
+                hash(json!(["explicit-mirror", scope, initial, version, binding]).to_string())
+            };
             self.session.stage("approval");
             if planning {
                 self.session.stage("planned");
@@ -374,6 +464,9 @@ impl Library<'_, '_> {
                 part.verify(self.session)?;
             }
             check(self.inventory(asset, master, None, true)? == version)?;
+            if !binding.is_null() {
+                self.session.state["holdManifest"][&scope] = binding;
+            }
             self.session.state["holds"][&scope] = json!(proof);
             self.session.state["heldCopies"][&key] = json!(true);
             self.session.save()?;
@@ -465,6 +558,9 @@ impl Library<'_, '_> {
             part.place(self.session, &dir, hold)?;
         }
         if !hold {
+            if let Some(entries) = self.session.state["holdManifest"].as_object_mut() {
+                entries.remove(&scope);
+            }
             self.session.state["heldCopies"]
                 .as_object_mut()
                 .ok_or(Failure)?

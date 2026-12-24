@@ -111,6 +111,8 @@ def direct(name,rows,links):
         if done is not None:
             require(0<=done<=len(keys) and done==len(x["writes"])-len(writes))
             expected=dict(ok=code==0,stage=stage,completed=done,total=len(keys))
+            if stage=="inspect":
+                expected["unconfirmed"]=len(keys)-expected["completed"]
         elif code==2:
             expected={}
         else:

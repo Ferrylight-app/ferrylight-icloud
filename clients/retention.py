@@ -74,6 +74,8 @@ def policy():
     p.add_argument("--prune-orphans-adopt-existing",action="store_true")
     p.add_argument("--library",default="PrimarySync")
     p.add_argument("--shared-owner")
+    p.add_argument("--mirror-file",action="append",default=[])
+    p.add_argument("--show-quarantine",action="store_true")
     p.add_argument("--restore",action="store_true")
     actions=p.add_mutually_exclusive_group(required=True)
     actions.add_argument("--delete-list",type=Path)
@@ -92,6 +94,9 @@ def policy():
     if (a.as_of is not None and (a.keep_icloud_recent_days is None or not 0<a.as_of<=int(time.time()))
         or count>32 or any(len(c)!=count or len(set(c))!=count for c in columns)
         or count>1 and cleanup
+        or (a.show_quarantine or a.mirror_file) and (not cleanup or a.prune_orphans_adopt_existing)
+        or a.mirror_file and (not shared or len(a.mirror_file)>8 or
+            any(not re.fullmatch("[A-Za-z0-9_][A-Za-z0-9_.-]{0,119}",v) for v in a.mirror_file))
         or shared and (not a.prune_orphans or not re.fullmatch("SharedSync-[A-Za-z0-9_-]{1,100}",a.library)
                        or not re.fullmatch("[A-Za-z0-9_-]{1,128}",a.shared_owner or ""))
         or not shared and a.shared_owner is not None
@@ -155,6 +160,8 @@ def policy():
                 cmd.extend([str(rows[name]["size"]),str(rows[name]["millis"] or 0)])
             if proof is not None:
                 cmd.append(proof)
+            if a.show_quarantine or a.mirror_file:
+                cmd.extend(["--show-quarantine",*a.mirror_file])
             return subprocess.run(cmd,cwd=f"/proc/self/fd/{fd}",pass_fds=(fd,),stdin=subprocess.DEVNULL,
                                   stdout=subprocess.PIPE if count>1 else None)
         targets=list(zip(*columns,strict=True))
@@ -186,7 +193,7 @@ def policy():
             applied=invoke(item,op,proof)
             if applied.returncode or json.loads(applied.stdout).get("stage")!="retained":
                 # Never retry automatically. Reconcile this item and replan only outstanding rows.
-                return report("inspect",index)
+                return report("inspect",index,unconfirmed=count-index)
         return report("retained",count)
     finally:
         os.close(fd)

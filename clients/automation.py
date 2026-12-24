@@ -669,7 +669,9 @@ def direct_profiles(args):
     parser.add_argument("--port",type=int)
     parser.add_argument("-u","--username",action="append",default=[])
     parser.add_argument("--password-provider",action="append",choices=PROVIDERS)
-    parser.add_argument("--password","-p",choices=["-"])
+    secret=parser.add_mutually_exclusive_group()
+    secret.add_argument("--password","-p",choices=["-"])
+    secret.add_argument("--password-stdin",action="store_true")
     parser.add_argument("--mfa-no-auto-push",action="store_true")
     parser.add_argument("--cookie-directory",type=Path)
     parser.add_argument("--adp-web-access",action="store_true")
@@ -692,6 +694,8 @@ def direct_profiles(args):
     group.add_argument("--list-libraries",action="store_true")
     group.add_argument("-l","--list-albums",action="store_true")
     a=parser.parse_args(args)
+    if a.password_stdin:
+        a.password="-"
     a.fallback=a.password_provider==["keyring","console"]
     if len(a.password_provider or [])>1 and not a.fallback:
         parser.error("")
@@ -799,7 +803,7 @@ def profile_loop(a,feed,mail_secret):
     op=["relogin"] if a.password_provider=="console" else ["restore"] if a.auth_only else ["libraries"] if a.list_libraries else ["albums",a.library]
     if a.domain=="cn":
         peer.append("--cn")
-    if (a.cookie_directory or a.domain=="cn") and a.password_provider=="console":
+    if (a.password_stdin or a.cookie_directory or a.domain=="cn") and a.password_provider=="console":
         op=["login"] # the library refuses to overwrite an existing profile
     if a.fallback:
         # Never change an existing owner or retry after a network or authentication failure.
