@@ -9,7 +9,7 @@ AUTOMATION = {
                    ["a/get","b/403","c/get","b/get"],["a","b","c"],[],[]),
     "providers": ("direct -u a --auth-only --password-provider console --mfa-provider console",0,
                   ["a:authenticated"],["a/challenge","a/trust","a/validate"],[],["missing","prompt","mfa","store","restore"],[]),
-    "web-login": ("direct -u a --auth-only --password-provider webui --mfa-provider webui --webui-host 127.0.0.1",0,
+    "web-login": ("direct -u a --auth-only --password-provider webui --mfa-provider webui --webui-host loopback",0,
                   ["a:authenticated"],["csrf/403","approve/200","a/challenge","a/trust","a/validate"],[],["prompt","mfa","restore","logout"],[]),
     "watch-sync": ("gateway -u a --directory a --watch-with-interval 1",130,
                    ["a:downloaded","a:interrupted","a:unchanged"],["a/get","a/delta","a/reopen"],["a"],[],[]),
