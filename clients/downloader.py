@@ -103,7 +103,8 @@ def main(args):
             print("direct -u PROFILE -d DIR --asset-id ID --master-id ID --downloaded-name FILE "
                   "(--delete-after-download | --keep-icloud-recent-days DAYS | --delete-list TSV "
                   "[--delete-list-allow-undated] [--delete-list-max N] | --auto-delete | --prune-orphans "
-                  "[--prune-orphans-adopt-existing]) (--dry-run | --confirm-write HASH) [--restore]")
+                  "[--prune-orphans-adopt-existing]) (--dry-run | --confirm-write HASH) [--restore] "
+                  "[--library SharedSync-ID --shared-owner OWNER]\nRepeat all three item arguments for a retention batch (up to 32).")
             print("direct -u PROFILE [-u PROFILE ...] (--auth-only | --list-albums | --list-libraries) [--password-provider keyring|console|parameter [--password -] [--mfa-provider console [--mfa-no-auto-push]] [--cookie-directory PRIVATE_DIRECTORY] [--adp-web-access] [--webui-api]] [--watch-with-interval SECONDS [--webui-api [--webui-host 127.0.0.1]]] [--notification-script ABSOLUTE_PATH] [--smtp-host 127.0.0.1 --smtp-port PORT --notification-email ADDRESS [--notification-email-from ADDRESS] [--smtp-username ADDRESS --smtp-password - | --smtp-no-tls]] [--no-progress-bar] [--log-level LEVEL] [--library PrimarySync] [--domain com|cn]")
             return 0
         if mode=="sync":

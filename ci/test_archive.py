@@ -27,6 +27,32 @@ def test(source, sha):
     import option_audit
     reports=[gate.decode((source/("option-"+side+".json")).read_bytes()) for side in ("reference","installed")]
     option_audit.check(source,direct,gate.decode)
+    import policy_audit
+    pairs=[gate.decode((source/("policy-"+side+".json")).read_bytes()) for side in ("reference","installed")]
+    def reject_policy(item,key,value):
+        original=item[key]
+        item[key]=value
+        try:
+            policy_audit.audit(pairs,direct)
+        except ValueError:
+            return
+        finally:
+            item[key]=original
+        raise RuntimeError("accepted policy comparison substitution "+key)
+    for report in pairs:
+        for key in ("revision","run","attempt","program"):
+            reject_policy(report,key,"other")
+        for name,rows in report["cases"].items():
+            reject_policy(report["cases"],name,rows[:-1])
+            for key,val in (("after",[]),("before",[]),("server",["invented"]),("status",7),("source","0"*64),
+                            ("id",pairs[1]["cases"]["partial"][0]["id"] if report is pairs[0] else pairs[0]["cases"]["partial"][0]["id"]),
+                            ("trashed",["other"]),("absent",["other"])):
+                reject_policy(rows[-1],key,val)
+            if report is pairs[1]:
+                for key,val in (("completed",100),("items",["extra"]),("options",["--extra"]),("writes",["other"])):
+                    reject_policy(rows[-1],key,val)
+            else:
+                reject_policy(rows[-1],"argv",rows[-1]["argv"]+["--extra"])
     policy=gate.decode((source/"policies.json").read_bytes())
     for field,spoof in (("revision","other"),("run","other"),("attempt","other"),("program",direct["program"]),
                         ("cases",{k:v for k,v in policy["cases"].items() if k!="adopt"})):

@@ -264,6 +264,10 @@ class Peer(BaseHTTPRequestHandler):
 
         if host == cdn:
             assert not self.headers.get("Cookie") and not self.headers.get("Authorization")
+            if mode.startswith("policy-pair"):
+                from policy_pairs import MEDIA,MOVIE
+                assert self.path==path+"?sig="+flow and self.command=="GET"
+                return self.send(200,MOVIE if path=="/motion" else MEDIA[path[1:]])
             if self.command=="POST" and mode.startswith("dual-"):
                 slot=slot_ids[len(slots)]
                 assert self.path=="/upload?sig="+slot and body==(jpeg if not slots else video)
@@ -402,6 +406,8 @@ class Peer(BaseHTTPRequestHandler):
             return self.send(status,[dict(cplMaster=master,cplAsset=asset,response={"status":status})])
         if host == cloud:
             assert good and self.path.endswith("?dsid="+owner)
+            if mode.startswith("policy-pair"):
+                return self.server.pair.cloud(self,path,data,entry,mode,cdn,flow)
             if path.endswith("/zones/list"):
                 assert data=={} and self.command=="POST"
                 if "/shared/" in path:
@@ -1086,6 +1092,9 @@ with tempfile.TemporaryDirectory() as tmp:
             start("never")
             bad=subprocess.run([*cmd,*wrong],cwd=root,input=b"",capture_output=True,timeout=10)
             assert bad.returncode==2 and not bad.stdout and bad.stderr==b"Invalid direct options\n" and not trace()
+        import policy_direct
+        matched=policy_direct.collect(exe,ca,server.server_port,profile,root,start,trace,confidential,server,other)
+        Path(os.environ["FL_INSTALLED_OPTIONS"]).with_name("policy-installed.json").write_text(json.dumps(matched))
         import policy_runs,network
         policies=True
         payload=network.JPEG

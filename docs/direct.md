@@ -423,18 +423,41 @@ identity, file or cutoff changes.
   N days ago, with N defaulting to zero for --delete-after-download.
 * --delete-list TSV checks the original filename, byte count and UTC timestamp
   (epoch seconds or ISO with timezone). --delete-list-allow-undated explicitly
-  permits missing dates. --delete-list-max defaults to 50. Only one row per
-  approval is supported. Exceeding either limit fails before network access.
+  permits missing dates. --delete-list-max defaults to 50. The explicit Direct batch bound is 32,
+  even when a higher TSV limit is specified. Exceeding either limit fails
+  before network access. Repeat the three identity options in TSV order.
+  Direct requires exact timestamps and unique names, assets and masters.
+  The two time-based policies also support ordered batches. All items
+  must pass preflight before the first change. Writes are conditional and
+  sequential. On failure, inspect the server for the first unconfirmed row
+  and replan only outstanding items. A confirmed prefix is never rolled back.
+  The JSON completed count excludes unconfirmed writes.
 * --prune-orphans --prune-orphans-adopt-existing can establish ownership
   of an existing private copy after verifying the remote original and
   any paired video, then checking the full selection again.
-* --auto-delete and --prune-orphans require explicit remote trash state,
-  a recorded baseline and the same owner. Both quarantine the local
-  components reversibly. Add --restore with the same confirmation to undo.
-  A missing index entry never authorizes removal.
+* For a managed download, use ferrylight-cloud direct PROFILE baseline
+  ZONE ASSET MASTER FILE in the private directory before the item disappears.
+  In a shared zone put --shared-owner OWNER immediately after ZONE for
+  both download and baseline. Adoption records its own baseline upon consent.
+* --auto-delete and primary --prune-orphans require explicit remote trash
+  state, a recorded baseline and the same owner. In a shared library use
+  --prune-orphans --library SharedSync-ID --shared-owner OWNER. Direct
+  verifies membership, a previously managed copy and complete nonempty
+  zone feeds with identical remaining members at preview and confirmation.
+  A partial feed, hidden target or changed owner blocks the move.
+  Only local reversible quarantine is supported. Add --restore with the
+  same confirmation to undo. No shared server writes are allowed.
+  Adoption never claims unrelated files or sidecars.
+
+The paired policy diagnostics compare installed Direct with icloudpd 1.36.2
+using disposable mirrors, a local HTTPS peer and the upstream test adapter.
+In these runs upstream auto-delete unlinks both Live components, adoption
+moves an unmatched JPG and XMP, and an interrupted batch can return zero.
+Direct retains recoverable copies, skips unmatched files and exits nonzero
+on partial completion. No unattended equivalence is inferred.
 
 These operations require explicit identifiers and approval. The unattended
-gateway forms, shared-library pruning and multi-row writes are unsupported.
+gateway forms remain unsupported.
 In gateway mode --keep-unicode-in-filenames supports safe original media
 basenames from STRING metadata. For --folder-structure '{:%Y/%B}',
 --use-os-locale selects the system month name. Month components must be

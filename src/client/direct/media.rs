@@ -161,7 +161,57 @@ impl Direct<'_> {
         ask: &mut dyn FnMut(&str) -> Option<String>,
     ) -> Result<()> {
         let (zone, args) = opts.split_first().ok_or(Failure)?;
-        let z = json!({"zoneName":id(zone)?,"zoneType":"REGULAR_CUSTOM_ZONE"});
+        let mut z = json!({"zoneName":id(zone)?,"zoneType":"REGULAR_CUSTOM_ZONE"});
+        // Shared policy is strictly read-only remotely. Resolve the owner afresh
+        // before opening a receipt or issuing any record request.
+        let args = if let [flag, owner, rest @ ..] = args {
+            if flag == "--shared-owner" {
+                check(
+                    zone.starts_with("SharedSync-")
+                        && matches!(
+                            op,
+                            "download"
+                                | "plan-adopt"
+                                | "apply-adopt"
+                                | "plan-cleanup"
+                                | "quarantine"
+                                | "restore-local"
+                                | "baseline"
+                        ),
+                )?;
+                z["ownerRecordName"] = json!(id(owner)?);
+                let (_, page) = self.call(
+                    "libraries",
+                    &self.cloud.clone(),
+                    &format!("{DB}/shared/zones/list?dsid={}", self.owner),
+                    "POST",
+                    json!({}),
+                    &[200],
+                )?;
+                check(
+                    page["serverErrorCode"].is_null()
+                        && (page["moreComing"].is_null() || page["moreComing"] == false),
+                )?;
+                let mut found = false;
+                for item in array(&page["zones"])? {
+                    check(item["serverErrorCode"].is_null())?;
+                    if item["zoneID"]["zoneName"] == zone.as_str() {
+                        check(
+                            !found
+                                && item["zoneID"] == z
+                                && (item["deleted"].is_null() || item["deleted"] == false),
+                        )?;
+                        found = true;
+                    }
+                }
+                check(found)?;
+                rest
+            } else {
+                args
+            }
+        } else {
+            args
+        };
         let key = hash(json!([self.binding, self.owner, self.cloud, z]).to_string());
         let mut lib = Library {
             session: self,
@@ -358,8 +408,8 @@ impl Direct<'_> {
             }
             #[cfg(target_os = "linux")]
             (
-                "plan-retention" | "apply-retention" | "plan-cleanup" | "quarantine" | "plan-list"
-                | "apply-list" | "plan-adopt" | "apply-adopt" | "restore-local",
+                "baseline" | "plan-retention" | "apply-retention" | "plan-cleanup" | "quarantine"
+                | "plan-list" | "apply-list" | "plan-adopt" | "apply-adopt" | "restore-local",
                 [asset, master, name, rest @ ..],
             ) => lib.safety(op, asset, id(master)?, name, rest),
             ("check-retention", [asset, master, name, cutoff]) => {
@@ -408,10 +458,16 @@ struct Library<'a, 'b> {
 impl Library<'_, '_> {
     fn post(&mut self, path: &str, data: V) -> Result<V> {
         let s = &mut self.session;
+        let db = if self.z.get("ownerRecordName").is_some() {
+            check(matches!(path, "changes/zone" | "records/lookup"))?;
+            "shared"
+        } else {
+            "private"
+        };
         let (_, v) = s.call(
             path,
             &s.cloud.clone(),
-            &format!("{DB}/private/{path}?dsid={}", s.owner),
+            &format!("{DB}/{db}/{path}?dsid={}", s.owner),
             "POST",
             data,
             &[200],

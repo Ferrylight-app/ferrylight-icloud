@@ -206,7 +206,11 @@ impl Library<'_, '_> {
         movie: Option<&str>,
         expected: Option<(&str, &str, bool)>,
     ) -> Result<()> {
-        check(master != asset && self.z["zoneName"] == "PrimarySync")?;
+        check(
+            master != asset
+                && (self.z["zoneName"] == "PrimarySync"
+                    || (expected.is_some() && self.z.get("ownerRecordName").is_some())),
+        )?;
         let rows = self.lookup(&[master, asset])?;
         let zone = self.z.clone();
         let linked = |pair: &[V]| -> Result<()> {

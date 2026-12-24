@@ -1,0 +1,201 @@
+"""Diagnostic Direct/upstream comparisons, separate from gateway delivery credit."""
+import re
+from acceptance import OPTIONS, SOURCE
+from delivery import require
+from policy_pairs import CASES, CLEAN, EXTRA, EXISTING, MEDIA, MOVIE, digest, flags, source
+
+
+def tree(files, held=()):
+    return sorted(["held" if k in held else "visible",k,digest(b)] for k,b in files.items())
+
+
+def initial(name):
+    files={"keep.txt":b"untouched"}
+    if name in (CLEAN[2],"adoption-off"):
+        files.update(EXISTING)
+    if len(files)>1 or EXTRA.get(name,name).startswith("delete-list"):
+        files.update({k+".JPG":v for k,v in MEDIA.items()})
+    return files
+
+
+def upstream(name,steps):
+    shared=name in (*CLEAN[1:],"adoption-off")
+    existing=name in (CLEAN[2],"adoption-off")
+    files=initial(name)
+    held=set()
+    count=5 if name==CLEAN[0] else 3 if existing or name=="partial" else 3 if shared else 1
+    require(len(steps)==count)
+    visible="ByAssetDateWithoutHiddenOrDeleted"
+    hidden="HiddenByAssetDate"
+    deleted="DeletedByExpungedDate"
+    def query(kind):
+        return "CPLAssetAndMaster"+kind
+    def total(kind):
+        return "count-CPLAsset"+kind
+    v,h,d=map(query,(visible,hidden,deleted))
+    cv,ch,cd=map(total,(visible,hidden,deleted))
+    for n,x in enumerate(steps):
+        if existing and n==2:
+            files["new.JPG"]=MEDIA["second"]
+        require(x["before"]==tree(files,held))
+        args=["-u","alice"]+(["--library","SharedSync-one"] if shared else [])
+        events=["validate/com","list"]+["list"]*shared+["CheckIndexingState"]
+        reject=name in ("limit","undated")
+        listed=EXTRA.get(name,name).startswith("delete-list")
+        resume=name=="partial" and n==2
+        if not (listed or resume):
+            args+=["-d","out","--folder-structure","none"]
+        args+=flags("delete-list" if resume else name)
+        if existing and n==0:
+            args+=["--dry-run"]
+        require(x["argv"]==args and x["status"]==(2 if reject else 0))
+        absent=shared and n>=1+int(existing)
+        require(x["absent"]==["passet"]*absent)
+        trash=[]
+        if reject:
+            events=[]
+        elif name=="prune-orphans" and n==1:
+            events+=["incomplete-"+cv,v,v,v,v]
+        elif shared or name==CLEAN[0]:
+            events+=[cv,v]
+            if not n and not existing:
+                events+=["asset"]+["motion"]*(not shared)+["second"]
+                files.update({k+".JPG":b for k,b in MEDIA.items()})
+                if not shared:
+                    files["asset.MOV"]=MOVIE
+            events+=[v,cv,ch,v,v,h,cv,ch]
+            if not shared and n:
+                trash=["passet"]*(n!=2)
+                events+=[cd,d]+[d]*len(trash)+[cd]
+                if n==4:
+                    del files["asset.JPG"],files["asset.MOV"]
+            if name==CLEAN[2] and n:
+                held.update(EXISTING)
+            if absent and name!="adoption-off":
+                held.add("asset.JPG")
+        elif listed or resume:
+            events+=[v,v]
+            if not name.endswith("undated"):
+                events+=[cv,v,v]+[v,v]*(not resume)
+            events+=["modify-passet"]*(not resume)+["modify-psecond"]
+            trash=["passet","psecond"]
+        else:
+            events+=[cv,v]
+            if n==0:
+                files.update({k+".JPG":b for k,b in MEDIA.items()})
+                events+=["asset","modify-passet","second","conflict-psecond" if name=="partial" else "modify-psecond"]
+            events.append(v)
+            trash=["passet"]+["psecond"]*(name!="partial")
+        require(x["server"]==events and x["trashed"]==trash and x["after"]==tree(files,held))
+
+
+def direct(name,rows):
+    files=initial(name)
+    shared=name in (*CLEAN[1:],"adoption-off")
+    held=set()
+    gone=False
+    trash=[]
+    writes=[]
+    i=0
+    def step(label,stage,events,keys,opts=(),code=0,done=None):
+        nonlocal i
+        require(i<len(rows))
+        x=rows[i]
+        i+=1
+        require((x["step"],x["status"],x["stage"],x["completed"])==(label,code,stage,done))
+        require(x["items"]==list(keys) and x["options"]==list(opts) and x["err"]==digest(b""))
+        require((x["out"]==digest(b""))==(code==2))
+        require(x["before"]==tree(files,held))
+        names=dict(v="validate",L="list",z="zone",l="lookup",w="modify",a="asset",m="motion",s="second",C="zone",X="modify")
+        trace=[["GET" if c in "ams" else "POST",names[c],{"C":503,"X":409}.get(c,200)] for c in events]
+        require(x["server"]==trace)
+        if label.startswith("download-"):
+            k=keys[0]
+            files[k+".JPG"]=MEDIA[k]
+            if "m" in events:
+                files["asset.JPG.mov"]=MOVIE
+        if label=="hold":
+            held.update(k for k in files if k.startswith("asset."))
+        if label=="undo":
+            held.clear()
+        if label in ("partial","commit","resume"):
+            writes.extend(list(keys)[:events.count("w")])
+            trash[:]=["p"+k for k in writes]
+        require(x["after"]==tree(files,held) and x["writes"]==writes)
+        require(x["absent"]==["passet"]*gone and x["trashed"]==trash)
+    opts=flags(name)
+    one=["asset"]
+    prefix="vL" if shared else "v"
+    if name in ("limit","undated"):
+        step(name,None,"",MEDIA,opts,2)
+    elif name=="adoption-off":
+        step("unmanaged","libraries",prefix,one,opts,1)
+        files["new.JPG"]=MEDIA["second"]
+        gone=True
+        step("again","libraries",prefix,one,opts,1)
+    else:
+        listed=name.startswith("delete-list")
+        for k in MEDIA:
+            resource=k[0]+("m" if name==CLEAN[0] and k=="asset" else "")
+            if listed or name==CLEAN[2]:
+                for action,stage in (("inspect-","planned"),("own-","adopted")):
+                    step(action+k,stage,prefix+"zzll"+resource+"lzz",[k],flags(CLEAN[2]))
+            else:
+                step("download-"+k,"download",prefix+"l"+resource,[k])
+                if name in CLEAN:
+                    step("baseline-"+k,"baseline",prefix+"zzl"+resource+"l",[k])
+        if name in CLEAN:
+            if shared:
+                if name==CLEAN[2]:
+                    files["new.JPG"]=MEDIA["second"]
+                gone=True
+                opts=flags(CLEAN[1])
+                step("owner","libraries",prefix,one,opts,1)
+                for label in ("empty","hidden"):
+                    step(label,"selection",prefix+"zz",one,opts,1)
+            else:
+                trash.append("passet")
+                step("not-trash","records/lookup","vzzl",one,opts,1)
+                step("first","planned","vzzlaml",one,opts)
+                trash.clear()
+                step("returned","selection","vzz",one,opts,1)
+                trash.append("passet")
+                step("stale","approval","vzz",one,opts,1)
+            step("cut","changes/zone",prefix+"zC",one,opts,1)
+            scan=prefix+"zz"+("" if shared else "laml")
+            step("preview","planned",scan,one,opts)
+            step("hold","quarantined",scan+"zz",one,opts)
+            step("undo","restored-local",prefix,one,opts+["--restore"])
+        else:
+            a,b=["vzzl"+"l"*listed+k+"l" for k in "as"]
+            step("preview","planned",a+b,MEDIA,opts,0,0)
+            apply=a+b+a+"wzzlal"+b
+            if name=="partial":
+                files["second.JPG"]=MEDIA["asset"]
+                step("changed","preflight",a+"v",MEDIA,opts,1,0)
+                files["second.JPG"]=MEDIA["second"]
+                step("alias","preflight","vzz",MEDIA,opts,1,0)
+                step("cut","preflight","vzC",MEDIA,opts,1,0)
+                step("wrong-proof","approval",a+b,MEDIA,opts,1,0)
+                step("partial","inspect",apply+"X",MEDIA,opts,1,1)
+            else:
+                step("commit","retained",apply+"wzzlsl",MEDIA,opts,0,2)
+            step("repeat","preflight","vzz",MEDIA,opts,1,0)
+            if name=="partial":
+                step("replan","planned","vzzllsl",["second"],flags("delete-list"))
+                step("resume","retained","vzzllslwzzlsl",["second"],flags("delete-list"))
+    require(len(rows)==i)
+
+
+def audit(reports,native):
+    seen=set()
+    for report,program,test in zip(reports,(SOURCE[OPTIONS],native["launcher"]),(upstream,direct),strict=True):
+        require(report==dict(cases=report["cases"],program=program,**{k:native[k] for k in ("revision","run","attempt")}))
+        require(set(report["cases"])==set(CASES))
+        for name,rows in report["cases"].items():
+            for x in rows:
+                require(type(x["status"]) is int and x["source"]==source(name))
+                require(x["id"] not in seen and re.fullmatch("[0-9a-f]{32}",x["id"]))
+                seen.add(x["id"])
+                require(all(re.fullmatch("[0-9a-f]{64}",x[k]) for k in ("out","err")))
+            test(name,rows)

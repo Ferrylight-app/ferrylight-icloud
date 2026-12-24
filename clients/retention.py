@@ -55,7 +55,7 @@ def entries(path, allow, maximum):
 
 
 def policy():
-    """Bind one approval to one durable receipt and complete provider traversal."""
+    """Bind one approval to ordered durable receipts and complete provider traversals."""
     import fcntl
     import re
     p=Arguments(allow_abbrev=False)
@@ -65,12 +65,14 @@ def policy():
     p.add_argument("--port",type=int)
     p.add_argument("-u","--username",required=True)
     p.add_argument("-d","--directory",required=True,type=Path)
-    p.add_argument("--asset-id",required=True)
-    p.add_argument("--master-id",required=True)
-    p.add_argument("--downloaded-name",required=True)
+    p.add_argument("--asset-id",required=True,action="append")
+    p.add_argument("--master-id",required=True,action="append")
+    p.add_argument("--downloaded-name",required=True,action="append")
     p.add_argument("--delete-list-max",type=int)
     p.add_argument("--delete-list-allow-undated",action="store_true")
     p.add_argument("--prune-orphans-adopt-existing",action="store_true")
+    p.add_argument("--library",default="PrimarySync")
+    p.add_argument("--shared-owner")
     p.add_argument("--restore",action="store_true")
     actions=p.add_mutually_exclusive_group(required=True)
     actions.add_argument("--delete-list",type=Path)
@@ -83,15 +85,24 @@ def policy():
     mode.add_argument("--confirm-write")
     a=p.parse_args()
     cleanup=a.auto_delete or a.prune_orphans
-    if (a.restore and (not cleanup or a.dry_run or a.prune_orphans_adopt_existing)
+    columns=(a.asset_id,a.master_id,a.downloaded_name)
+    count=len(a.asset_id)
+    shared=a.library!="PrimarySync"
+    if (count>32 or any(len(c)!=count or len(set(c))!=count for c in columns)
+        or count>1 and cleanup
+        or shared and (not a.prune_orphans or not re.fullmatch("SharedSync-[A-Za-z0-9_-]{1,100}",a.library)
+                       or not re.fullmatch("[A-Za-z0-9_-]{1,128}",a.shared_owner or ""))
+        or not shared and a.shared_owner is not None
+        or a.restore and (not cleanup or a.dry_run or a.prune_orphans_adopt_existing)
         or a.prune_orphans_adopt_existing and not a.prune_orphans
         or not a.delete_list and (a.delete_list_max is not None or a.delete_list_allow_undated)
         or (a.port is None)!=(a.local_ca is None) or a.port is not None and not 1024<=a.port<=65535
         or not re.fullmatch("[A-Za-z0-9_]{1,48}",a.username)
-        or not all(re.fullmatch("[A-Za-z0-9_-]{1,128}",v) for v in (a.master_id,a.asset_id))
-        or not re.fullmatch("[A-Za-z0-9_-][A-Za-z0-9_.-]{0,119}",a.downloaded_name)
+        or not all(re.fullmatch("[A-Za-z0-9_-]{1,128}",v) for v in a.master_id+a.asset_id)
+        or not all(re.fullmatch("[A-Za-z0-9_-][A-Za-z0-9_.-]{0,119}",v) for v in a.downloaded_name)
         or not a.dry_run and not re.fullmatch("[a-f0-9]{64}",a.confirm_write)):
         return 2
+    rows={}
     params=[]
     if a.prune_orphans_adopt_existing:
         op="plan-adopt" if a.dry_run else "apply-adopt"
@@ -109,10 +120,8 @@ def policy():
             if not 1<=limit<=100:
                 return 2
             rows=entries(a.delete_list,a.delete_list_allow_undated,limit)
-            if list(rows)!=[a.downloaded_name]:
+            if list(rows)!=a.downloaded_name:
                 return 2
-            row=rows[a.downloaded_name]
-            params.extend([str(row["size"]),str(row["millis"] or 0)])
             op="plan-list" if a.dry_run else "apply-list"
     path=Path.cwd()/a.directory
     if path.resolve(strict=True)!=path:
@@ -124,10 +133,47 @@ def policy():
         if info.st_uid!=os.geteuid() or info.st_mode&0o077:
             return 2
         fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        cmd=[a.client,"direct",*peer,a.username,op,"PrimarySync",a.asset_id,a.master_id,a.downloaded_name,*params]
-        if not a.dry_run:
-            cmd.append(a.confirm_write)
-        return subprocess.run(cmd,cwd=f"/proc/self/fd/{fd}",pass_fds=(fd,),stdin=subprocess.DEVNULL).returncode
+        zone=[a.library]+(["--shared-owner",a.shared_owner] if shared else [])
+        def invoke(item,action,proof=None):
+            asset,master,name=item
+            cmd=[a.client,"direct",*peer,a.username,action,*zone,asset,master,name,*params]
+            if rows:
+                cmd.extend([str(rows[name]["size"]),str(rows[name]["millis"] or 0)])
+            if proof is not None:
+                cmd.append(proof)
+            return subprocess.run(cmd,cwd=f"/proc/self/fd/{fd}",pass_fds=(fd,),stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.PIPE if count>1 else None)
+        targets=list(zip(*columns,strict=True))
+        if count==1:
+            return invoke(targets[0],op,a.confirm_write).returncode
+        # A partial traversal or one unowned file invalidates the entire preflight.
+        import hashlib
+        def report(stage,completed=0,**more):
+            ok=stage in ("planned","retained")
+            print(json.dumps(dict(ok=ok,stage=stage,completed=completed,total=count,**more),separators=(",",":")))
+            return int(not ok)
+        proofs=[]
+        for item in targets:
+            pre=invoke(item,op.replace("apply-","plan-"))
+            if pre.returncode:
+                return report("preflight")
+            reply=json.loads(pre.stdout)
+            proof=reply.get("confirmation","")
+            if reply.get("stage")!="planned" or not re.fullmatch("[a-f0-9]{64}",proof):
+                return report("preflight")
+            proofs.append(proof)
+        scope=[a.username,zone,targets,params,rows,a.delete_list_max,a.delete_list_allow_undated,a.keep_icloud_recent_days,proofs]
+        confirmation=hashlib.sha256(json.dumps(scope,separators=(",",":")).encode()).hexdigest()
+        if a.dry_run:
+            return report("planned",confirmation=confirmation)
+        if confirmation!=a.confirm_write:
+            return report("approval")
+        for index,(item,proof) in enumerate(zip(targets,proofs,strict=True)):
+            applied=invoke(item,op,proof)
+            if applied.returncode or json.loads(applied.stdout).get("stage")!="retained":
+                # Never retry automatically. Reconcile this item and replan only outstanding rows.
+                return report("inspect",index)
+        return report("retained",count)
     finally:
         os.close(fd)
 

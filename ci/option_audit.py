@@ -9,6 +9,8 @@ def check(root,native,decode):
     reports=[decode((root/("option-"+key+".json")).read_bytes()) for key in ("reference","installed")]
     require(digest((root/"download.bin").read_bytes())==native["launcher"])
     policies(decode((root/"policies.json").read_bytes()),native)
+    import policy_audit
+    policy_audit.audit([decode((root/("policy-"+key+".json")).read_bytes()) for key in ("reference","installed")],native)
     return audit(reports,native)
 
 

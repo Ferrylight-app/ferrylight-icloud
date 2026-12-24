@@ -12,6 +12,7 @@ out="$PWD/target/preview-$sha"
 mkdir "$out"
 cp "target/package/$name.crate" "$out/"
 cp target/option-reference.json "$out/"
+cp target/policy-reference.json "$out/"
 cd "$out"
 printf '%s\n' "$sha" > COMMIT
 sha256sum COMMIT "$name.crate" > SHA256SUMS

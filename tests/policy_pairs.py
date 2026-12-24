@@ -1,0 +1,133 @@
+"""Common disposable media, normalized observations and isolated icloudpd policy runs."""
+import json
+import os
+from pathlib import Path
+import secrets
+import subprocess
+import sys
+import tempfile
+import threading
+from http.server import ThreadingHTTPServer
+
+from option_matrix import bound,digest,network
+
+MEDIA={"asset":network.JPEG,"second":network.JPEG[:2]+b"\xff\xfe\x00\x05two"+network.JPEG[2:]}
+MOVIE=Path(__file__).with_name("pattern.mp4").read_bytes()
+EXISTING={"extra.JPG":MEDIA["asset"],"extra.JPG.xmp":b"<xmp/>"}
+DATE=1700000000
+CLEAN=("auto-delete","prune-orphans","prune-orphans-adopt-existing")
+NAMES=(*CLEAN,"delete-after-download","keep-icloud-recent-days","delete-list","delete-list-allow-undated","delete-list-max")
+
+
+CASES=(*NAMES,"partial","limit","undated","adoption-off")
+EXTRA={"adoption-off":"prune-orphans","partial":"delete-after-download","limit":"delete-list-max","undated":"delete-list-allow-undated"}
+
+
+def flags(name):
+    if name=="adoption-off": return ["--prune-orphans"]
+    if name=="limit":
+        return ["--delete-list","list","--delete-list-max","1"]
+    if name=="undated":
+        return ["--delete-list","list"]
+    if name=="partial":
+        return ["--delete-after-download"]
+    if name.startswith("delete-list"):
+        return ["--delete-list","list"]+({"delete-list-max":["--delete-list-max","2"],
+                   "delete-list-allow-undated":["--delete-list-allow-undated"]}.get(name,[]))
+    if name.endswith("adopt-existing"):
+        return ["--prune-orphans","--prune-orphans-adopt-existing"]
+    return ["--"+name]+(["2"] if name=="keep-icloud-recent-days" else [])
+
+
+def listing(name):
+    date="" if name.endswith("undated") else "\t"+str(DATE)
+    return "".join(f"{k}.JPG\t{len(raw)}{date}\n" for k,raw in MEDIA.items())
+
+
+def source(name):
+    values=[digest(MOVIE),name,flags(name),DATE,listing(name),[(k,digest(b)) for k,b in MEDIA.items()],digest(Path(__file__).read_bytes())]
+    return digest(json.dumps(values).encode())
+
+
+def manifest(folder):
+    result=[]
+    for path in sorted(folder.rglob("*")):
+        assert not path.is_symlink()
+        if path.is_file():
+            assert not path.name.endswith(".part")
+            if path.name in (".icloudpd-prune.lock",".icloudpd-prune.json",".icloudpd-autodelete.lock",".icloudpd-autodelete.json"):
+                continue
+            kind="held" if ".icloudpd-pruned" in path.parts or path.name.startswith(".hold-") else "visible"
+            leaf="asset.JPG" if path.name.startswith(".hold-") else path.name
+            if path.name.endswith(".movie"): leaf="asset.JPG.mov"
+            assert leaf in ("keep.txt","asset.JPG","second.JPG","asset.JPG.mov","asset.MOV","asset_JPG.MOV","new.JPG",*EXISTING),leaf
+            result.append([kind,leaf,digest(path.read_bytes())])
+    return sorted(result)
+
+
+def reference(output,selected=CASES):
+    from option_reference import Peer
+    result={}
+    with ThreadingHTTPServer(("127.0.0.1",0),Peer) as peer:
+        threading.Thread(target=peer.serve_forever,daemon=True).start()
+        peer.policy=MEDIA
+        for name in selected:
+            flag=EXTRA.get(name,name)
+            shared=flag.startswith("prune")
+            existing=name.endswith("adopt-existing") or name=="adoption-off"
+            peer.policy=dict(MEDIA,motion=MOVIE) if name=="auto-delete" else MEDIA
+            with tempfile.TemporaryDirectory() as work:
+                root=Path(work)
+                folder=root/"out"
+                folder.mkdir(mode=0o700)
+                (folder/"keep.txt").write_bytes(b"untouched")
+                vault=root/".pyicloud"
+                vault.mkdir(mode=0o700)
+                (vault/"alice.session").write_text(json.dumps(dict(session_token="offline",session_id="fake",scnt="state")))
+                if existing:
+                    for k,raw in EXISTING.items(): (folder/k).write_bytes(raw)
+                if existing or flag.startswith("delete-list"):
+                    for k,raw in MEDIA.items():
+                        (folder/(k+".JPG")).write_bytes(raw)
+                (root/"list").write_text(listing(name))
+                argv=["-u","alice"]
+                if shared:
+                    argv+=["--library","SharedSync-one"]
+                if not flag.startswith("delete-list"):
+                    argv+=["-d","out","--folder-structure","none"]
+                argv+=flags(name)
+                peer.flag=name
+                peer.removed=set()
+                steps=[]
+                for step in range(5 if name=="auto-delete" else 3 if existing or name=="partial" else 3 if shared else 1):
+                    dry=existing and not step
+                    if existing and step==2: (folder/"new.JPG").write_bytes(MEDIA["second"])
+                    if name=="partial" and step==2:
+                        (root/"list").write_text(listing(name).splitlines(keepends=True)[1])
+                        argv=["-u","alice","--delete-list","list"]
+                    peer.conflict=name=="partial" and not step
+                    if name=="auto-delete" or shared:
+                        absent=step in (1,3,4) if not shared else step>=1+int(existing)
+                        peer.removed={"passet"} if absent else set()
+                    peer.incomplete=name=="prune-orphans" and step==1
+                    peer.calls=[]
+                    env=dict(PATH="/usr/bin:/bin",HOME=work,LC_ALL="C.UTF-8",TZ="UTC",PYTHONPATH=os.environ["PYTHONPATH"],
+                             PYTHON_KEYRING_BACKEND="keyring.backends.null.Keyring")
+                    cmd=[sys.executable,"-B",Path(__file__).with_name("option_peer.py").resolve(),str(peer.server_port),"0",*argv]
+                    if dry: cmd.append("--dry-run")
+                    before=manifest(folder)
+                    tree=lambda: sorted((x.relative_to(folder),digest(x.read_bytes()) if x.is_file() else None) for x in folder.rglob("*"))
+                    prior=tree()
+                    p=subprocess.run(cmd,cwd=root,env=env,stdin=subprocess.DEVNULL,capture_output=True,timeout=40)
+                    if dry or peer.incomplete: assert prior==tree()
+                    steps.append(dict(id=secrets.token_hex(16),source=source(name),argv=argv+(["--dry-run"] if dry else []),status=p.returncode,
+                                      out=digest(p.stdout),err=digest(p.stderr),before=before,after=manifest(folder),
+                                      trashed=[] if shared else sorted(peer.removed),absent=sorted(peer.removed) if shared else [],server=peer.calls))
+                    print("Reference policy",name,step,p.returncode,len(peer.calls),len(peer.removed),flush=True)
+                result[name]=steps
+        peer.shutdown()
+    Path(output).write_text(json.dumps(bound(result,os.environ["OPTION_SOURCE"])))
+
+
+if __name__=="__main__":
+    reference(sys.argv[1],sys.argv[2:] or CASES)

@@ -1,0 +1,204 @@
+"""Network boundary and observations for installed Direct policy commands."""
+import json
+import os
+from pathlib import Path
+import secrets
+import subprocess
+import tempfile
+
+from policy_pairs import MEDIA, MOVIE, EXISTING, DATE, CLEAN, CASES, EXTRA, manifest, flags, listing, source, digest, bound
+
+
+class Library:
+    def __init__(self,name,owner):
+        self.shared=name.startswith("prune") or name=="adoption-off"
+        self.live=name=="auto-delete"
+        self.absent=False
+        self.zone=dict(zoneName="PrimarySync",zoneType="REGULAR_CUSTOM_ZONE")
+        if self.shared:
+            self.zone.update(zoneName="SharedSync-one",ownerRecordName=owner)
+        self.ids={k:(secrets.token_hex(16),secrets.token_hex(16)) for k in MEDIA}
+        self.trash=set()
+        self.writes=[]
+        self.tags={k:secrets.token_hex(16) for k in MEDIA}
+
+    def cloud(self,peer,path,data,entry,mode,cdn,flow):
+        assert ("/shared/" in path)==self.shared
+        if path.endswith("/zones/list"):
+            assert self.shared
+            z=dict(self.zone,ownerRecordName="another") if mode=="policy-pair-owner" else self.zone
+            return peer.send(200,dict(zones=[dict(zoneID=z)]))
+        records={}
+        photos=[]
+        for k,(asset,master) in self.ids.items():
+            photo=entry(asset,"CPLAsset",masterRef=dict(recordName=master),isHidden=0,isDeleted=int(k in self.trash),
+                        isExpunged=0,assetDate=DATE*1000)
+            photo.update(zoneID=self.zone,recordChangeTag=self.tags[k])
+            photos.append(photo)
+            records[asset]=photo
+            original=entry(master,"CPLMaster",isExpunged=0,isDeleted=0,filenameEnc=k+".JPG",
+                           resOriginalRes=dict(size=len(MEDIA[k]),downloadURL=f"https://{cdn}/{k}?sig={flow}"))
+            original["fields"]["filenameEnc"]["type"]="STRING"
+            if self.live and k=="asset":
+                original["fields"]["resOriginalVidComplRes"]=dict(value=dict(size=len(MOVIE),downloadURL=f"https://{cdn}/motion?sig={flow}"))
+            original["zoneID"]=self.zone
+            records[master]=original
+        if path.endswith("/changes/zone"):
+            z,=data["zones"]
+            assert z["zoneID"]==self.zone and z["desiredRecordTypes"]==["CPLAsset"] and not z["reverse"]
+            second="syncToken" in z
+            if second:
+                assert z["syncToken"]=="page"
+                if mode=="policy-pair-cut":
+                    return peer.send(503)
+            rows=[photos[int(second)]]
+            if self.absent and not second:
+                if mode=="policy-pair-hidden":
+                    photos[0]["fields"]["isHidden"]["value"]=1
+                else:
+                    rows=[]
+            if mode=="policy-pair-empty": rows=[]
+            if second and mode=="policy-pair-alias":
+                rows.append(dict(photos[0],recordName="another"))
+            return peer.send(200,dict(zones=[dict(zoneID=self.zone,records=rows,moreComing=not second,
+                                                  syncToken="end" if second else "page")]))
+        assert data["zoneID"]==self.zone
+        if path.endswith("/lookup"):
+            if mode=="policy-pair-not-trash": photos[0]["fields"]["isDeleted"]["value"]=0
+            return peer.send(200,dict(records=[records[x["recordName"]] for x in data["records"]]))
+        assert path.endswith("/modify") and not self.shared and data["atomic"]
+        op,=data["operations"]
+        record=op["record"]
+        key,=[k for k,(a,_) in self.ids.items() if a==record["recordName"]]
+        assert op["operationType"]=="update" and record["fields"]=={"isDeleted":{"value":1}}
+        assert key not in self.trash and record["recordChangeTag"]==self.tags[key]
+        if mode=="policy-pair-partial" and key=="second":
+            return peer.send(409)
+        self.tags[key]=secrets.token_hex(16)
+        self.trash.add(key)
+        self.writes.append(key)
+        return peer.send(200,dict(records=[dict(records[record["recordName"]],recordChangeTag=self.tags[key],
+                                                   fields={"isDeleted":{"value":1}})]))
+
+
+def collect(exe,ca,port,profile,root,start,trace,confidential,server,owner):
+    binary=exe.with_name("ferrylight-download")
+    endpoint=["direct","--local-ca",str(ca),"--port",str(port)]
+    results={}
+    for name in CASES:
+        flag=EXTRA.get(name,name)
+        with tempfile.TemporaryDirectory(dir=root) as work:
+            folder=Path(work)
+            (folder/"keep.txt").write_bytes(b"untouched")
+            server.pair=lib=Library(name,owner)
+            adopt=name.endswith("adopt-existing")
+            listing_case=flag.startswith("delete-list")
+            if adopt or name=="adoption-off":
+                for k,raw in EXISTING.items(): (folder/k).write_bytes(raw)
+            if adopt or listing_case or name=="adoption-off":
+                for k,raw in MEDIA.items():
+                    (folder/(k+".JPG")).write_bytes(raw)
+                    (folder/(k+".JPG")).chmod(0o600)
+            listing_file=Path(root)/"list"
+            listing_file.write_text(listing(name))
+            results[name]=steps=[]
+            base=[binary,*endpoint,"-u",profile,"-d",str(folder)]
+            zone=[lib.zone["zoneName"]]
+            if lib.shared:
+                base.extend(["--library",zone[0],"--shared-owner",owner])
+                zone.extend(["--shared-owner",owner])
+            def run(label,argv,status=0,mode="policy-pair",keys=(),options=()):
+                case=start(mode)
+                before=manifest(folder)
+                p=subprocess.run(argv,cwd=folder,env=dict(os.environ,PATH="/nonexistent"),capture_output=True,
+                                 timeout=45,stdin=subprocess.DEVNULL)
+                confidential(p.stdout+p.stderr)
+                reply=json.loads(p.stdout) if p.stdout else {}
+                stage=reply.get("stage")
+                assert not p.stderr and p.returncode==status,(name,label,stage,p.returncode,trace())
+                assert (reply.get("ok") is (status==0)) if status!=2 else not reply
+                after=manifest(folder)
+                steps.append(dict(id=case,source=source(name),step=label,items=list(keys),options=list(options),status=p.returncode,
+                                  stage=stage,completed=reply.get("completed"),out=digest(p.stdout),err=digest(p.stderr),
+                                  before=before,after=after,server=trace(),trashed=sorted("p"+k for k in lib.trash),
+                                  absent=["passet"] if lib.absent else [],writes=lib.writes.copy()))
+                return reply.get("confirmation")
+            def policy(label,keys,options,proof=None,status=0,mode="policy-pair"):
+                cmd=base.copy()
+                for k in keys:
+                    asset,master=lib.ids[k]
+                    cmd+=["--asset-id",asset,"--master-id",master,"--downloaded-name",k+".JPG"]
+                cmd.extend(str(listing_file) if x=="list" else x for x in options)
+                cmd+=["--dry-run"] if proof is None else ["--confirm-write",proof]
+                return run(label,cmd,status,mode,keys,options)
+            if name in ("limit","undated"):
+                policy(name,MEDIA,flags(name),status=2)
+                listing_file.unlink()
+                continue
+            if name=="adoption-off":
+                for label in ("unmanaged","again"):
+                    if label=="again":
+                        lib.absent=True
+                        (folder/"new.JPG").write_bytes(MEDIA["second"])
+                    policy(label,["asset"],["--prune-orphans"],status=1)
+                listing_file.unlink()
+                continue
+            for k,raw in MEDIA.items():
+                asset,master=lib.ids[k]
+                if not (adopt or listing_case):
+                    run("download-"+k,[exe,*endpoint,profile,"download",*zone,master,k+".JPG",digest(raw),*(["--motion",digest(MOVIE)] if lib.live and k=="asset" else [])],keys=[k])
+                if adopt or listing_case:
+                    opts=["--prune-orphans","--prune-orphans-adopt-existing"]
+                    proof=policy("inspect-"+k,[k],opts)
+                    policy("own-"+k,[k],opts,proof)
+                elif name in CLEAN:
+                    run("baseline-"+k,[exe,*endpoint,profile,"baseline",*zone,asset,master,k+".JPG"],keys=[k])
+            if name in CLEAN:
+                if adopt: (folder/"new.JPG").write_bytes(MEDIA["second"])
+                if lib.shared: lib.absent=True
+                else: lib.trash.add("asset")
+                lib.tags["asset"]=secrets.token_hex(16)
+                opts=["--prune-orphans" if lib.shared else "--auto-delete"]
+                if lib.shared:
+                    policy("owner",["asset"],opts,status=1,mode="policy-pair-owner")
+                    policy("empty",["asset"],opts,status=1,mode="policy-pair-empty")
+                    policy("hidden",["asset"],opts,status=1,mode="policy-pair-hidden")
+                else:
+                    policy("not-trash",["asset"],opts,status=1,mode="policy-pair-not-trash")
+                    old=policy("first",["asset"],opts)
+                    lib.trash.clear()
+                    policy("returned",["asset"],opts,old,1)
+                    lib.trash.add("asset")
+                    lib.tags["asset"]=secrets.token_hex(16)
+                    policy("stale",["asset"],opts,old,1)
+                policy("cut",["asset"],opts,status=1,mode="policy-pair-cut")
+                proof=policy("preview",["asset"],opts)
+                policy("hold",["asset"],opts,proof)
+                policy("undo",["asset"],opts+["--restore"],proof)
+            else:
+                opts=flags(name)
+                proof=policy("preview",MEDIA,opts)
+                if name=="partial":
+                    second=folder/"second.JPG"
+                    second.write_bytes(MEDIA["asset"])
+                    policy("changed",MEDIA,opts,proof,1)
+                    assert not lib.writes
+                    second.write_bytes(MEDIA["second"])
+                    policy("alias",MEDIA,opts,proof,1,"policy-pair-alias")
+                    policy("cut",MEDIA,opts,proof,1,"policy-pair-cut")
+                    policy("wrong-proof",MEDIA,opts,"0"*64,1)
+                    policy("partial",MEDIA,opts,proof,1,"policy-pair-partial")
+                    assert lib.writes==["asset"]
+                    policy("repeat",MEDIA,opts,proof,1)
+                    listing_file.write_text(listing(name).splitlines(keepends=True)[1])
+                    opts=["--delete-list","list"]
+                    proof=policy("replan",["second"],opts)
+                    policy("resume",["second"],opts,proof)
+                else:
+                    policy("commit",MEDIA,opts,proof)
+                    policy("repeat",MEDIA,opts,proof,1)
+                assert lib.writes==list(MEDIA)
+            assert (folder/"keep.txt").read_bytes()==b"untouched"
+            print("Direct policy",name,len(steps),len(lib.writes),flush=True)
+            listing_file.unlink()
+    return bound(results,digest(binary.read_bytes()))

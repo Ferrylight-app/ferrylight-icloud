@@ -74,6 +74,17 @@ impl Library<'_, '_> {
     // Traverse the whole feed without advancing the user's incremental cursor.
     // One explicit asset per approval. Refuse ambiguous, filtered or partial pages.
     fn selection(&mut self, asset: &str, master: &str, cutoff: Option<u64>) -> Result<String> {
+        self.inventory(asset, master, cutoff, false)
+    }
+
+    fn inventory(
+        &mut self,
+        asset: &str,
+        master: &str,
+        cutoff: Option<u64>,
+        missing: bool,
+    ) -> Result<String> {
+        let mut active = std::collections::BTreeMap::new();
         let mut request = json!({"zoneID":self.z,"reverse":false,"desiredRecordTypes":["CPLAsset"],
             "desiredKeys":["masterRef","isExpunged","isHidden","isDeleted","assetDate"]});
         let mut seen = HashSet::new();
@@ -105,12 +116,22 @@ impl Library<'_, '_> {
                 if key != asset && row["deleted"] != true {
                     check(id(text(&field(row, "masterRef")["recordName"])?)? != master)?;
                 }
+                if missing {
+                    check(row["deleted"].is_null() || row["deleted"] == false)?;
+                    check(field(row, "isHidden") == 0 || field(row, "isHidden") == 1)?;
+                    check(field(row, "isExpunged") == 0 && field(row, "isDeleted") == 0)?;
+                    active.insert(key.to_owned(), (tag(row)?.to_owned(), row.clone()));
+                }
                 if key == asset {
                     selected = Some(row.clone());
                 }
             }
             if !page["moreComing"].as_bool().ok_or(Failure)? {
                 self.session.stage("selection");
+                if missing {
+                    check(selected.is_none() && !active.is_empty())?;
+                    return Ok(hash(json!(active).to_string()));
+                }
                 let r = selected.ok_or(Failure)?;
                 check(
                     r["deleted"] != true
@@ -236,12 +257,13 @@ impl Library<'_, '_> {
         name: &str,
         args: &[String],
     ) -> Result<()> {
-        check(self.z["zoneName"] == "PrimarySync")?;
+        check(self.z["zoneName"] == "PrimarySync" || self.z.get("ownerRecordName").is_some())?;
         filename(name)?;
         let dir = File::open(".")?;
         let meta = dir.metadata()?;
         check(meta.mode() & 0o077 == 0)?;
-        let planning = op.starts_with("plan-");
+        let baseline = op == "baseline";
+        let planning = baseline || op.starts_with("plan-");
         let list = op.ends_with("-list");
         let retention = op.ends_with("retention") || list;
         if op.ends_with("-adopt") {
@@ -250,7 +272,9 @@ impl Library<'_, '_> {
         check(
             args.len() == usize::from(retention) + 2 * usize::from(list) + usize::from(!planning),
         )?;
-        let cutoff = if retention {
+        let cutoff = if baseline {
+            Some(u64::MAX)
+        } else if retention {
             let limit = args[0].parse::<u64>().map_err(|_| Failure)?;
             check(
                 limit > 0
@@ -306,6 +330,26 @@ impl Library<'_, '_> {
         if op == "restore-local" {
             self.session.stage("approval");
             check(self.session.state["holds"][&scope] == args[0])?;
+        } else if self.z.get("ownerRecordName").is_some() && !baseline {
+            // A missing shared member permits only reversible local quarantine.
+            check(matches!(op, "plan-cleanup" | "quarantine"))?;
+            let initial = text(&self.session.state["baselines"][&scope])?.to_owned();
+            let version = self.inventory(asset, master, None, true)?;
+            let proof = hash(json!(["shared-prune", scope, initial, version]).to_string());
+            self.session.stage("approval");
+            if planning {
+                self.session.stage("planned");
+                self.session.result["confirmation"] = json!(proof);
+                return Ok(());
+            }
+            check(args[0] == proof)?;
+            for part in &parts {
+                part.verify(self.session)?;
+            }
+            check(self.inventory(asset, master, None, true)? == version)?;
+            self.session.state["holds"][&scope] = json!(proof);
+            self.session.state["heldCopies"][&key] = json!(true);
+            self.session.save()?;
         } else {
             let version = self.selection(asset, master, cutoff)?;
             let proof = if list {
@@ -333,7 +377,7 @@ impl Library<'_, '_> {
             if !planning {
                 check(args.last() == Some(&proof))?;
             }
-            if !retention {
+            if !retention && !baseline {
                 check(
                     self.session.state["baselines"][&scope]
                         .as_str()
@@ -345,15 +389,19 @@ impl Library<'_, '_> {
                 asset,
                 &parts[0].digest,
                 receipt["motion"].as_str(),
-                Some((text(&receipt["tag"])?, &version, !retention)),
+                Some((text(&receipt["tag"])?, &version, !retention && !baseline)),
             )?;
             for part in &parts {
                 check(!part.verify(self.session)? || moving)?;
             }
             if planning {
-                if retention {
+                if retention || baseline {
                     self.session.state["baselines"][&scope] = json!(version);
                     self.session.pending = true;
+                }
+                if baseline {
+                    self.session.stage("baseline");
+                    return Ok(());
                 }
                 self.session.stage("planned");
                 self.session.result["confirmation"] = json!(proof);
