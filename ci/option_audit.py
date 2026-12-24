@@ -18,17 +18,35 @@ def check(root,native,decode):
     import delivery
     effects=decode((root/"delivery.json").read_bytes())["effects"]
     delivery.option_effects(effects)
-    stats=audit(reports,native)
+    import stop_audit
+    stop_audit.audit(decode((root/"policy-stops.json").read_bytes()),native)
+    stats=audit(reports,native,decode((root/"adp-witness.json").read_bytes()))
     require(reports[1]["reference"]==digest((root/"option-reference.json").read_bytes()))
     ids={x[0] for trials in effects["info"] for x in trials}
     require(not ids.intersection(item[0] for group in reports[0]["info"] for item in group))
     return stats,reports,paired,automation
 
 
-def audit(reports,native):
+def adp_witness(reference, native, witness):
+    name = "adp-web-access"
+    rows = []
+    for side, row in zip(range(2), reference["cases"][name], strict=True):
+        events = ["validate/com"]
+        if side:
+            events += ["requestWebAccessState", "generateSessionIdToken", "requestPCS"]
+        require(row["server"] == events)
+        rows.append(dict(id=row["id"], source=stamp(name), side=side, server=events,
+                         raw=row["raw"], out=row["out"], lines=8 + side))
+    target = dict(cases={name: rows}, program=SOURCE[OPTIONS],
+                  **{k: native[k] for k in ("revision", "run", "attempt")})
+    require(json.dumps(witness,sort_keys=True)==json.dumps(target,sort_keys=True))
+
+
+def audit(reports,native,witness):
     ids=set()
     import option_contract
     reference,installed=reports
+    adp_witness(reference,native,witness)
     for group,flag in zip(reference["info"],("--help","--version"),strict=True):
         other="--version" if flag=="--help" else "--help"
         for item,side in zip(group,range(3),strict=True):

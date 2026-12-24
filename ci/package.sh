@@ -11,7 +11,7 @@ name=ferrylight-icloud-0.1.0
 out="$PWD/target/preview-$sha"
 mkdir "$out"
 cp "target/package/$name.crate" "$out/"
-cp target/option-reference.json "$out/"
+cp target/adp-witness.json target/option-reference.json "$out/"
 cp target/policy-reference.json "$out/"
 cp target/automation-reference.json "$out/"
 cd "$out"

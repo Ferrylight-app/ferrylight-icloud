@@ -155,11 +155,12 @@ def test(source, sha):
             except ValueError:
                 continue
             raise RuntimeError(f"accepted policy substitution {name} {key}")
+    adp=gate.decode((source/"adp-witness.json").read_bytes())
     def reject_change(row,field,value):
         saved=row[field]
         row[field]=value
         try:
-            option_audit.audit(reports,direct)
+            option_audit.audit(reports,direct,adp)
         except ValueError:
             pass
         else:

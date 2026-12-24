@@ -420,3 +420,21 @@ The upstream password adapter reads from the child pipe into the parser's
 in-memory argument list after process startup. The raw dash trial does not
 use this adapter. Neither the OS command line nor the report contains the
 credential. See [migration commands](direct.md#migrating-an-icloudpd-job).
+
+### Process death and independent ADP observation
+
+Linux preview requires policy-stops.json. The temporary test hook stops the
+disposable child after each successful no-replace hold or restore rename,
+before directory sync. The two- and three-component matrices cover 24 process
+deaths and six conflicts. They check exact file identities, link counts,
+bytes, retries, rollback and the absence of cloud mutations. This assumes a
+running kernel and retained profile. Power loss, disk failure and concurrent
+writers remain outside this check. No extra cleanup parity is awarded.
+
+The reference step reads both ADP stdout streams in memory before auth_log.
+A byte-oriented observer independently checks timestamps, the single session
+path, final LF and requestPCS. adp-witness.json carries only digests, counts,
+synthetic identifiers and operation names. The workflow pins its digest before
+packaging and checks it alongside the preview digest in both consumers.
+Trust still rests on the producing runner and workflow. An old report cannot
+prove its original raw stdout retroactively.

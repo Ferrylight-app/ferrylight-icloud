@@ -189,6 +189,7 @@ def auth_log(out,root):
 
 def collect(output,selected):
     result={}
+    observations=[]
     with tempfile.TemporaryDirectory() as work,ThreadingHTTPServer(("127.0.0.1",0),Peer) as peer:
         threading.Thread(target=peer.serve_forever,daemon=True).start()
         ca,key=[Path(work)/name for name in ("cert","key")]
@@ -216,14 +217,21 @@ def collect(output,selected):
                         received.clear()
                         cmd=[sys.executable,"-B",Path(__file__).with_name("option_peer.py").resolve(),str(peer.server_port),port,*argv]
                         parts=Parts(root)
+                        ident=secrets.token_hex(16)
                         with subprocess.Popen(cmd,cwd=root,env=environment(env,root,name),stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE) as p:
                             stdin=secret.encode()+b"\n" if "--smtp-password" in argv else b"123456\n" if name.startswith("mfa-") else b""
-                            out,err,watch=communicate(p,stdin,name=="watch-with-interval" and side)
+                            if name=="adp-web-access":
+                                from adp_observer import observe
+                                out,err=p.communicate(stdin,timeout=35)
+                                observations.append(observe(out,root,ident,side,peer.calls))
+                                watch=None
+                            else:
+                                out,err,watch=communicate(p,stdin,name=="watch-with-interval" and side)
                         assert secret.encode() not in out+err
                         if os.getenv("DEBUG_OPTION"):
                             print(name,side,p.returncode,peer.calls[:10],received,len(files(root)),flush=True)
                         parsed=auth_log(out,root) if name in ("adp-web-access","webui-api","webui-host") else None
-                        result[name].append(dict(raw=digest(out),id=secrets.token_hex(16),argv=args(name,side),source=stamp(name),watch=watch,status=p.returncode,parts=parts.close(),out=parsed or digest(out),
+                        result[name].append(dict(raw=digest(out),id=ident,argv=args(name,side),source=stamp(name),watch=watch,status=p.returncode,parts=parts.close(),out=parsed or digest(out),
                                                  err=digest(err),files=files(root),server=peer.calls,mail=received.copy(),peak=peer.counter.peak,
                                                  profile=[(root/d/"alice").exists() for d in (".pyicloud","private")]))
                         if parsed:
@@ -239,6 +247,9 @@ def collect(output,selected):
     if set(selected)==set(FLAGS):
         report["info"]=information()
         report["tty"]=tty
+    if observations:
+        witness=bound({"adp-web-access":observations},os.environ["OPTION_SOURCE"])
+        Path(output).with_name("adp-witness.json").write_text(json.dumps(witness))
     Path(output).write_text(json.dumps(report))
 
 

@@ -28,6 +28,33 @@ def timed_sample(row):
 
 
 class Evidence(unittest.TestCase):
+    def test_before_adp_normalization(self):
+        from adp_observer import observe
+        from option_reference import auth_log
+        clock = b"2025-01-02 12:34:56 "
+        root = Path("/synthetic")
+        lines = [b"line"] * 8
+        lines[2] = b"DEBUG    Using session file /synthetic/.pyicloud/alice.session"
+        raw = b"".join(clock + line + b"\n" for line in lines)
+        events = ["validate/com"]
+        def read(data):
+            return observe(data, root, "a"*32, 0, events)
+        sample = read(raw)
+        self.assertEqual(sample["raw"], gate.digest(raw))
+        self.assertEqual(sample["out"], auth_log(raw, root))
+        self.assertNotIn(str(root), str(sample))
+        changed = read(raw.replace(b"12:34", b"12:35"))
+        self.assertNotEqual(sample["raw"], changed["raw"])
+        self.assertEqual(sample["out"], changed["out"])
+        self.assertNotEqual(sample["out"], read(raw.replace(b"line", b"edit"))["out"])
+        for bad in (raw[:-1], raw.replace(b"\n", b"\r\n"), raw.replace(b"12:34", b"26:34"),
+                    raw.replace(b"synthetic", b"other"), raw.replace(b"line", b"<root>")):
+            with self.assertRaises((ValueError, AssertionError)):
+                read(bad)
+        events.append("requestPCS")
+        with self.assertRaises(AssertionError):
+            read(raw)
+
     def test_private_mobile_observations(self):
         import mobile_compare as m
         name="summary"

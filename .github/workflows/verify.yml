@@ -15,6 +15,7 @@ jobs:
   preview:
     outputs:
       digest: ${{ steps.seal.outputs.digest }}
+      adp: ${{ steps.reference.outputs.adp }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -41,7 +42,10 @@ jobs:
       - name: Bounded coverage-guided and CLI campaigns
         run: bash ci/fuzz.sh | tee target/fuzz.log
       - name: Reference comparisons
-        run: python3 -B ci/capture.py reference | tee target/reference.log
+        id: reference
+        run: |
+          python3 -B ci/capture.py reference | tee target/reference.log
+          printf 'adp=%s\n' "$(sha256sum target/adp-witness.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - name: Offline installation and smoke tests
         run: |
           python3 -m venv "$RUNNER_TEMP/client"
@@ -54,6 +58,11 @@ jobs:
           python3 -B ci/test_archive.py "$out" "$EXPECTED_SHA"
           cp target/{rust,reference,package,fuzz}.log target/comparisons.jsonl "$out/"
           python3 -B ci/gate.py record preview "$out"
+      - name: Check crash evidence and coordinated ADP substitutions
+        env:
+          ADP: ${{ steps.reference.outputs.adp }}
+          ANCHOR: ${{ steps.seal.outputs.digest }}
+        run: python3 -B ci/test_witness.py "target/preview-$EXPECTED_SHA" "$ANCHOR" "$ADP"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: preview-${{ env.EXPECTED_SHA }}-${{ github.run_attempt }}

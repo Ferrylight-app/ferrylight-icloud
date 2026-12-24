@@ -117,6 +117,7 @@ def collect_cases(exe,ca,port,profile,root,start,trace,confidential,server,owner
     binary=exe.with_name("ferrylight-download")
     endpoint=["direct","--local-ca",str(ca),"--port",str(port)]
     results={}
+    stops={}
     witness=server.approvals=Approvals()
     @contextmanager
     def mirror():
@@ -280,10 +281,10 @@ def collect_cases(exe,ca,port,profile,root,start,trace,confidential,server,owner
                                   bytes=sum(map(len,chosen.values())),restoreFlag="--restore")
                     def tree():
                         return {f.name:f.read_bytes() for f in folder.iterdir()}
-                    def attempt(args,status=0,mode="policy-pair"):
-                        start(mode)
+                    def attempt(args,status=0,mode="policy-pair",inject=None):
+                        ident=start(mode)
                         original=tree()
-                        p=subprocess.run(cmd+args,cwd=folder,env=dict(os.environ,PATH="/nonexistent"),
+                        p=subprocess.run(cmd+args,cwd=folder,env=dict(os.environ,PATH="/nonexistent",**(inject or {})),
                                          stdin=subprocess.DEVNULL,capture_output=True,timeout=30)
                         confidential(p.stdout+p.stderr)
                         if p.stderr or p.returncode!=status:
@@ -298,12 +299,15 @@ def collect_cases(exe,ca,port,profile,root,start,trace,confidential,server,owner
                                 raise AssertionError("Mirror approval")
                             raise AssertionError("Mirror selection or operation")
                         assert not lib.writes and lib.trash==({"asset"} if lib.live else set())
+                        if status==247:
+                            assert inject and not p.stdout
+                            return ident,p.returncode,len(lib.writes),None
                         if status or "--dry-run" in args:
                             assert tree()==original
                         reply=json.loads(p.stdout)
                         if not status:
                             assert reply["ok"] and reply["quarantine"]==expected
-                        return reply
+                        return reply if inject is None else (ident,p.returncode,len(lib.writes),reply)
                     if adopt:
                         for mode in ("policy-pair-owner","policy-pair-empty","policy-pair-cut"):
                             attempt(["--dry-run"],1,mode)
@@ -326,6 +330,10 @@ def collect_cases(exe,ca,port,profile,root,start,trace,confidential,server,owner
                     assert sorted(v for k,v in held.items() if k.startswith(".hold-"))==sorted(chosen.values())
                     assert attempt(apply)["stage"]=="quarantined" and tree()==held
                     restore=apply+["--restore"]
+                    assert attempt(restore)["stage"]=="restored-local"
+                    import stop_matrix
+                    stops[name]=stop_matrix.exercise(folder,chosen,attempt,apply,restore,trace)
+                    assert attempt(apply)["stage"]=="quarantined"
                     collision=folder/next(reversed(chosen))
                     collision.write_bytes(b"new")
                     attempt(restore,1)
@@ -375,6 +383,8 @@ def collect_cases(exe,ca,port,profile,root,start,trace,confidential,server,owner
             print("Direct policy",name,len(steps),len(lib.writes),flush=True)
             listing_file.unlink()
     witness.raw.clear()
+    Path(os.environ["FL_INSTALLED_OPTIONS"]).with_name("policy-stops.json").write_text(
+        json.dumps(bound(stops,digest(binary.read_bytes()))))
     Path(os.environ["FL_INSTALLED_OPTIONS"]).with_name("policy-links.json").write_text(
         json.dumps(bound(witness.links,digest(binary.read_bytes()))))
     return bound(results,digest(binary.read_bytes()))

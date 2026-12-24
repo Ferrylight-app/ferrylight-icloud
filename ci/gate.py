@@ -27,7 +27,7 @@ FILES = {
     "jvm-scan": {"jvm.json", "review.sarif", "reconciliation.json"},
     "cross": {"runtime.json","ffi-cost.json","diagnostics.json","rust-trace.json"},
     "security": {"security.json", "review.sarif", "reconciliation.json"},
-    "preview": {"automation-reference.json","automation-installed.json","policy-reference.json","policy-installed.json","policy-links.json","policies.json","option-reference.json","option-installed.json","mobile-installed.json","direct.json","cloud.bin","download.bin","fetch.bin","delivery.json","comparisons.jsonl","fuzz.log", "rust.log", "package.log", "reference.log", "COMMIT", "SHA256SUMS", CRATE+".crate"},
+    "preview": {"policy-stops.json","adp-witness.json","automation-reference.json","automation-installed.json","policy-reference.json","policy-installed.json","policy-links.json","policies.json","option-reference.json","option-installed.json","mobile-installed.json","direct.json","cloud.bin","download.bin","fetch.bin","delivery.json","comparisons.jsonl","fuzz.log", "rust.log", "package.log", "reference.log", "COMMIT", "SHA256SUMS", CRATE+".crate"},
     "performance": {"paired.json", "revisions.txt", "control-trace.json"},
     "platform": {"platform.log","device.json","android-cloud.json"},
 }
@@ -121,7 +121,7 @@ def archive(root, sha):
                 source = "Cargo.toml" if path == "Cargo.toml.orig" else path
                 require(not Path(source).is_absolute() and Path(source).read_bytes() == content)
         expected = {"Cargo.lock", "Cargo.toml", "Cargo.toml.orig", ".cargo_vcs_info.json", "tests/sdk.py"}
-        expected.update({"tests/direct.lock","tests/pattern.mp4","clients/subtle-LICENSE","clients/Ferrylight.kt","clients/options.json","tests/KotlinConsumer.kt"})
+        expected.update({"tests/support/stop.rs","tests/direct.lock","tests/pattern.mp4","clients/subtle-LICENSE","clients/Ferrylight.kt","clients/options.json","tests/KotlinConsumer.kt"})
         expected.update(str(p) for p in Path("clients").glob("*.py"))
         for folder in ("src","examples","tests"):
             expected.update(str(p) for p in Path(folder).rglob("*.rs"))
@@ -217,6 +217,8 @@ def consume(root, job, who, needs):
     require(needs[job]["result"] == "success")
     raw = (root/"report.json").read_bytes()
     report = verify(raw, needs[job]["outputs"]["digest"], who, job)
+    if job == "preview":
+        require(report["files"]["adp-witness.json"] == needs[job]["outputs"]["adp"])
     require(report == evidence(root, job, who))
     return report["cases"]
 
