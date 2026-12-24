@@ -17,6 +17,9 @@ AUTH=("username","password","password-provider","mfa-provider","webui-api","webu
 MAIL=("smtp-host","smtp-port","smtp-username","smtp-password","notification-email")
 
 
+PASSWORD=("omitted","raw-option","shared-secret","literal-dash","wrong-secret")
+
+
 def treatment(name,side):
     args=["--auth-only","--no-progress-bar"]
     if name!="username" or side:
@@ -29,7 +32,7 @@ def treatment(name,side):
                      "--smtp-username","other@example.invalid" if name=="smtp-username" and not side else "user@example.invalid",
                      "--smtp-password","-"]
     if name=="password":
-        return args+["--password-provider","parameter","--cookie-directory","private"]+["--password","-"]*side
+        return args+["--password-provider","parameter","--cookie-directory","private"]+["--password","-"]*bool(side)+["--mfa-provider","console"]*(side>=2)
     if name in ("username","password-provider"):
         return args+["--password-provider","keyring"]+["--password-provider","console"]*(name=="username" or side)
     return (args+["--webui-host",host,"--password-provider","webui"]+
@@ -38,7 +41,7 @@ def treatment(name,side):
 
 def input_digest(name,side):
     args=treatment(name,side)
-    scope=[args,"expired" if name in MAIL else "new","invalid" if name=="smtp-password" and not side else "standard",
+    scope=[args,PASSWORD[side] if name=="password" else None,"expired" if name in MAIL else "new","invalid" if name=="smtp-password" and not side else "standard",
            digest(Path(__file__).read_bytes())]
     return digest(json.dumps(scope).encode())
 
@@ -66,7 +69,7 @@ def collect(report,ca,key,installed=None):
         peers=[primary,alternate,second]
         for name in AUTH+MAIL:
             results[name]=[]
-            for side in range(2):
+            for side in range(len(PASSWORD) if name=="password" else 2):
                 with tempfile.TemporaryDirectory() as work:
                     root=Path(work)
                     (root/"private").mkdir(mode=0o700)
@@ -100,6 +103,23 @@ def collect(report,ca,key,installed=None):
                     mapping=dict(owner=owner,primary=primary[1][3],alternate=alternate[1][3])
                     argv=[mapping.get(v,v) for v in args]
                     data=("\n".join(sample()[int(pinned):])+"\n").encode()
+                    if name=="username" and not side:
+                        data=b""
+                        if not pinned:
+                            for extra in (["--username"],["--username",""],["--watch-with-interval","2"],["--password","-"],
+                                          ["--notification-script","relative"],["--auto-delete"],["--foreign"]):
+                                bad=subprocess.run(base+argv+extra,cwd=root,env=env,input=b"",capture_output=True,timeout=5)
+                                assert bad.returncode==2 and bad.stdout==b"" and bad.stderr and not trace()
+                    if name=="password" and side>=2:
+                        identity,credential,code=sample()
+                        if side==3:
+                            credential="-"
+                        elif side==4:
+                            credential=secret=sample()[1]+"-wrong"
+                        if pinned and side!=3:
+                            env["FL_PIPE_PARAMETER"]="1"
+                        data=("\n".join([identity,credential,code][(2 if pinned and side==3 else int(pinned)):])+"\n").encode()
+                        assert sample()[1] not in argv and secret not in argv
                     if name in MAIL:
                         data=((secret if name!="smtp-password" or side else "wrong")+"\n").encode()
                     elif web:
@@ -112,8 +132,21 @@ def collect(report,ca,key,installed=None):
                         finally:
                             if p.poll() is None: p.kill()
                     assert argv==list(p.args[len(base):])
+                    if name=="username" and not side:
+                        assert not provider.read_bytes() and not any(p.is_file() and p!=provider for p in root.rglob("*"))
                     row.update(source=input_digest(name,side),argv=args,provider=provider.read_text().splitlines(),server=peer.calls.copy() if pinned else trace(),
                                mail=[[i,*event] for i,item in enumerate(peers) for event in item[0]])
+                    if name=="password" and side==2:
+                        if pinned:
+                            peer.calls=[]
+                            env.pop("FL_PIPE_PARAMETER")
+                        else:
+                            start("")
+                        reopen=["--auth-only","--no-progress-bar","--username",owner,"--cookie-directory","private","--password-provider","keyring"]
+                        with subprocess.Popen(base+reopen,cwd=root,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE) as p:
+                            check=observe(p,confidential=None if pinned else confidential)
+                        check.update(server=peer.calls.copy() if pinned else trace(),argv=["owner" if v==owner else v for v in reopen])
+                        row["reopen"]=check
                     row["binding"]=binding(report,name,side,row)
                     results[name].append(row)
                     if os.getenv("DEBUG_OPTION"):

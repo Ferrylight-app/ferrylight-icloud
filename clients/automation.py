@@ -667,7 +667,7 @@ def direct_profiles(args):
     parser.add_argument("--client",required=True)
     parser.add_argument("--local-ca")
     parser.add_argument("--port",type=int)
-    parser.add_argument("-u","--username",action="append",required=True)
+    parser.add_argument("-u","--username",action="append",default=[])
     parser.add_argument("--password-provider",action="append",choices=PROVIDERS)
     parser.add_argument("--password","-p",choices=["-"])
     parser.add_argument("--mfa-no-auto-push",action="store_true")
@@ -702,6 +702,13 @@ def direct_profiles(args):
             (a.local_ca is None)!=(a.port is None) or a.port is not None and
             (not 0<a.port<65536 or not a.local_ca) or
             a.notification_script and not Path(a.notification_script).is_absolute()):
+        parser.error("")
+    if not a.username:
+        allowed={"client","local_ca","port","password_provider","auth_only","no_progress_bar","username","fallback"}
+        defaults=parser.parse_args(["--client",a.client,"--auth-only"])
+        if (a.auth_only and a.password_provider in ("console","keyring") and
+                all(getattr(a,k)==v for k,v in vars(defaults).items() if k not in allowed)):
+            return 0
         parser.error("")
     if a.password_provider=="webui" or a.mfa_provider=="webui":
         if (a.password_provider!="webui" or not a.auth_only or len(a.username)!=1

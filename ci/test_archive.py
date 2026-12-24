@@ -111,6 +111,15 @@ def test(source, sha):
             for field in ("out","projection","used"):
                 reject_policy(observed,field,"a"*64)
     assert len(pairs[1]["cases"]["partial"])==11
+    for name in ("auto-delete","prune-orphans-adopt-existing"):
+        hold,undo=pairs[1]["cases"][name][-2:]
+        reject_policy(undo,"after",hold["after"])
+        reject_policy(hold,"after",pairs[0]["cases"][name][-1]["after"])
+    partial,repeat,_,resume=pairs[1]["cases"]["partial"][-4:]
+    reject_policy(partial,"status",0)
+    reject_policy(partial,"completed",True)
+    reject_policy(repeat,"writes",["asset","asset"])
+    reject_policy(resume,"after",resume["after"][:-1])
     reject_policy(witness,"cases",{})
     for plan in ("preview","replan"):
         rows=pairs[1]["cases"]["partial"]
@@ -169,6 +178,12 @@ def test(source, sha):
             for side,item in enumerate(rows):
                 changes=dict(argv=item["argv"]+["--foreign"],status=True,source="0"*64,
                              server=item["server"][:-1] or ["invented"],ui=[["/wrong",200]],mail=[[0,"auth",False,"extra"]])
+                if "reopen" in item:
+                    check=item["reopen"]
+                    for change in (dict(server=[]),dict(status=False),dict(id=item["id"]),dict(argv=check["argv"][:-1])):
+                        forged=dict(item,reopen=dict(check,**change))
+                        forged["binding"]=option_fresh.binding(report,name,side,forged)
+                        reject_change(rows,side,forged)
                 if report is reports[1]:
                     changes["out"]="a"*64
                 for field,value in changes.items():

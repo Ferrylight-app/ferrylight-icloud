@@ -362,8 +362,8 @@ The generated function alone cannot attest an Android manifest.
 
 ### Fresh option trials
 
-Each side runs two additional processes for each of six login switches and
-five mail switches. Login starts with empty, distinct profiles. Mail uses
+Each side runs two additional trials per login and mail switch. Password
+also has three separate credential trials and one new-process restore. Login starts with empty, distinct profiles. Mail uses
 an expired session and three disposable TLS listeners, varying only the host
 or only the port. The receiver checks the envelope, headers, TLS and AUTH.
 A denied username or password must yield no DATA. An accepted notice still
@@ -391,3 +391,22 @@ confirmation stable. This can retain an extra partial day compared with
 elapsed-day filtering. A confirmed local hold remains recoverable. Unowned
 JPEG and XMP files remain untouched even on adoption. A second-item conflict
 returns partial failure and requires reconciliation and a new plan.
+
+
+### Strict differences and safety checks
+
+The 31 installed pairs and 35 supplemental comparisons measure option
+effects. Byte equality of diagnostics is a separate statistic. A successful
+safety check cannot make a differing comparison pass. The following
+contrasts remain explicit in delivery.
+
+* `--username` Empty defaults do nothing, a selected owner authenticates and the two scoped files match by stem and digest. Gateway publishes .original while upstream uses .JPG.
+* `--password` The same synthetic credential completes MFA and restores in a new process. A literal dash and wrong password both fail before trust. Raw dash selects stdin only in Direct. Missing parameter exits 2 in Direct and 1 upstream.
+* `--auto-delete` Both Live components leave the visible tree after confirmed trash. The other file survives. Direct quarantines and restores both hashes. Upstream unlinks them.
+* `--prune-orphans-adopt-existing` Managed orphan held, remaining member and new file preserved. Direct leaves unmatched JPG and XMP visible. Upstream moves them.
+* `--delete-after-download` Both copies remain intact. One write succeeds before 409. A new plan finishes only the remaining item. Direct exits 1 with one completed operation, upstream exits 0.
+
+The upstream password adapter reads from the child pipe into the parser's
+in-memory argument list after process startup. The raw dash trial does not
+use this adapter. Neither the OS command line nor the report contains the
+credential. See [migration commands](direct.md#migrating-an-icloudpd-job).

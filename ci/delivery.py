@@ -821,7 +821,10 @@ def main(private_mobile=None):
     if not unresolved:
         observed.add(acceptance.OPTIONS)
     print("Diagnostic option comparisons against pinned upstream (33 pairs, no automatic credit)",stats)
-    print("Validated Direct vs upstream diagnostics: eight policies, four controls. Auto-delete quarantines, adoption skips unowned files, partial failures differ. No gateway credit.")
+    print("Verified no-owner defaults and scoped owner downloads. Password via private input: login, restore, literal dash and wrong input.")
+    print("Verified Direct vs upstream: eight policies and eight controls. No gateway credit.")
+    print("Live components leave the visible tree. Direct restores both. Matched orphan held, unowned JPEG and XMP retained by Direct.")
+    print("409 after one of two writes: both retain local copies, Direct reports failure, blocks replay and resumes only the outstanding row.")
     import automation_audit
     # Extra declarations never supply automation credit. Consume the anchored
     # observations from the two collectors, including the second watch pass.

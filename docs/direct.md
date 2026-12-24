@@ -514,3 +514,68 @@ credentials. The CLI never treats a supplied password as permission to fall
 back to anonymous delivery. Supply synthetic passwords on stdin using the
 dash marker. The pinned upstream interprets that marker literally for account
 login. Do not pass real passwords on the command line.
+
+### Migrating an icloudpd job
+
+An empty gateway command still prints help. With just directory defaults
+and no owner, the launcher exits 0 with empty streams and performs no work.
+The same applies to Direct auth-only defaults with keyring or console and
+no profile. Check the owner in your scheduler before launching. A missing
+operand after `-u` remains an error. For example, compare these first two
+commands with an explicit enrollment and a subsequent restore.
+
+```sh
+ferrylight-download gateway --help
+ferrylight-download gateway --directory out --folder-structure none
+ferrylight-download direct -u home --auth-only --password-provider console --mfa-provider console
+ferrylight-download direct -u home --auth-only --password-provider keyring
+```
+
+For unattended enrollment, have a trusted supervisor supply a private pipe
+on descriptor 3 with account, password and code on separate lines. Create
+the namespace directory once. Do not copy upstream session files or put
+credentials into arguments. Upstream interprets a dash as a literal
+password. Direct interprets it as the pipe selector. To submit a literal
+dash, the second line of the pipe must itself be a dash.
+
+```sh
+mkdir -m 700 private
+ferrylight-download direct --auth-only -u home --cookie-directory private --password-provider parameter --password - --mfa-provider console <&3
+ferrylight-download direct --auth-only -u home --cookie-directory private --password-provider keyring
+```
+
+For a managed private backup with a recorded baseline, these are separate
+Bash steps. Substitute verified IDs, an absolute private directory and
+the local receipt name. Stop after preview and inspect the plan. Use only
+its confirmation for the move and any subsequent local undo.
+
+```bash
+item=(direct -u home -d /private/mirror --asset-id ASSET --master-id MASTER --downloaded-name asset.JPG)
+ferrylight-download "${item[@]}" --auto-delete --dry-run
+ferrylight-download "${item[@]}" --auto-delete --confirm-write "$approval"
+ferrylight-download "${item[@]}" --auto-delete --confirm-write "$approval" --restore
+```
+
+For a shared mirror, preview adoption of a particular matched file, then
+repeat with its own approval in place of `--dry-run` only if intended.
+Later preview a missing managed asset separately. Never reuse the adoption
+approval for that operation. Unmatched files and sidecars stay in place.
+
+```bash
+zone=(--library SharedSync-ID --shared-owner OWNER --prune-orphans)
+ferrylight-download "${item[@]}" "${zone[@]}" --prune-orphans-adopt-existing --dry-run
+ferrylight-download "${item[@]}" "${zone[@]}" --dry-run
+```
+
+For a conditional trash operation, preview each ordered batch explicitly.
+If the second write conflicts, stop, inspect remote state and keep both
+local copies. A result of one completed item does not authorize replaying
+the first. After confirming the second item still needs work, prepare a
+fresh single-row TSV with its filename, size and timestamp, then preview
+only that row. These examples only plan the operations.
+
+```bash
+second=(--asset-id SECOND --master-id MASTER2 --downloaded-name second.JPG)
+ferrylight-download "${item[@]}" "${second[@]}" --delete-after-download --dry-run
+ferrylight-download direct -u home -d /private/mirror "${second[@]}" --delete-list /private/pending.tsv --dry-run
+```

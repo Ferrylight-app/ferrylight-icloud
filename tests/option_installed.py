@@ -66,6 +66,11 @@ def collect(exe,ca,key,port,profile,start,trace,login,confidential,fresh):
                     data=secret.encode()+b"\n"
                 if gateway:
                     base=["gateway","--allow-loopback","--session",str(Path(work)/"session")]
+                    if name=="username" and not side:
+                        for extra in (["-u"],["--delete-after-download"],["--foreign"],["--auto-delete"]):
+                            bad=subprocess.run([binary,*base,*argv,*extra],cwd=root,input=b"",capture_output=True,timeout=5)
+                            expected=(b"argument -u/--username: expected one argument\n",b"") if extra==["-u"] else (b"",b"Invalid arguments\n")
+                            assert bad.returncode==2 and (bad.stdout,bad.stderr)==expected and not network.calls
                     data=network.probes().encode()
                 else:
                     base=["direct","--local-ca",str(ca),"--port",str(port)]

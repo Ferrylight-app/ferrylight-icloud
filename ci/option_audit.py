@@ -157,7 +157,9 @@ def media(name,side,a,b):
     if listing and not side:
         require(a["status"]==2 and not a["server"] and not a["files"])
     elif name=="username" and not side:
-        require(a["status"]==0 and not a["server"] and not a["files"])
+        require(a["status"]==b["status"]==0 and a["profile"]==[False,False])
+        require(b["err"]==digest(b"") and all(row[k]==[] for row in (a,b) for k in ("files","server","parts")))
+        return
     else:
         require(a["status"]==-2 if watching else a["status"]==int(name=="delete-list-max"))
         require(a["server"][:2]==["validate/com","list"] and "CheckIndexingState" in a["server"])
@@ -189,7 +191,7 @@ def media(name,side,a,b):
         require(len(a["files"])==len(b["files"])==2)
     if b["status"]==2:
         require(not b["server"] and b["err"]==digest(b"Invalid arguments\n"))
-        require(listing or name=="prune-orphans-adopt-existing" or name=="username" and not side or
+        require(listing or name=="prune-orphans-adopt-existing" or
                 side and name in ("auto-delete","delete-after-download","keep-icloud-recent-days",
                                    "prune-orphans"))
         require([f for f,_ in b["files"]]==(["out/asset.JPG","out/unmanaged"] if name.startswith("prune") or name=="auto-delete" else []))
@@ -347,14 +349,29 @@ def compare(reports,policies,automation,required):
             require(last["trashed"]==commit["trashed"])
             if name=="auto-delete":
                 visible=[r for r in commit["after"] if r[0]=="visible"]
-                require(visible==last["after"] and right[name][-1]["after"]==commit["before"])
+                held=sorted(r[2] for r in commit["after"] if r[0]=="held")
+                removed=sorted(r[2] for r in last["before"] if r not in last["after"])
+                undo=right[name][-1]
+                require(len(held)==2 and held==removed and visible==last["after"])
+                require(undo["step"]=="undo" and undo["before"]==commit["after"] and undo["after"]==commit["before"])
                 effect(last["after"]==commit["after"],"both components quarantined and recoverable vs unlinked")
             elif name.startswith("prune"):
+                undo=right[name][-1]
+                require(undo["step"]=="undo" and undo["before"]==commit["after"] and undo["after"]==commit["before"])
+                # Compare disposition and content separately. The extra JPEG
+                # has the same bytes as the target, but a different identity.
+                require([r[1:] for r in commit["after"] if r[0]=="held"]==
+                        [r[1:] for r in last["after"] if r[:2]==["held","asset.JPG"]])
+                require(sorted(r[1:] for r in last["after"])==sorted(r[1:] for r in commit["after"]))
                 effect(last["after"]==commit["after"],"unowned JPEG and XMP retained vs moved on adoption")
             else:
                 require(last["after"]==commit["after"] and len(commit["writes"])==2)
                 if name=="delete-after-download":
                     partial=next(x for x in right["partial"] if x["step"]=="partial")
+                    repeat=next(x for x in right["partial"] if x["step"]=="repeat")
+                    require(partial["completed"]==1 and partial["status"]==repeat["status"]==1 and repeat["completed"]==0)
+                    require(partial["writes"]==repeat["writes"]==["asset"])
+                    require(all(x["after"]==partial["before"] for x in [*left["partial"],*right["partial"][-4:]]))
                     require(left["partial"][0]["trashed"]==partial["trashed"]==["passet"])
                     require(left["partial"][-1]["trashed"]==right["partial"][-1]["trashed"]==["passet","psecond"])
                     require(right["partial"][-1]["writes"]==["asset","second"])
@@ -394,7 +411,12 @@ def compare(reports,policies,automation,required):
             x,y=([outcome(r) for r in trials[name]] for trials in (fresh,local))
             effect(x==y and x[0]!=x[1],"fresh profile selection or prompt differs")
         elif name=="username":
-            effect(a[0]["status"]==b[0]["status"],"missing owner rejected (2 vs silent 0)")
+            require(fresh[name][0]["status"]==local[name][0]["status"]==0)
+            require(fresh[name][1]["status"]==local[name][1]["status"]==a[1]["status"]==b[1]["status"]==0)
+            expected=[[f"out/{path}",digest(network.JPEG)] for path in ("asset","second")]
+            for row,ext in ((a[1],".JPG"),(b[1],".original")):
+                require(row["files"]==[[path+ext,value] for path,value in expected])
+            passed.add(name)
         elif name=="watch-with-interval":
             require(upstream["watch-sync"][0]["signal"]==actual["watch-sync"][0]["signal"]==2)
             effect(128-a[1]["status"]==b[1]["status"]==130,"SIGINT differs")
@@ -414,6 +436,10 @@ def compare(reports,policies,automation,required):
             effect(all([r["progress"] for r in rep["tty"]]==[True,False] for rep in reports),"no terminal progress contrast")
         else:
             require(name=="password")
-            effect(fresh[name][1]["status"]==local[name][1]["status"],"literal dash rejected upstream vs secret supplied through pipe")
+            for rows in (fresh[name],local[name]):
+                require(rows[0]["status"]!=0 and not rows[0]["server"])
+                require(rows[2]["status"]==rows[2]["reopen"]["status"]==0)
+                require(rows[3]["status"]==rows[4]["status"]==1)
+            effect(fresh[name][1]["status"]==local[name][1]["status"],"raw dash literal vs stdin marker. Equal credential and literal-dash trials verified separately")
     require(passed.isdisjoint(gaps) and passed|set(gaps)==set(FLAGS)|INFO)
     return passed,gaps

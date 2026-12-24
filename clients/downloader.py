@@ -78,6 +78,29 @@ def validate(args):
     return None
 
 
+def download_defaults(flags):
+    # icloudpd collects common settings before the first owner. Only inert
+    # defaults can finish without a profile, never an action or credential.
+    seen=set()
+    cursor=iter(flags)
+    for token in cursor:
+        flag,sep,value=token.partition("=")
+        if flag=="-d":
+            flag="--directory"
+        if flag in seen:
+            return False
+        seen.add(flag)
+        if token in ("--allow-loopback","--no-progress-bar"):
+            continue
+        if flag not in ("--directory","--folder-structure","--session"):
+            return False
+        if not sep:
+            value=next(cursor,"")
+        if not value or value.startswith("-") or flag=="--folder-structure" and value!="none":
+            return False
+    return "--directory" in seen
+
+
 def main(args):
     if args in (["--help"],["-h"]):
         print("downloader.py BIN_DIRECTORY gateway|cloud|direct|sync|automation|retention|mirror [OPTIONS]")
@@ -136,6 +159,8 @@ def main(args):
         return 2
     cloud=str(root/"ferrylight-cloud")
     if mode=="gateway":
+        if download_defaults(flags):
+            return 0
         cmd=[str(root/"ferrylight-fetch")]
         if "--use-os-locale" in flags:
             import locale

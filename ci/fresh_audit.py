@@ -2,7 +2,7 @@
 import json
 import re
 from delivery import require
-from option_fresh import AUTH,MAIL,binding,input_digest,treatment
+from option_fresh import AUTH,MAIL,PASSWORD,binding,input_digest,treatment
 from option_matrix import digest
 
 
@@ -30,9 +30,22 @@ def verify(report,reference,ids):
     results=report["fresh"]
     require(set(results)==set(AUTH+MAIL))
     for name,rows in results.items():
-        require(len(rows)==2)
+        require(len(rows)==(len(PASSWORD) if name=="password" else 2))
         for side,r in enumerate(rows):
             fields=set("source id status argv binding out err provider ui mail server".split())
+            if name=="password" and side==2:
+                fields.add("reopen")
+                check=r["reopen"]
+                ident=check["id"]
+                require(ident not in ids and re.fullmatch("[a-f0-9]{32}",ident))
+                ids.add(ident)
+                expected=dict(id=ident,status=0,ui=[],err=digest(b""),
+                              argv=["--auth-only","--no-progress-bar","--username","owner","--cookie-directory","private","--password-provider","keyring"],
+                              server=[["POST","validate",200]],out=digest(b'{"index":1,"ok":true}\n'))
+                if reference:
+                    require(re.fullmatch("[a-f0-9]{64}",check["out"]) and check["out"]!=digest(b""))
+                    expected.update(summary=["authenticated"],server=["validate/com"],out=check["out"])
+                require(json.dumps(check,sort_keys=True)==json.dumps(expected,sort_keys=True))
             require(set(r)==(fields|{"summary"} if reference else fields))
             require(r["source"]==input_digest(name,side))
             require(r["binding"]==binding(report,name,side,r))
@@ -62,10 +75,11 @@ def verify(report,reference,ids):
                 else:
                     summary.append("failed")
             elif not side and name in ("username","password"):
-                status=int(name=="password") if reference else 2
-            elif reference and name=="password":
+                status=(1 if reference else 2) if name=="password" else 0
+            elif name=="password" and (side>=3 or reference and side==1):
                 status=1
-                server=["init","complete","invalid-proof"]
+                result["ok"]=False
+                server=["init","complete","invalid-proof"] if reference else [["POST","init",200],["POST","complete",401]]
             elif name=="password-provider" and not side:
                 status=1
                 result["ok"]=False
@@ -78,7 +92,7 @@ def verify(report,reference,ids):
                 server+=["PUT-code","POST-code","trust","accountLogin/com"]
             else:
                 server=[["POST","init",200],["POST","complete",409],["POST","accountLogin",200]]
-                if name!="password": server.append(["PUT","securitycode",200])
+                if name!="password" or side==2: server.append(["PUT","securitycode",200])
                 server+=[["POST","securitycode",200],["GET","trust",200],["POST","accountLogin",200]]
             require(status==r["status"] and provider==r["provider"])
             for key,expected in (("ui",ui),("mail",mail),("server",server)):
@@ -88,5 +102,5 @@ def verify(report,reference,ids):
                 require((r["out"]==digest(b""))==(name=="username" and not side))
                 require((r["err"]!=digest(b""))==(name in MAIL or name in ("username","password-provider") and bool(side)))
             else:
-                body=b"" if status==2 else (json.dumps(result,separators=(",",":"))+"\n").encode()
+                body=b"" if status==2 or name=="username" and not side else (json.dumps(result,separators=(",",":"))+"\n").encode()
                 require(r["out"]==digest(body) and r["err"]==digest(b"Invalid direct options\n" if status==2 else b""))
