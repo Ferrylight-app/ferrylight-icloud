@@ -681,7 +681,7 @@ impl Library<'_, '_> {
         self.session.result["ranges"] = results;
         Ok(())
     }
-    pub(super) fn probe(&mut self) -> Result<()> {
+    pub(super) fn probe(&mut self) -> Result<V> {
         self.walk("ALL", true)?;
         let mut ids = self.session.result["items"].take();
         if self.session.trace.is_none() {
@@ -773,7 +773,7 @@ impl Library<'_, '_> {
         self.session.stage("contract");
         self.session.result["snapshot"] = json!(assets.len());
         self.session.result["thumbnail"] = json!({"bytes":size,"sha256":hash(&*bytes)});
-        Ok(())
+        Ok(ids)
     }
     pub(super) fn face(
         &mut self,

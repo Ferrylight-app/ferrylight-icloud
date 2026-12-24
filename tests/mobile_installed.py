@@ -160,6 +160,8 @@ def probe(exe, ca, port, user, password, start, observe, confidential):
                     assert result["fieldTypes"]["records.CPLMaster"]==1
                 if name=="storage":
                     assert result["verifiedEndpoints"]==2 and result["used"]==42 and result["familyBytes"]==[42]
+                    assert result["total"]==1000000 and result["free"]==999958 and result["categoryBytes"]==[42]
+                    assert all(result[k] is False for k in ("full","almostFull","overQuota"))
                 elif name=="albums":
                     assert state==dict(missing=1) and result["outsideIndexSample"]=="missing"
                     assert result["albums"]=={"album":["first","missing"]}
@@ -172,7 +174,15 @@ def probe(exe, ca, port, user, password, start, observe, confidential):
                     assert result["people"]=={"person":["crop"]}
                     assert result["fieldTypes"]["CPLFaceCrop.personRef.object"]==1
                 elif name=="summary":
-                    assert result["snapshot"]==3 and result["indexSummary"]["duplicateIds"]==2 and result["thumbnail"]["sha256"]==sha(picture())
+                    assert result["snapshot"]==3 and result["thumbnail"]==dict(bytes=len(picture()),sha256=sha(picture()))
+                    assert result["indexSummary"]==dict(pages=3,requests=6,duplicateIds=2,images=3,videos=0,live=0,heic=0,missingFingerprint=3)
+                    assert result["albumCount"]==1 and result["albumSummary"]==dict(folders=0,members=2,indexed=1)
+                    assert result["changes"]=={} and result["reset"] is False
+                elif name=="write-metadata":
+                    assert result["stage"]=="duplicate-verified" and result["hasLocation"] is True
+                    assert result["duplicate"] is True and result["bytes"]==len(payload)
+                elif name=="terminal":
+                    assert result["authenticated"] is True and result["stage"]=="login"
                 elif name in ("shape","transport","cut"):
                     assert result["exitCode"]==p.returncode and result["step"]=="index"
                     assert result["status"]==("contract_broken" if name=="shape" else "network")

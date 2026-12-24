@@ -339,7 +339,7 @@ impl Direct<'_> {
                         .iter()
                         .any(|z| z["name"] == zone.as_str() && z["database"] == "private"),
                 )?;
-                lib.probe()?;
+                let snapshot = lib.probe()?;
                 lib.seeks()?;
                 // This diagnostic must never consume the application's change token.
                 lib.key = hash(format!("live-check/{}", lib.key));
@@ -348,12 +348,33 @@ impl Direct<'_> {
                         json!(lib.first_cursor.take().ok_or(Failure)?);
                 }
                 lib.pages(true)?;
-                let album_count = lib.session.result["collections"]
+                // Count links per album, even when multiple queries returned the same asset.
+                let visible = array(&snapshot)?
+                    .iter()
+                    .map(text)
+                    .collect::<Result<HashSet<_>>>()?;
+                let collections = lib.session.result["collections"]
                     .as_object()
-                    .ok_or(Failure)?
+                    .ok_or(Failure)?;
+                let album_count = collections
                     .values()
                     .filter(|z| z["folder"] == false)
                     .count();
+                let folders = collections.values().filter(|z| z["folder"] == true).count();
+                let mut links = 0usize;
+                let mut indexed = 0usize;
+                for members in lib.session.result["albums"]
+                    .as_object()
+                    .ok_or(Failure)?
+                    .values()
+                {
+                    for item in array(members)? {
+                        links += 1;
+                        indexed += usize::from(visible.contains(text(item)?));
+                    }
+                }
+                lib.session.result["albumSummary"] =
+                    json!({"folders":folders,"members":links,"indexed":indexed});
                 let result = lib.session.result.as_object_mut().ok_or(Failure)?;
                 for key in ["albums", "collections", "persons", "people", "memories"] {
                     result.remove(key);
@@ -363,7 +384,7 @@ impl Direct<'_> {
                 lib.session.stage("live-check");
                 Ok(())
             }
-            ("contract", []) => lib.probe(),
+            ("contract", []) => lib.probe().map(drop),
             ("contract" | "upload", items)
                 if items.len() > 3 && items.len() <= 192 && items.len().is_multiple_of(3) =>
             {

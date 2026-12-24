@@ -1398,9 +1398,9 @@ with tempfile.TemporaryDirectory() as tmp:
     run("mobile-offset",["live-check"],1,"seek",behavior="probe-offset")
     for phase in ("live","live-repeat"):
         live=run("mobile-"+phase,["live-check"],0,"live-check",behavior="probe-"+phase)
-        assert set(live)==common|{"indexSummary","ranges","libraries","snapshot","albumCount","changes","reset","thumbnail"}
+        assert set(live)==common|{"indexSummary","ranges","libraries","snapshot","albumSummary","albumCount","changes","reset","thumbnail"}
         expected=dict(libraries=libraries,snapshot=5,indexSummary=dict(pages=2,requests=5,duplicateIds=0,images=4,videos=1,live=1,heic=1,missingFingerprint=2),
-            ranges={k:dict(offset=1024,bytes=len(b[1024:2048]),sha256=sha(b[1024:2048])) for k,(_,_,b) in samples.items()},albumCount=1,changes={removed:None} if phase=="live" else {},
+            ranges={k:dict(offset=1024,bytes=len(b[1024:2048]),sha256=sha(b[1024:2048])) for k,(_,_,b) in samples.items()},albumCount=1,albumSummary=dict(folders=1,members=2,indexed=2),changes={removed:None} if phase=="live" else {},
             reset=False,thumbnail=dict(bytes=len(photo),sha256=sha(photo)))
         witness("mobile-"+phase,expected,{k:live[k] for k in expected})
     report=run("mobile-contract",probe,0,"contract",behavior="probe-ok")
