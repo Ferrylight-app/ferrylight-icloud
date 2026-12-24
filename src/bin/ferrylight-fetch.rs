@@ -598,19 +598,29 @@ fn run(users: Vec<Options>) -> Result<(), Error> {
     // Keep an independent cursor per configured profile. Only completed
     // passes can become the base of another pass.
     let mut previous: Vec<Option<(Vec<u8>, Catalog)>> = users.iter().map(|_| None).collect();
+    // A denied profile requires a new invocation. Keep healthy owners running,
+    // without reusing credentials or retrying the denied owner on every tick.
+    let mut denied = vec![false; users.len()];
     let mut cycles = 0;
     loop {
         if STOP.load(Ordering::Acquire) {
             return Err(Error::Cancelled);
         }
         let mut failure = None;
-        for (user, cache) in users.iter().zip(&mut previous) {
+        for ((user, cache), suspended) in users.iter().zip(&mut previous).zip(&mut denied) {
+            if *suspended {
+                continue;
+            }
             if STOP.load(Ordering::Acquire) {
                 return Err(Error::Cancelled);
             }
             match pass(user, &probes, cache) {
                 Ok(()) => (),
                 Err(Error::Cancelled) => return Err(Error::Cancelled),
+                Err(Error::Denied) if seconds > 0 && users.len() > 1 && !user.has("--logout") => {
+                    *suspended = true;
+                    eprintln!("Denied");
+                }
                 Err(error) => {
                     // A read failure is scoped to one owner. Never continue
                     // a destructive batch or automatically retry a failed cycle.
@@ -623,6 +633,9 @@ fn run(users: Vec<Options>) -> Result<(), Error> {
         }
         if let Some(error) = failure {
             return Err(error);
+        }
+        if denied.iter().all(|v| *v) {
+            return Err(Error::Denied);
         }
         if seconds == 0 {
             return Ok(());

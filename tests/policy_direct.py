@@ -110,11 +110,20 @@ def collect(exe,ca,port,profile,root,start,trace,confidential,server,owner):
             def run(label,argv,status=0,mode="policy-pair",keys=(),options=()):
                 case=start(mode)
                 before=manifest(folder)
+                prior=len(lib.writes)
                 p=subprocess.run(argv,cwd=folder,env=dict(os.environ,PATH="/nonexistent"),capture_output=True,
                                  timeout=45,stdin=subprocess.DEVNULL)
                 confidential(p.stdout+p.stderr)
                 reply=json.loads(p.stdout) if p.stdout else {}
                 stage=reply.get("stage")
+                if len(keys)>1 and status!=2:
+                    completed=reply["completed"]
+                    assert type(completed) is int and completed==len(lib.writes)-prior
+                    assert type(reply["total"]) is int and reply["total"]==len(keys)
+                    expected=dict(ok=status==0,stage=stage,completed=completed,total=len(keys))
+                    if stage=="planned":
+                        expected["confirmation"]=reply["confirmation"]
+                    assert p.stdout==(json.dumps(expected,separators=(",",":"))+"\n").encode()
                 assert not p.stderr and p.returncode==status,(name,label,stage,p.returncode,trace())
                 assert (reply.get("ok") is (status==0)) if status!=2 else not reply
                 after=manifest(folder)

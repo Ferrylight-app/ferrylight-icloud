@@ -515,6 +515,122 @@ def sync_catalog(args):
     return watch(a,jobs,None)
 
 
+def browser_login(command):
+    """One loopback form per native prompt. No credentials in URLs, argv, logs or files."""
+    import pty
+    import select
+    import termios
+    import urllib.parse
+    class Form(BaseHTTPRequestHandler):
+        def log_message(self,*args):
+            pass
+
+        def setup(self):
+            self.request.settimeout(1)
+            super().setup()
+
+        def reply(self,status,body=b""):
+            self.send_response_only(status)
+            self.send_header("Content-Type","text/html; charset=utf-8")
+            self.send_header("Content-Length",str(len(body)))
+            self.send_header("Cache-Control","no-store")
+            self.send_header("Referrer-Policy","no-referrer")
+            self.send_header("Content-Security-Policy","default-src 'none'; form-action 'self'; frame-ancestors 'none'")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            if self.path!="/" or self.headers.get_all("Host")!=[host]:
+                return self.reply(403)
+            fields=('<label>Account <input name="account" autocomplete="off"></label>' if stage=="password" else "")
+            self.reply(200,('<!doctype html><title>Ferrylight</title><form method="post" autocomplete="off" action="/'+stage+'">'
+                '<input type="hidden" name="nonce" value="'+nonce+'">'+fields+
+                '<label>'+stage+' <input type="password" autocomplete="off" name="'+stage+'"></label>'
+                '<button>Continue</button><button name="cancel" value="1">Cancel</button></form>').encode())
+
+        def do_POST(self):
+            size=self.headers.get_all("Content-Length") or []
+            if (self.path!="/"+stage or self.headers.get_all("Host")!=[host]
+                or self.headers.get_all("Origin")!=["http://"+host] or "Transfer-Encoding" in self.headers
+                or self.headers.get_all("Content-Type")!=["application/x-www-form-urlencoded"]
+                or len(size)!=1 or not re.fullmatch("[1-9][0-9]{0,3}",size[0])):
+                return self.reply(403)
+            try:
+                raw=self.rfile.read(int(size[0]))
+                fields=urllib.parse.parse_qs(raw.decode("ascii"),keep_blank_values=True,strict_parsing=True,
+                                             errors="strict",max_num_fields=4)
+            except ValueError:
+                return self.reply(400)
+            if (time.monotonic()>=end or len(raw)!=int(size[0]) or len(fields.get("nonce",[]))!=1 or
+                not secrets.compare_digest(fields["nonce"][0].encode(),nonce.encode())):
+                return self.reply(403)
+            if fields.get("cancel")==["1"]:
+                self.server.values=[]
+                return self.reply(200,b"Cancelled")
+            keys=["account","password"] if stage=="password" else ["code"]
+            if set(fields)!={"nonce",*keys} or any(len(fields[k])!=1 for k in keys):
+                return self.reply(400)
+            values=[fields[k][0] for k in keys]
+            if (any(not v.isprintable() or not 1<=len(v.encode())<=1024 for v in values)
+                or stage=="code" and not re.fullmatch("[0-9]{6}",values[0])):
+                return self.reply(400)
+            self.server.values=values
+            self.reply(200,b'<a href="/">Continue if another prompt is required</a>')
+
+    with HTTPServer(("127.0.0.1",0),Form) as server:
+        server.handle_error=lambda *_:None
+        host=f"127.0.0.1:{server.server_port}"
+        server.timeout=.25
+        end=time.monotonic()+120
+        master,slave=pty.openpty()
+        try:
+            with subprocess.Popen(command,stdin=slave,stdout=subprocess.PIPE,stderr=subprocess.PIPE,bufsize=0) as child:
+                try:
+                    for stage in ("password","code"):
+                        prompts=[b"Apple ID: ",b"Password: "] if stage=="password" else [b"Verification code: "]
+                        for index,prompt in enumerate(prompts):
+                            line=b""
+                            while len(line)<len(prompt):
+                                if not select.select([child.stderr],[],[],max(0,end-time.monotonic()))[0]:
+                                    return 130
+                                part=child.stderr.read(len(prompt)-len(line))
+                                if not part:
+                                    break
+                                line=(line+part).lstrip(b"\n")
+                            if not line:
+                                break
+                            if line!=prompt or termios.tcgetattr(slave)[3]&termios.ECHO:
+                                return 1
+                            if not index:
+                                server.values=None
+                                nonce=secrets.token_urlsafe(32)
+                                if stage=="password":
+                                    print("http://"+host,flush=True)
+                                while server.values is None and time.monotonic()<end and child.poll() is None:
+                                    server.handle_request()
+                                if not server.values:
+                                    return 130
+                            value=server.values[index].encode()+b"\n"
+                            if os.write(master,value)!=len(value):
+                                return 1
+                            server.values[index]=""
+                        else:
+                            continue
+                        break
+                    out,err=child.communicate(timeout=max(.1,end-time.monotonic()))
+                    result=json.loads(out,object_pairs_hook=unique)
+                    ok=child.returncode==0 and result["stage"]=="login" and result["ok"] and result["authenticated"]
+                    print(json.dumps(dict(index=1,ok=bool(ok)),separators=(",",":")),flush=True)
+                    return int(not ok)
+                finally:
+                    if child.poll() is None:
+                        child.kill()
+                        child.wait()
+        finally:
+            os.close(slave)
+            os.close(master)
+
+
 def direct_profiles(args):
     """Restore a protected profile, or explicitly reauthenticate its bound owner."""
     class DirectArgs(argparse.ArgumentParser):
@@ -527,12 +643,12 @@ def direct_profiles(args):
     parser.add_argument("--local-ca")
     parser.add_argument("--port",type=int)
     parser.add_argument("-u","--username",action="append",required=True)
-    parser.add_argument("--password-provider",choices=["keyring","console","parameter"])
+    parser.add_argument("--password-provider",action="append",choices=PROVIDERS)
     parser.add_argument("--password","-p",choices=["-"])
     parser.add_argument("--mfa-no-auto-push",action="store_true")
     parser.add_argument("--cookie-directory",type=Path)
     parser.add_argument("--adp-web-access",action="store_true")
-    parser.add_argument("--mfa-provider",choices=["console"])
+    parser.add_argument("--mfa-provider",choices=["console","webui"])
     parser.add_argument("--smtp-host",choices=["127.0.0.1"])
     parser.add_argument("--smtp-port",type=int)
     parser.add_argument("--smtp-username")
@@ -551,12 +667,26 @@ def direct_profiles(args):
     group.add_argument("--list-libraries",action="store_true")
     group.add_argument("-l","--list-albums",action="store_true")
     a=parser.parse_args(args)
+    a.fallback=a.password_provider==["keyring","console"]
+    if len(a.password_provider or [])>1 and not a.fallback:
+        parser.error("")
+    a.password_provider=a.password_provider[-1] if a.password_provider else None
     if (len(a.username)>8 or len(set(a.username))!=len(a.username) or
             any(not re.fullmatch(r"[a-zA-Z0-9_]{1,48}",u) for u in a.username) or
             a.library!="PrimarySync" or not 0<=a.watch_with_interval<=86400 or
             (a.local_ca is None)!=(a.port is None) or a.port is not None and
             (not 0<a.port<65536 or not a.local_ca) or
             a.notification_script and not Path(a.notification_script).is_absolute()):
+        parser.error("")
+    if a.password_provider=="webui" or a.mfa_provider=="webui":
+        if (a.password_provider!="webui" or a.mfa_provider!="webui" or not a.auth_only or len(a.username)!=1
+            or a.watch_with_interval or a.cookie_directory or a.adp_web_access or a.password or a.mfa_no_auto_push
+            or a.domain=="cn" or a.notification_script or a.notification_email or a.notification_email_from
+            or a.smtp_host or a.smtp_port is not None or a.smtp_username or a.smtp_password or a.smtp_no_tls or a.webui_api):
+            parser.error("")
+        peer=[] if a.port is None else ["--local-ca",a.local_ca,"--port",str(a.port)]
+        return browser_login([a.client,"direct",*peer,a.username[0],"login","--resend"])
+    if a.fallback and (a.cookie_directory or a.domain=="cn" or a.webui_api):
         parser.error("")
     if a.domain=="cn" and (not a.auth_only or a.adp_web_access):
         parser.error("")
@@ -637,6 +767,16 @@ def profile_loop(a,feed,mail_secret):
         peer.append("--cn")
     if (a.cookie_directory or a.domain=="cn") and a.password_provider=="console":
         op=["login"] # the library refuses to overwrite an existing profile
+    if a.fallback:
+        # Never change an existing owner or retry after a network or authentication failure.
+        result=subprocess.run([a.client,"direct",*peer,a.username[0],"restore"],stdin=subprocess.DEVNULL,
+                              capture_output=True,timeout=60)
+        state=json.loads(result.stdout,object_pairs_hook=unique)
+        if state.get("stage")!="vault":
+            ok=result.returncode==0 and state["stage"]=="restore" and state["authenticated"] and state["ok"]
+            print(json.dumps(dict(index=1,ok=bool(ok)),separators=(",",":")))
+            return int(not ok)
+        op=["login"] # the native library also refuses an unreadable or existing profile
     if a.adp_web_access:
         op=["web-access"]
     elif a.mfa_provider=="console" and not a.mfa_no_auto_push:

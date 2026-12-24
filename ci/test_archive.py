@@ -27,6 +27,39 @@ def test(source, sha):
     import option_audit
     reports=[gate.decode((source/("option-"+side+".json")).read_bytes()) for side in ("reference","installed")]
     option_audit.check(source,direct,gate.decode)
+    import automation_audit as auto
+    runs=auto.check(source,direct,gate.decode)
+    def reject_run(item,key,wrong):
+        old=item[key]
+        item[key]=wrong
+        try:
+            auto.audit(runs,direct)
+        except (ValueError,TypeError,KeyError,IndexError):
+            return
+        finally:
+            item[key]=old
+        raise RuntimeError("accepted automation substitution "+str(key))
+    for side,run in enumerate(runs):
+        for key in ("program","revision","attempt","run"):
+            reject_run(run,key,"other")
+        for name,rows in run["cases"].items():
+            reject_run(run["cases"],name,rows[:-1])
+            for i,row in enumerate(rows):
+                swaps=dict(argv=row["argv"]+["--extra"],source="0"*64,status=bool(row["status"]),
+                           server=row["server"]+["extra"],id=rows[i-1]["id"])
+                if side:
+                    swaps.update(out="a"*64,err="b"*64)
+                if name in auto.SYNC:
+                    swaps.update(after=[],before=["extra"],signal=True)
+                else:
+                    swaps["ui"]=[["/code",True]]
+                for key in ("delay","intervals","mail"):
+                    if row.get(key):
+                        swaps[key]=[True]
+                for key,value in swaps.items():
+                    changed=dict(row,**{key:value})
+                    changed["seal"]=auto.seal(run["revision"],run["program"],i,changed)
+                    reject_run(rows,i,changed)
     import policy_audit
     pairs=[gate.decode((source/("policy-"+side+".json")).read_bytes()) for side in ("reference","installed")]
     def reject_policy(item,key,value):
@@ -53,6 +86,16 @@ def test(source, sha):
                     reject_policy(rows[-1],key,val)
             else:
                 reject_policy(rows[-1],"argv",rows[-1]["argv"]+["--extra"])
+    for item in pairs[1]["cases"]["partial"]:
+        if item["completed"] is not None:
+            for bad in (bool(item["completed"]),float(item["completed"]),str(item["completed"]),-1,3):
+                reject_policy(item,"completed",bad)
+            if item["stage"]!="planned":
+                reject_policy(item,"out","a"*64)
+            if item["step"]=="partial":
+                fake=dict(item,completed=2,writes=["asset","second"],trashed=["passet","psecond"],
+                          out=policy_audit.digest(b'{"ok":false,"stage":"inspect","completed":2,"total":2}\n'))
+                reject_policy(pairs[1]["cases"],"partial",[fake if x is item else x for x in pairs[1]["cases"]["partial"]])
     policy=gate.decode((source/"policies.json").read_bytes())
     for field,spoof in (("revision","other"),("run","other"),("attempt","other"),("program",direct["program"]),
                         ("cases",{k:v for k,v in policy["cases"].items() if k!="adopt"})):

@@ -893,6 +893,26 @@ with tempfile.TemporaryDirectory() as tmp:
     interrupted=[]
     source_name="new.jpg"
     new, received, committed = str(uuid.uuid4()), [], {}
+    if sys.argv[2:]==["--automation"]:
+        from automation_auth import installed,sample
+        from automation_study import sync,report
+        user,password,code=sample()
+        def begin(behavior):
+            global case,mode
+            case,mode=rnd(),behavior
+        def calls():
+            assert not errors
+            return [[method,path.rsplit("/",1)[1],status] for ident,method,host,path,status in events if ident==case]
+        observations=installed(exe,ca,key,server.server_port,root,begin,calls,confidential)
+        server.shutdown()
+        launcher=exe.with_name("ferrylight-download")
+        observations.update(sync(launcher))
+        data=report(observations,sha(launcher.read_bytes()))
+        data["cloud"]=sha(exe.read_bytes())
+        data["fetch"]=sha(exe.with_name("ferrylight-fetch").read_bytes())
+        Path(os.environ["FL_INSTALLED_OPTIONS"]).with_name("automation-installed.json").write_text(
+            json.dumps(data))
+        sys.exit(0)
     if android:
         import time
         case,mode=rnd(),"android"

@@ -464,3 +464,32 @@ basenames from STRING metadata. For --folder-structure '{:%Y/%B}',
 alphabetic and at most 48 bytes. Matrix results and the additional Direct
 policy observations are separate diagnostics. A successful policy exercise
 does not qualify an unsupported gateway invocation.
+
+### Installed automation checks
+
+For a single Direct profile select ordered providers with
+`--auth-only --password-provider keyring --password-provider console --mfa-provider console`.
+A missing entry permits a prompt. A server rejection does not authorize a new login.
+For fresh enrollment use `--auth-only --password-provider webui --mfa-provider webui --webui-host 127.0.0.1`.
+Open the printed, temporary local URL on the same trusted machine. Submit the account and
+password, follow Continue for the verification code, and check the final CLI result.
+The form expires after two minutes. Use only a trusted local browser and host. The form
+uses loopback HTTP and checks Host, Origin and a rotating nonce. The native process reads
+through a terminal with echo off. Reopen with just `--auth-only`. Logout clears local state.
+
+File automation uses the separate gateway transport with its own credentials.
+Use private, non-overlapping directories and a separate session for each owner.
+A single pass continues healthy profiles after a denial, unlike the pinned downloader.
+In multi-owner watch a denied profile stays suspended until restart. A separate run
+for that owner can resume downloads. The paired test checks file hashes, preservation
+of existing inodes and modification times, and request order across restart.
+Direct profile refresh by itself does not sync files. A temporary SMTP DATA refusal
+can trigger one retry while the original authorization failure still exits 1.
+The reference needs another invocation. A permanent or ambiguous refusal cannot be
+retried safely. These observed differences remain separate from compatibility credit.
+
+For cleanup, a 409 stops the batch with an explicit completed count. Recheck the
+remaining items before a fresh plan. Never replay a partially applied batch blindly.
+Absence from an index does not prove deletion. Auto-delete uses reversible quarantine.
+Adoption skips unowned files, including unrelated sidecars and files added later.
+A primary-zone observation cannot establish shared-zone completeness.

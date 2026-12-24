@@ -1,5 +1,6 @@
 """Diagnostic Direct/upstream comparisons, separate from gateway delivery credit."""
 import re
+import json
 from acceptance import OPTIONS, SOURCE
 from delivery import require
 from policy_pairs import CASES, CLEAN, EXTRA, EXISTING, MEDIA, MOVIE, digest, flags, source
@@ -103,6 +104,13 @@ def direct(name,rows):
         x=rows[i]
         i+=1
         require((x["step"],x["status"],x["stage"],x["completed"])==(label,code,stage,done))
+        require(type(x["completed"]) is type(done))
+        if done is not None:
+            require(0<=done<=len(keys) and done==len(x["writes"])-len(writes))
+            if stage!="planned":
+                expected=dict(ok=code==0,stage=stage,completed=done,total=len(keys))
+                require(x["out"]==digest((json.dumps(expected,separators=(",",":"))+"\n").encode()))
+        require(all(type(call[2]) is int for call in x["server"]))
         require(x["items"]==list(keys) and x["options"]==list(opts) and x["err"]==digest(b""))
         require((x["out"]==digest(b""))==(code==2))
         require(x["before"]==tree(files,held))

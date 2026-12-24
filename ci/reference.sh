@@ -23,6 +23,7 @@ python -B tests/sidecars.py target/debug/ferrylight-replay
 python -B tests/reference_options.py
 OPTION_SOURCE="$ref" python -B tests/option_reference.py target/option-reference.json
 OPTION_SOURCE="$ref" python -B tests/policy_pairs.py target/policy-reference.json
+OPTION_SOURCE="$ref" python -B tests/automation_study.py target/automation-reference.json
 python -B tests/automation_pairs.py
 python -B tests/mirror.py --reference
 python -B tests/storage_pairs.py target/debug/ferrylight-cloud

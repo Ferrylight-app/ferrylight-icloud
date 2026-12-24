@@ -78,12 +78,19 @@ def sink(cert,key,*,matrix=None):
                     if matrix is not None:
                         assert message["From"]==sender and sender in ("target@example.invalid","source@example.invalid")
                         assert message["To"]==recipient=="target@example.invalid"
-                        if matrix=="pinned":
+                        if matrix in ("pinned","retry"):
                             assert message["Subject"]=="icloud_photos_downloader: Two step authentication has expired"
                             assert "alice's two-step authentication has expired" in message.get_payload()
                         else:
                             assert message["Subject"]=="Ferrylight session expired"
                             assert message.get_payload().strip()=="Profile 1 requires sign-in."
+                        if matrix=="retry":
+                            times.append(time.monotonic_ns())
+                            if reject:
+                                status=reject.pop(0)
+                                observed.append(["refused",secure,authenticated,status])
+                                self.wfile.write(f"{status} denied\r\n".encode())
+                                continue
                         observed.append(["received",secure,authenticated,sender=="source@example.invalid"])
                         self.wfile.write(b"250 ok\r\n")
                         continue

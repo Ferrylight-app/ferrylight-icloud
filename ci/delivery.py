@@ -815,6 +815,7 @@ if __name__=="__main__":
     stats=option_audit.check(root,direct_report,gate.decode)
     print("Diagnostic option comparisons against pinned upstream (33 pairs, no automatic credit)",stats)
     print("Validated Direct vs upstream diagnostics: eight policies, four controls. Auto-delete quarantines, adoption skips unowned files, partial failures differ. No gateway credit.")
+    print("Validated multi-sync, multi-watch, providers, web-login, watch-sync, notification-retry diagnostics. Single-run continuation, signals, login UI and SMTP retries differ.")
     print("Validated deterministic installed candidate",len(native),"cases. Reference comparisons are separate.")
     for name,pair in reports.get(acceptance.MOBILE,{}).items():
         require(pair["actual"][0]["id"]==native[name]["id"] and pair["input"]==native[name]["input"])

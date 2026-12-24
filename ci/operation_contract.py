@@ -4,14 +4,14 @@ import json
 
 # Values are sanitized operands in their actual command positions.
 AUTOMATION = {
-    "multi-sync": ("sync -u a -u b -u c --directory _", 1,
+    "multi-sync": ("gateway -u a --directory a -u b --directory b -u c --directory c", 1,
                    ["a:complete","b:denied","c:complete","b:resumed"],
                    ["a/get","b/403","c/get","b/get"],["a","b","c"],[],[]),
     "providers": ("direct -u a --auth-only --password-provider console --mfa-provider console",0,
                   ["a:authenticated"],["a/challenge","a/trust","a/validate"],[],["missing","prompt","mfa","store","restore"],[]),
-    "web-login": ("direct -u a --auth-only --password-provider console --webui-api",0,
+    "web-login": ("direct -u a --auth-only --password-provider webui --mfa-provider webui --webui-host 127.0.0.1",0,
                   ["a:authenticated"],["csrf/403","approve/200","a/challenge","a/trust","a/validate"],[],["prompt","mfa","restore","logout"],[]),
-    "watch-sync": ("sync -u a --directory _ --watch-with-interval 1",130,
+    "watch-sync": ("gateway -u a --directory a --watch-with-interval 1",130,
                    ["a:downloaded","a:interrupted","a:unchanged"],["a/get","a/delta","a/reopen"],["a"],[],[]),
     "notification-retry": ("direct -u a --auth-only --smtp-host _ --smtp-port _ --notification-email _",1,
                            ["a:expired","a:notified"],["a/401"],[],[],["a/tls/451","a/tls/250"]),

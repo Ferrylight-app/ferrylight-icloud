@@ -1,0 +1,263 @@
+"""One disposable account per test process. No live accounts or external services."""
+import base64
+import hashlib
+import http.client
+from http.server import ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import select
+import subprocess
+import tempfile
+import threading
+import time
+from urllib.parse import urlencode
+
+from automation_study import cli,isolated
+from option_matrix import digest
+from local_notices import sink
+from option_reference import Peer
+
+
+def sample():
+    # Fixed public fixture only. TLS keys, protected profiles and session ids are per run.
+    return ("alice@example.invalid","sample-only!A93","123456")
+
+
+def observe(p,ui=(),data=b"",confidential=None):
+    try:
+        out,err=p.communicate(data,timeout=25)
+    finally:
+        if p.poll() is None:
+            p.kill()
+            p.wait()
+    if confidential: confidential(out+err)
+    assert all(v.encode() not in out+err for v in sample()[1:])
+    if os.getenv("DEBUG_OPTION"):
+        print("observer",p.returncode,len(out),len(err),ui,flush=True)
+    return dict(id=secrets.token_hex(16),status=p.returncode,out=digest(out),err=digest(err),ui=list(ui))
+
+
+def browser(p,pinned,cancel=False):
+    events=[]
+    if pinned:
+        # Never submit the sample to an unrelated localhost service.
+        for _ in range(160):
+            assert p.poll() is None
+            try:
+                owned={os.readlink(fd) for fd in Path(f"/proc/{p.pid}/fd").iterdir()}
+                ports=[int(row[1].split(":")[1],16) for item in Path("/proc/net/tcp").read_text().splitlines()[1:]
+                       if (row:=item.split())[3]=="0A" and row[1].startswith("0100007F:") and "socket:["+row[9]+"]" in owned]
+                if len(ports)==1:
+                    port=ports[0]
+                    break
+            except FileNotFoundError:
+                pass
+            time.sleep(.05)
+        else:
+            raise TimeoutError("no loopback form")
+    else:
+        assert select.select([p.stdout],[],[],8)[0]
+        address=p.stdout.readline().decode().strip()
+        match=re.fullmatch(r"http://127[.]0[.]0[.]1:(\d+)",address)
+        port=int(match[1])
+    origin="http://127.0.0.1:"+str(port)
+    def request(path,fields=None):
+        import contextlib
+        with contextlib.closing(http.client.HTTPConnection("127.0.0.1",port,timeout=4)) as c:
+            c.request("GET" if fields is None else "POST",path,None if fields is None else urlencode(fields),
+                      {"Origin":origin,"Content-Type":"application/x-www-form-urlencoded"})
+            r=c.getresponse()
+            body=r.read()
+            if not pinned:
+                assert r.getheader("Cache-Control")=="no-store"
+            assert all(v.encode() not in body for v in sample()[1:])
+            if fields is not None:
+                events.append([path,r.status])
+            return body
+    for field,value in zip(("password","code"),sample()[1:]):
+        for _ in range(200):
+            body=request("/status" if pinned else "/")
+            if b'name="'+field.encode()+b'"' in body:
+                break
+            time.sleep(.05)
+        else:
+            raise TimeoutError(field)
+        fields={field:value}
+        if not pinned:
+            fields["nonce"]=re.search(rb'name="nonce" value="([A-Za-z0-9_-]+)"',body)[1].decode()
+            if field=="password":
+                fields["account"]=sample()[0]
+            request("/"+field,dict(fields,nonce="wrong"))
+            assert events[-1][1]==403
+        if cancel:
+            request("/"+field,dict(fields,cancel="1"))
+            assert events[-1][1]==200
+            return events
+        request("/"+field,fields)
+        assert events[-1][1]==200
+    return events
+
+
+class Login(Peer):
+    def serve(self):
+        from srp import _pysrp as srp
+        who,secret,code=sample()
+        path=self.path.rsplit("/",1)[1]
+        s=self.server
+        if path not in ("init","complete"):
+            return super().serve()
+        data=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        assert data["accountName"]==who
+        s.calls.append(path)
+        if path=="init":
+            srp.rfc5054_enable()
+            srp.no_username_in_x()
+            salt=secrets.token_bytes(16)
+            value=hashlib.pbkdf2_hmac("sha256",hashlib.sha256(secret.encode()).digest(),salt,12000,32)
+            n,g=srp.get_ng(srp.NG_2048,None,None)
+            v=srp.long_to_bytes(pow(g,srp.gen_x(hashlib.sha256,salt,who,value),n))
+            s.verifier=srp.Verifier(who,salt,v,base64.b64decode(data["a"]),srp.SHA256,srp.NG_2048)
+            reply=dict(b=base64.b64encode(s.verifier.get_challenge()[1]).decode(),salt=base64.b64encode(salt).decode(),
+                       iteration=12000,c="local",protocol="s2k")
+        else:
+            assert s.verifier.verify_session(base64.b64decode(data["m1"]))==base64.b64decode(data["m2"])
+            reply={}
+        self.send_response(200 if path=="init" else 409)
+        self.send_header("Content-Type","application/json")
+        self.send_header("scnt","local")
+        self.send_header("X-Apple-ID-Session-Id","local")
+        self.send_header("X-Apple-Session-Token","disposable")
+        self.end_headers()
+        self.wfile.write(json.dumps(reply).encode())
+
+
+    do_GET=do_POST=do_PUT=serve
+
+def reference(names):
+    result={}
+    with ThreadingHTTPServer(("127.0.0.1",0),Login) as s:
+        threading.Thread(target=s.serve_forever,daemon=True).start()
+        for name in names:
+            with tempfile.TemporaryDirectory() as work:
+                root=Path(work)
+                env=isolated(root)
+                s.trust=s.verified=False
+                s.calls=[]
+                web=name=="web-login"
+                s.flag="mfa-provider"
+                base=[*cli(s.server_port),"-u",sample()[0],"--auth-only"]
+                flags=(["--password-provider","webui","--mfa-provider","webui","--webui-host","127.0.0.1"]
+                       if web else ["--password-provider","keyring","--password-provider","console","--mfa-provider","console"])
+                result[name]=[]
+                for i in range(2):
+                    s.calls=[]
+                    with subprocess.Popen(base+(flags if not i else ["--password-provider","keyring"]),cwd=root,env=env,start_new_session=True,
+                                          stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE) as p:
+                        try:
+                            ui=browser(p,True) if web and not i else []
+                            row=observe(p,ui,b"" if web or i else ("\n".join(sample()[1:])+"\n").encode())
+                        finally:
+                            if p.poll() is None: p.kill()
+                    args=p.args[5:]
+                    row.update(server=s.calls.copy(),argv=["owner" if x==sample()[0] else x for x in args])
+                    result[name].append(row)
+                    if os.getenv("DEBUG_OPTION"): print(name,s.calls,flush=True)
+        s.shutdown()
+    return result
+
+
+if __name__=="__main__":
+    import sys
+    reference(sys.argv[1:])
+
+
+def installed(exe,ca,key,port,root,start,trace,confidential):
+    binary=exe.with_name("ferrylight-download")
+    endpoint=["direct","--local-ca",str(ca),"--port",str(port)]
+    result={}
+    for name in ("providers","web-login"):
+        web=name=="web-login"
+        profile=secrets.token_hex(14)
+        base=[binary,*endpoint,"-u",profile,"--auth-only","--no-progress-bar"]
+        flags=(["--password-provider","webui","--mfa-provider","webui","--webui-host","127.0.0.1"]
+               if web else ["--password-provider","keyring","--password-provider","console","--mfa-provider","console"])
+        result[name]=[]
+        def run(label,cmd,data=b"",behavior="",browser_input=False,mail=None):
+            start(behavior)
+            with subprocess.Popen(cmd,cwd=root,env=dict(os.environ,PATH="/nonexistent"),stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE,stderr=subprocess.PIPE) as p:
+                try:
+                    ui=browser(p,False,label=="cancel") if browser_input else []
+                    row=observe(p,ui,data,confidential)
+                finally:
+                    if p.poll() is None: p.kill()
+            mapping={profile:"owner",str(ca):"cert",str(port):"port"}
+            if mail is not None:
+                mapping[cmd[cmd.index("--smtp-port")+1]]="smtp"
+            row.update(step=label,server=trace(),argv=[mapping.get(str(x),str(x)) for x in cmd[1:]])
+            if mail is not None:
+                seen,times=mail
+                row.update(mail=seen.copy(),delay=[(b-a)//1000000 for a,b in zip(times,times[1:])])
+            if os.getenv("DEBUG_OPTION"): print(name,label,row["server"],row.get("mail"),flush=True)
+            result[name].append(row)
+        run("missing",base)
+        data=("\n".join(sample())+"\n").encode()
+        if web:
+            run("cancel",base+flags,browser_input=True)
+            run("empty",base)
+        if not web:
+            run("cancel",base+flags)
+            run("code-error",base+flags,data.replace(b"123456\n",b"123455\n"))
+            run("denied",base+flags,data,"deny")
+            run("empty",base)
+        run("authenticate",base+flags,b"" if web else data,browser_input=web)
+        run("restore",base if web else base+flags)
+        if web:
+            run("logout",[exe,*endpoint,profile,"local-logout"])
+            run("cleared",base)
+        else:
+            name="notification-retry"
+            result[name]=[]
+            with sink(ca,key) as (seen,opts,_,_,reject,times):
+                for label,behavior,status in (("foreign","switch",None),("retry","matrix-mail",451),
+                                              ("permanent","matrix-mail",550),("unknown","matrix-mail",0)):
+                    seen.clear()
+                    times.clear()
+                    if status is not None:
+                        reject.append(status)
+                    run(label,base+opts,behavior=behavior,mail=(seen,times))
+                    assert not reject
+            run("logout",[exe,*endpoint,profile,"local-logout"])
+    return result
+
+
+def mail_reference():
+    result=[]
+    with tempfile.TemporaryDirectory() as work,ThreadingHTTPServer(("127.0.0.1",0),Peer) as server:
+        threading.Thread(target=server.serve_forever,daemon=True).start()
+        root=Path(work)
+        folder=root/".pyicloud"
+        folder.mkdir(mode=0o700)
+        ca,key=root/"cert",root/"key"
+        subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","1","-subj","/CN=localhost",
+                        "-addext","subjectAltName=IP:127.0.0.1","-keyout",key,"-out",ca],check=True,stderr=subprocess.DEVNULL)
+        with sink(ca,key,matrix="retry") as (seen,flags,_,_,reject,times):
+            reject.append(451)
+            for i in range(2):
+                (folder/"alice.session").write_text(json.dumps(dict(session_token="offline",session_id="fake",scnt="state")))
+                server.flag="smtp-port"
+                server.calls=[]
+                server.trust=server.verified=False
+                seen.clear()
+                cmd=[*cli(server.server_port,flags[3]),"-u","alice","--auth-only",*flags]
+                with subprocess.Popen(cmd,cwd=root,env=dict(isolated(root),SSL_CERT_FILE=str(ca)),stdin=subprocess.PIPE,
+                                      stdout=subprocess.PIPE,stderr=subprocess.PIPE) as p:
+                    row=observe(p)
+                row.update(server=server.calls.copy(),mail=seen.copy(),argv=["smtp" if x==flags[3] else x for x in cmd[5:]])
+                if os.getenv("DEBUG_OPTION"): print("mail",server.calls,seen,flush=True)
+                result.append(row)
+        server.shutdown()
+    return result

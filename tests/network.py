@@ -63,6 +63,26 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         token = self.headers.get("Authorization")
         calls.append((self.path, token, self.headers.get("Range")))
+        global blob
+        if mode=="study":
+            from automation_study import OWNERS,picture
+            idx=[secret,second,third].index(token.removeprefix("Bearer "))
+            s=self.server
+            if self.path=="/libraries":
+                s.timing.append(time.monotonic_ns())
+                s.serial+=1
+                if idx==1 and s.denied:
+                    s.sequence.append("bob/403")
+                    return self.send(403)
+                s.sequence.append(OWNERS[idx]+"/validate")
+            blob=picture(idx)
+            if self.path.startswith("/media?"):
+                from urllib.parse import parse_qs
+                item=parse_qs(self.path.split("?")[1])["id"][0]
+                if not self.headers.get("Range")=="bytes=0-0":
+                    s.sequence.append(OWNERS[idx]+"/"+item)
+                if item in ("second","third"):
+                    blob=picture(3 if item=="second" else 4)
         if mode=="middle_denied" and token=="Bearer "+second:
             return self.send(403,second.encode())
         if mode == "timeout":
@@ -94,15 +114,20 @@ class Handler(BaseHTTPRequestHandler):
             more = self.path.endswith("&cursor=second")
             item = dict(id="asset", kind="image", asset={"assetDate": {"value": 500}},
                         master={"resOriginalRes": {"value": dict(size=len(blob), sha256=hashlib.sha256(blob).hexdigest())}})
-            if mode=="matrix": item["asset"]["assetDate"]["value"]=1700000000000
+            if mode in ("study","matrix"): item["asset"]["assetDate"]["value"]=1700000000000
             if mode=="matrix-unicode":
                 item["asset"]["assetDate"]["value"]=1700000000000
                 item["master"]["filenameEnc"]={"type":"STRING","value":"café.JPG"}
             page = dict(zone="PrimarySync", status=200, changes=[] if more else [item])
+            if mode=="study" and not more and not self.server.multi and (self.server.expanded or self.server.serial>=2):
+                new=dict(item,id="second",master={"resOriginalRes":{"value":dict(size=len(blob),sha256=hashlib.sha256(picture(3)).hexdigest())}})
+                page["changes"].append(new)
+                if self.server.expanded==2:
+                    page["changes"].append(dict(item,id="third",master={"resOriginalRes":{"value":dict(size=len(blob),sha256=hashlib.sha256(picture(4)).hexdigest())}}))
             if "&base=" in self.path:
                 base=self.path.split("&base=",1)[1].split("&")[0]
                 assert base.startswith("t") and base[1:].isdigit()
-                page.update(base=base,changes=[])
+                page.update(base=base,changes=[new] if mode=="study" and not more and not self.server.multi and self.server.serial==2 else [])
                 if more:
                     page.update(cursor="second",token="t"+str(int(base[1:])+1))
                 else:

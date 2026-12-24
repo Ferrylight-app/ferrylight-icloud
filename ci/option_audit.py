@@ -11,6 +11,8 @@ def check(root,native,decode):
     policies(decode((root/"policies.json").read_bytes()),native)
     import policy_audit
     policy_audit.audit([decode((root/("policy-"+key+".json")).read_bytes()) for key in ("reference","installed")],native)
+    import automation_audit
+    automation_audit.check(root,native,decode)
     return audit(reports,native)
 
 

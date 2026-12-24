@@ -21,6 +21,29 @@ class Peer(BaseHTTPRequestHandler):
         data=json.loads(body or b"{}") or {}
         op=path.split("/")[-1]
         policy=getattr(self.server,"policy",None)
+        if self.server.flag=="study":
+            from automation_study import OWNERS,picture
+            import time
+            s=self.server
+            if op=="validate":
+                s.index=OWNERS.index(self.headers["Cookie"].removeprefix("study="))
+                s.serial+=1
+                s.timing.append(time.monotonic_ns())
+                s.policy={"asset":picture(s.index)}
+                if not s.multi and (s.serial>=2 or s.expanded):
+                    s.policy["second"]=picture(3)
+                    if s.expanded==2:
+                        s.policy["third"]=picture(4)
+                policy=s.policy
+                if s.index==1 and s.denied:
+                    s.sequence.append("bob/403")
+                    self.send_response(403)
+                    self.send_header("Content-Type","application/json")
+                    self.end_headers()
+                    self.wfile.write(b'{"reason":"denied","errorCode":"403"}')
+                    return
+            if op=="validate" or op in policy:
+                s.sequence.append(OWNERS[s.index]+"/"+op)
         def selection(kind):
             if "HiddenBy" in kind:
                 return []
