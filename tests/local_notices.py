@@ -10,11 +10,12 @@ import time
 
 
 @contextlib.contextmanager
-def sink(cert,key,*,matrix=None):
+def sink(cert,key,*,matrix=None,address="127.0.0.1",port=0,credential=None):
+    assert address in ("127.0.0.1","127.0.0.2")
     observed=[]
     reject=[]
     times=[]
-    secret=secrets.token_hex(18)
+    secret=credential or secrets.token_hex(18)
     login="user@example.invalid"
     tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.minimum_version=ssl.TLSVersion.TLSv1_3
@@ -77,7 +78,7 @@ def sink(cert,key,*,matrix=None):
                     assert sorted(message.keys())==["Date","From","Subject","To"]
                     if matrix is not None:
                         assert message["From"]==sender and sender in ("target@example.invalid","source@example.invalid")
-                        assert message["To"]==recipient=="target@example.invalid"
+                        assert message["To"]==recipient in ("target@example.invalid","alternate@example.invalid")
                         if matrix in ("pinned","retry"):
                             assert message["Subject"]=="icloud_photos_downloader: Two step authentication has expired"
                             assert "alice's two-step authentication has expired" in message.get_payload()
@@ -92,6 +93,7 @@ def sink(cert,key,*,matrix=None):
                                 self.wfile.write(f"{status} denied\r\n".encode())
                                 continue
                         observed.append(["received",secure,authenticated,sender=="source@example.invalid"])
+                        if recipient!="target@example.invalid": observed.append(["alternate"])
                         self.wfile.write(b"250 ok\r\n")
                         continue
                     assert message["From"]==sender=="source@example.invalid"
@@ -111,11 +113,11 @@ def sink(cert,key,*,matrix=None):
                 else:
                     raise ValueError()
 
-    with Server(("127.0.0.1",0),SMTP) as server:
+    with Server((address,port),SMTP) as server:
         worker=threading.Thread(target=server.serve_forever,daemon=True)
         worker.start()
         try:
-            flags=["--smtp-host","127.0.0.1","--smtp-port",str(server.server_address[1]),
+            flags=["--smtp-host",address,"--smtp-port",str(server.server_address[1]),
                    "--notification-email","target@example.invalid","--notification-email-from","source@example.invalid"]
             yield observed,flags,["--smtp-username",login,"--smtp-password","-"],secret,reject,times
         finally:

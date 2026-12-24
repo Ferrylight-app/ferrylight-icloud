@@ -494,3 +494,23 @@ remaining items before a fresh plan. Never replay a partially applied batch blin
 Absence from an index does not prove deletion. Auto-delete uses reversible quarantine.
 Adoption skips unowned files, including unrelated sidecars and files added later.
 A primary-zone observation cannot establish shared-zone completeness.
+
+### Explicit login and notice options
+
+For a fresh Direct profile, use an opaque profile name and enter account data
+only at the prompts. With the web password provider, omitting the MFA provider
+selects console verification. A pipe supplies just the code in this mixed mode.
+Selecting the web MFA provider sends the second prompt to the same browser.
+During enrollment, --webui-api enables read-only GET requests to /api/status
+and /api/activity. No transfer jobs exist during enrollment. The form and API
+stop when enrollment ends. A missing keyring entry with ordered console fallback
+requests a code unless --mfa-no-auto-push is set.
+
+Direct enrollment and the disposable SMTP sink accept the exact IPv4 loopback
+addresses 127.0.0.1 and 127.0.0.2. The profile monitor remains on 127.0.0.1.
+An omitted SMTP endpoint, missing recipient or incomplete authentication pair
+fails before processing any profile. Anonymous delivery requires omitting both
+credentials. The CLI never treats a supplied password as permission to fall
+back to anonymous delivery. Supply synthetic passwords on stdin using the
+dash marker. The pinned upstream interprets that marker literally for account
+login. Do not pass real passwords on the command line.

@@ -4,6 +4,9 @@ import socket
 import sys
 import urllib.parse
 
+mail_host=os.environ.get("FL_MAIL_BIND","127.0.0.1")
+if mail_host not in ("127.0.0.1","127.0.0.2"):
+    raise ValueError("unexpected loopback adapter")
 peer,mail = map(int,sys.argv[1:3])
 del sys.argv[1:3]
 sys.argv[0]="icloudpd"
@@ -14,11 +17,11 @@ def guard(event,values):
         with open("attempt","ab") as trace:
             trace.write(event.encode())
         raise RuntimeError("network in informational invocation")
-    if event=="socket.connect" and values[1] not in (("127.0.0.1",peer),("127.0.0.1",mail)):
+    if event=="socket.connect" and values[1] not in (("127.0.0.1",peer),(mail_host,mail)):
         raise RuntimeError("non-local connect")
-    if event=="socket.bind" and values[1][0]!="127.0.0.1":
+    if event=="socket.bind" and values[1][0] not in ("127.0.0.1","127.0.0.2"):
         raise RuntimeError("non-local bind")
-    if event in ("socket.getaddrinfo","socket.gethostbyname","socket.gethostbyaddr") and values[0]!="127.0.0.1":
+    if event in ("socket.getaddrinfo","socket.gethostbyname","socket.gethostbyaddr") and values[0] not in ("127.0.0.1","127.0.0.2"):
         raise RuntimeError("non-local DNS")
 
 
@@ -44,12 +47,12 @@ connect=smtplib.SMTP._get_socket
 
 
 def relay(self,host,port,timeout):
-    expected_host="127.0.0.1" if "--smtp-host" in sys.argv else "smtp.gmail.com"
+    expected_host=mail_host if "--smtp-host" in sys.argv else "smtp.gmail.com"
     expected_port=mail if "--smtp-port" in sys.argv else 587
     if (host,port)!=(expected_host,expected_port):
         raise RuntimeError("unexpected SMTP")
-    self._host="127.0.0.1"
-    return connect(self,"127.0.0.1",mail,4)
+    self._host=mail_host
+    return connect(self,mail_host,mail,4)
 
 
 smtplib.SMTP._get_socket=relay

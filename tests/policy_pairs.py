@@ -19,11 +19,13 @@ CLEAN=("auto-delete","prune-orphans","prune-orphans-adopt-existing")
 NAMES=(*CLEAN,"delete-after-download","keep-icloud-recent-days","delete-list","delete-list-allow-undated","delete-list-max")
 
 
-CASES=(*NAMES,"partial","limit","undated","adoption-off")
-EXTRA={"adoption-off":"prune-orphans","partial":"delete-after-download","limit":"delete-list-max","undated":"delete-list-allow-undated"}
+AGE=("mixed","unknown-age","zero-days","whole-days")
+CASES=(*NAMES,*AGE,"partial","limit","undated","adoption-off")
+EXTRA={**dict.fromkeys(AGE,"keep-icloud-recent-days"),"adoption-off":"prune-orphans","partial":"delete-after-download","limit":"delete-list-max","undated":"delete-list-allow-undated"}
 
 
 def flags(name):
+    if name in AGE: return ["--keep-icloud-recent-days","0" if name=="zero-days" else "2"]
     if name=="adoption-off": return ["--prune-orphans"]
     if name=="limit":
         return ["--delete-list","list","--delete-list-max","1"]
@@ -44,8 +46,8 @@ def listing(name):
     return "".join(f"{k}.JPG\t{len(raw)}{date}\n" for k,raw in MEDIA.items())
 
 
-def source(name):
-    values=[digest(MOVIE),name,flags(name),DATE,listing(name),[(k,digest(b)) for k,b in MEDIA.items()],digest(Path(__file__).read_bytes())]
+def source(name,dates=None):
+    values=[dates,digest(MOVIE),name,flags(name),DATE,listing(name),[(k,digest(b)) for k,b in MEDIA.items()],digest(Path(__file__).read_bytes())]
     return digest(json.dumps(values).encode())
 
 
@@ -97,6 +99,13 @@ def reference(output,selected=CASES):
                     argv+=["-d","out","--folder-structure","none"]
                 argv+=flags(name)
                 peer.flag=name
+                peer.dates=None
+                if name in AGE:
+                    import time
+                    now=int(time.time())
+                    peer.dates=dict(clock=now,asset=now-3*86400,second=now-86400)
+                    if name=="unknown-age": peer.dates["second"]=None
+                    if name=="whole-days": peer.dates["asset"]=(now//86400-2)*86400-1
                 peer.removed=set()
                 steps=[]
                 for step in range(5 if name=="auto-delete" else 3 if existing or name=="partial" else 3 if shared else 1):
@@ -120,9 +129,10 @@ def reference(output,selected=CASES):
                     prior=tree()
                     p=subprocess.run(cmd,cwd=root,env=env,stdin=subprocess.DEVNULL,capture_output=True,timeout=40)
                     if dry or peer.incomplete: assert prior==tree()
-                    steps.append(dict(id=secrets.token_hex(16),source=source(name),argv=argv+(["--dry-run"] if dry else []),status=p.returncode,
+                    steps.append(dict(id=secrets.token_hex(16),source=source(name,peer.dates),argv=argv+(["--dry-run"] if dry else []),status=p.returncode,
                                       out=digest(p.stdout),err=digest(p.stderr),before=before,after=manifest(folder),
                                       trashed=[] if shared else sorted(peer.removed),absent=sorted(peer.removed) if shared else [],server=peer.calls))
+                    if peer.dates: steps[-1]["dates"]=peer.dates
                     print("Reference policy",name,step,p.returncode,len(peer.calls),len(peer.removed),flush=True)
                 result[name]=steps
         peer.shutdown()

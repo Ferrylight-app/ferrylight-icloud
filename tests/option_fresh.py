@@ -1,0 +1,121 @@
+"""One real process and isolated account state per treatment, loopback peers only."""
+from contextlib import ExitStack
+from http.server import ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import secrets
+import subprocess
+import tempfile
+import threading
+
+from automation_auth import Login, browser, cli, isolated, observe, sample
+from local_notices import sink
+from option_matrix import digest
+
+AUTH=("username","password","password-provider","mfa-provider","webui-api","webui-host")
+MAIL=("smtp-host","smtp-port","smtp-username","smtp-password","notification-email")
+
+
+def treatment(name,side):
+    args=["--auth-only","--no-progress-bar"]
+    if name!="username" or side:
+        args+=["--username","owner"]
+    host="127.0.0.2" if side and name in ("webui-host","smtp-host") else "127.0.0.1"
+    if name in MAIL:
+        return args+["--smtp-host",host,"--smtp-port","alternate" if side and name=="smtp-port" else "primary",
+                     "--notification-email","alternate@example.invalid" if side and name=="notification-email" else "target@example.invalid",
+                     "--notification-email-from","source@example.invalid",
+                     "--smtp-username","other@example.invalid" if name=="smtp-username" and not side else "user@example.invalid",
+                     "--smtp-password","-"]
+    if name=="password":
+        return args+["--password-provider","parameter","--cookie-directory","private"]+["--password","-"]*side
+    if name in ("username","password-provider"):
+        return args+["--password-provider","keyring"]+["--password-provider","console"]*(name=="username" or side)
+    return (args+["--webui-host",host,"--password-provider","webui"]+
+            ["--mfa-provider","webui"]*(name!="mfa-provider" or side)+["--webui-api"]*(name=="webui-api" and side))
+
+
+def input_digest(name,side):
+    args=treatment(name,side)
+    scope=[args,"expired" if name in MAIL else "new","invalid" if name=="smtp-password" and not side else "standard",
+           digest(Path(__file__).read_bytes())]
+    return digest(json.dumps(scope).encode())
+
+
+def binding(report,name,side,row):
+    origin=[report[k] for k in ("revision","run","attempt","program")]
+    return digest(json.dumps([origin,name,side,{k:v for k,v in row.items() if k!="binding"}],sort_keys=True).encode())
+
+
+def collect(report,ca,key,installed=None):
+    pinned=installed is None
+    if not pinned:
+        binary,port,start,trace,confidential=installed
+    results={}
+    with ExitStack() as stack:
+        if pinned:
+            peer=stack.enter_context(ThreadingHTTPServer(("127.0.0.1",0),Login))
+            threading.Thread(target=peer.serve_forever,daemon=True).start()
+            stack.callback(peer.shutdown)
+        matrix="pinned" if pinned else "installed"
+        # Two listeners on different ports and a third on the same port at another loopback IP.
+        primary=stack.enter_context(sink(ca,key,matrix=matrix))
+        alternate=stack.enter_context(sink(ca,key,matrix=matrix,credential=primary[3]))
+        second=stack.enter_context(sink(ca,key,matrix=matrix,address="127.0.0.2",credential=primary[3],port=int(primary[1][3])))
+        peers=[primary,alternate,second]
+        for name in AUTH+MAIL:
+            results[name]=[]
+            for side in range(2):
+                with tempfile.TemporaryDirectory() as work:
+                    root=Path(work)
+                    (root/"private").mkdir(mode=0o700)
+                    provider=root/"provider.trace"
+                    provider.write_bytes(b"")
+                    args=treatment(name,side)
+                    web="--webui-host" in args
+                    target=2 if name=="smtp-host" and side else int(name=="smtp-port" and side)
+                    _,flags,_,secret,*_=peers[target]
+                    host=flags[1]
+                    for item in peers:
+                        item[0].clear()
+                    if pinned:
+                        peer.flag="smtp-port" if name in MAIL else "mfa-provider"
+                        peer.trust=peer.verified=False
+                        peer.calls=[]
+                        owner=sample()[0]
+                        if name in MAIL:
+                            owner="alice"
+                            (root/".pyicloud").mkdir(mode=0o700)
+                            (root/".pyicloud/alice.session").write_text(json.dumps(dict(session_token="offline",session_id="fake",scnt="state")))
+                        env=dict(isolated(root),FL_PROBE_KEYRING="1",SSL_CERT_FILE=str(ca),FL_MAIL_BIND=host)
+                        base=cli(peer.server_port,flags[3])
+                    else:
+                        if name not in MAIL:
+                            owner=secrets.token_hex(14)
+                        # Last web login established this disposable profile for the expiry tests.
+                        start("matrix-mail" if name in MAIL else "")
+                        base=[binary,"direct","--local-ca",str(ca),"--port",str(port)]
+                        env=dict(os.environ,PATH="/nonexistent")
+                    mapping=dict(owner=owner,primary=primary[1][3],alternate=alternate[1][3])
+                    argv=[mapping.get(v,v) for v in args]
+                    data=("\n".join(sample()[int(pinned):])+"\n").encode()
+                    if name in MAIL:
+                        data=((secret if name!="smtp-password" or side else "wrong")+"\n").encode()
+                    elif web:
+                        data=b"" if "--mfa-provider" in args else (sample()[2]+"\n").encode()
+                    with subprocess.Popen(base+argv,cwd=root,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE) as p:
+                        try:
+                            ui=browser(p,pinned,host=args[args.index("--webui-host")+1],api="--webui-api" in args,
+                                       password_only="--mfa-provider" not in args) if web else []
+                            row=observe(p,ui,data,None if pinned else confidential,hidden=secret)
+                        finally:
+                            if p.poll() is None: p.kill()
+                    assert argv==list(p.args[len(base):])
+                    row.update(source=input_digest(name,side),argv=args,provider=provider.read_text().splitlines(),server=peer.calls.copy() if pinned else trace(),
+                               mail=[[i,*event] for i,item in enumerate(peers) for event in item[0]])
+                    row["binding"]=binding(report,name,side,row)
+                    results[name].append(row)
+                    if os.getenv("DEBUG_OPTION"):
+                        print(name,side,row["status"],row["server"],row["provider"],row["mail"],row.get("summary"),flush=True)
+    return results

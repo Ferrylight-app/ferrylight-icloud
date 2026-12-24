@@ -893,7 +893,7 @@ with tempfile.TemporaryDirectory() as tmp:
     alias = root/"test-bus"
     ca, key = root/"local.pem", root/"key"
     subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","1","-subj","/CN=localhost",
-                    "-addext","basicConstraints=critical,CA:FALSE","-addext","subjectAltName=IP:127.0.0.1","-keyout",key,"-out",ca], check=True, capture_output=True)
+                    "-addext","basicConstraints=critical,CA:FALSE","-addext","subjectAltName=IP:127.0.0.1,IP:127.0.0.2","-keyout",key,"-out",ca], check=True, capture_output=True)
     server = HTTPServer(("127.0.0.1",0),Peer)
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.minimum_version = ssl.TLSVersion.TLSv1_3
@@ -1177,7 +1177,12 @@ with tempfile.TemporaryDirectory() as tmp:
                                confidential,subject,record,payload,video,kept)
         Path(os.environ["FL_INSTALLED_OPTIONS"]).with_name("policies.json").write_text(json.dumps(report))
         policies=False
-        collect(exe,ca,key,server.server_port,profile,start,trace,login,confidential)
+        def fresh(report,binary):
+            global user,password,code
+            import option_fresh
+            user,password,code=option_fresh.sample()
+            return option_fresh.collect(report,ca,key,(binary,server.server_port,start,trace,confidential))
+        collect(exe,ca,key,server.server_port,profile,start,trace,login,confidential,fresh)
         server.shutdown()
         sys.exit(0)
     run("mobile-status",["session","status"],0,"restore")

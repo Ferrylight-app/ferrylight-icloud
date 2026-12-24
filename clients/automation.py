@@ -241,7 +241,7 @@ def approval(a,feed=None):
     with HTTPServer((a.webui_host,8080 if quiet else 0),Handler) as server:
         server.handle_error=lambda *_: None
         server.decision=None
-        host=f"127.0.0.1:{server.server_port}"
+        host=f"{a.webui_host}:{server.server_port}"
         if not quiet:
             print("http://"+host,flush=True)
         if feed:
@@ -515,7 +515,7 @@ def sync_catalog(args):
     return watch(a,jobs,None)
 
 
-def browser_login(command):
+def browser_login(command,address,api,web_code):
     """One loopback form per native prompt. No credentials in URLs, argv, logs or files."""
     import pty
     import select
@@ -529,9 +529,9 @@ def browser_login(command):
             self.request.settimeout(1)
             super().setup()
 
-        def reply(self,status,body=b""):
+        def reply(self,status,body=b"",mime="text/html; charset=utf-8"):
             self.send_response_only(status)
-            self.send_header("Content-Type","text/html; charset=utf-8")
+            self.send_header("Content-Type",mime)
             self.send_header("Content-Length",str(len(body)))
             self.send_header("Cache-Control","no-store")
             self.send_header("Referrer-Policy","no-referrer")
@@ -540,7 +540,18 @@ def browser_login(command):
             self.wfile.write(body)
 
         def do_GET(self):
-            if self.path!="/" or self.headers.get_all("Host")!=[host]:
+            if self.headers.get_all("Host")!=[host]:
+                return self.reply(403)
+            if self.path in ("/api/status","/api/activity"):
+                if not api:
+                    return self.reply(404)
+                # Auth-only sessions have no transfer queue or activity log.
+                state="need_password" if stage=="password" else "need_mfa"
+                data=dict(total=0,files=[]) if self.path=="/api/activity" else dict(
+                    state=state,status=state,error=None,downloaded_total=0,
+                    progress=dict(photos_count=0,photos_counter=0,photos_percent=0,last_message="",waiting_seconds=0))
+                return self.reply(200,json.dumps(data).encode(),"application/json")
+            if self.path!="/":
                 return self.reply(403)
             fields=('<label>Account <input name="account" autocomplete="off"></label>' if stage=="password" else "")
             self.reply(200,('<!doctype html><title>Ferrylight</title><form method="post" autocomplete="off" action="/'+stage+'">'
@@ -577,9 +588,9 @@ def browser_login(command):
             self.server.values=values
             self.reply(200,b'<a href="/">Continue if another prompt is required</a>')
 
-    with HTTPServer(("127.0.0.1",0),Form) as server:
+    with HTTPServer((address,0),Form) as server:
         server.handle_error=lambda *_:None
-        host=f"127.0.0.1:{server.server_port}"
+        host=f"{address}:{server.server_port}"
         server.timeout=.25
         end=time.monotonic()+120
         master,slave=pty.openpty()
@@ -606,6 +617,20 @@ def browser_login(command):
                                 nonce=secrets.token_urlsafe(32)
                                 if stage=="password":
                                     print("http://"+host,flush=True)
+                                if stage=="code" and not web_code:
+                                    if sys.stdin.isatty():
+                                        import getpass
+                                        import warnings
+                                        with warnings.catch_warnings():
+                                            warnings.simplefilter("error",getpass.GetPassWarning)
+                                            value=getpass.getpass("Verification code: ")
+                                    else:
+                                        if not select.select([sys.stdin],[],[],max(0,end-time.monotonic()))[0]:
+                                            return 130
+                                        value=sys.stdin.readline(10).rstrip("\r\n")
+                                    if not re.fullmatch("[0-9]{6}",value):
+                                        return 1
+                                    server.values=[value]
                                 while server.values is None and time.monotonic()<end and child.poll() is None:
                                     server.handle_request()
                                 if not server.values:
@@ -638,7 +663,7 @@ def direct_profiles(args):
             self.exit(2, "Invalid direct options\n")
     parser=DirectArgs(allow_abbrev=False,add_help=False)
     parser.add_argument("--webui-api",action="store_true")
-    parser.add_argument("--webui-host",choices=["127.0.0.1"])
+    parser.add_argument("--webui-host",choices=["127.0.0.1","127.0.0.2"])
     parser.add_argument("--client",required=True)
     parser.add_argument("--local-ca")
     parser.add_argument("--port",type=int)
@@ -649,7 +674,7 @@ def direct_profiles(args):
     parser.add_argument("--cookie-directory",type=Path)
     parser.add_argument("--adp-web-access",action="store_true")
     parser.add_argument("--mfa-provider",choices=["console","webui"])
-    parser.add_argument("--smtp-host",choices=["127.0.0.1"])
+    parser.add_argument("--smtp-host",choices=["127.0.0.1","127.0.0.2"])
     parser.add_argument("--smtp-port",type=int)
     parser.add_argument("--smtp-username")
     parser.add_argument("--smtp-password",choices=["-"])
@@ -679,13 +704,15 @@ def direct_profiles(args):
             a.notification_script and not Path(a.notification_script).is_absolute()):
         parser.error("")
     if a.password_provider=="webui" or a.mfa_provider=="webui":
-        if (a.password_provider!="webui" or a.mfa_provider!="webui" or not a.auth_only or len(a.username)!=1
+        if (a.password_provider!="webui" or not a.auth_only or len(a.username)!=1
             or a.watch_with_interval or a.cookie_directory or a.adp_web_access or a.password or a.mfa_no_auto_push
             or a.domain=="cn" or a.notification_script or a.notification_email or a.notification_email_from
-            or a.smtp_host or a.smtp_port is not None or a.smtp_username or a.smtp_password or a.smtp_no_tls or a.webui_api):
+            or a.smtp_host or a.smtp_port is not None or a.smtp_username or a.smtp_password or a.smtp_no_tls):
             parser.error("")
         peer=[] if a.port is None else ["--local-ca",a.local_ca,"--port",str(a.port)]
-        return browser_login([a.client,"direct",*peer,a.username[0],"login","--resend"])
+        return browser_login([a.client,"direct",*peer,a.username[0],"login","--resend"],a.webui_host or "127.0.0.1",a.webui_api,a.mfa_provider=="webui")
+    if a.webui_host=="127.0.0.2":
+        parser.error("")
     if a.fallback and (a.cookie_directory or a.domain=="cn" or a.webui_api):
         parser.error("")
     if a.domain=="cn" and (not a.auth_only or a.adp_web_access):
@@ -779,7 +806,7 @@ def profile_loop(a,feed,mail_secret):
         op=["login"] # the native library also refuses an unreadable or existing profile
     if a.adp_web_access:
         op=["web-access"]
-    elif a.mfa_provider=="console" and not a.mfa_no_auto_push:
+    elif (a.mfa_provider=="console" or a.fallback) and not a.mfa_no_auto_push:
         op.append("--resend")
     while True:
         failed=False

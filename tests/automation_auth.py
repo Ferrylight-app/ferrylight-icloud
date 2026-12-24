@@ -26,7 +26,7 @@ def sample():
     return ("alice@example.invalid","sample-only!A93","123456")
 
 
-def observe(p,ui=(),data=b"",confidential=None):
+def observe(p,ui=(),data=b"",confidential=None,hidden=None):
     try:
         out,err=p.communicate(data,timeout=25)
     finally:
@@ -34,6 +34,7 @@ def observe(p,ui=(),data=b"",confidential=None):
             p.kill()
             p.wait()
     if confidential: confidential(out+err)
+    if hidden: assert hidden.encode() not in out+err
     assert all(v.encode() not in out+err for v in sample()[1:])
     if os.getenv("DEBUG_OPTION"):
         print("observer",p.returncode,len(out),len(err),ui,flush=True)
@@ -50,7 +51,7 @@ def observe(p,ui=(),data=b"",confidential=None):
     return row
 
 
-def browser(p,pinned,cancel=False):
+def browser(p,pinned,cancel=False,*,host="127.0.0.1",api=None,password_only=False):
     events=[]
     if pinned:
         # Never submit the sample to an unrelated localhost service.
@@ -59,7 +60,7 @@ def browser(p,pinned,cancel=False):
             try:
                 owned={os.readlink(fd) for fd in Path(f"/proc/{p.pid}/fd").iterdir()}
                 ports=[int(row[1].split(":")[1],16) for item in Path("/proc/net/tcp").read_text().splitlines()[1:]
-                       if (row:=item.split())[3]=="0A" and row[1].startswith("0100007F:") and "socket:["+row[9]+"]" in owned]
+                       if (row:=item.split())[3]=="0A" and row[1].startswith(("0100007F:" if host=="127.0.0.1" else "0200007F:")) and "socket:["+row[9]+"]" in owned]
                 if len(ports)==1:
                     port=ports[0]
                     break
@@ -71,12 +72,12 @@ def browser(p,pinned,cancel=False):
     else:
         assert select.select([p.stdout],[],[],8)[0]
         address=p.stdout.readline().decode().strip()
-        match=re.fullmatch(r"http://127[.]0[.]0[.]1:(\d+)",address)
+        match=re.fullmatch("http://"+re.escape(host)+r":(\d+)",address)
         port=int(match[1])
-    origin="http://127.0.0.1:"+str(port)
+    origin="http://"+host+":"+str(port)
     def request(path,fields=None):
         import contextlib
-        with contextlib.closing(http.client.HTTPConnection("127.0.0.1",port,timeout=4)) as c:
+        with contextlib.closing(http.client.HTTPConnection(host,port,timeout=4)) as c:
             c.request("GET" if fields is None else "POST",path,None if fields is None else urlencode(fields),
                       {"Origin":origin,"Content-Type":"application/x-www-form-urlencoded"})
             r=c.getresponse()
@@ -84,6 +85,13 @@ def browser(p,pinned,cancel=False):
             if not pinned:
                 assert r.getheader("Cache-Control")=="no-store"
             assert all(v.encode() not in body for v in sample()[1:])
+            if path.startswith("/api/"):
+                if fields is not None:
+                    assert r.status==(405 if pinned else 403)
+                    events.append(["POST"+path,r.status])
+                    return body
+                assert r.status==(200 if api else 404)
+                events.append([path,r.status,json.loads(body) if api else None])
             if fields is not None:
                 events.append([path,r.status])
             return body
@@ -95,6 +103,18 @@ def browser(p,pinned,cancel=False):
             time.sleep(.05)
         else:
             raise TimeoutError(field)
+        if api is not None:
+            if not pinned:
+                import contextlib
+                with contextlib.closing(http.client.HTTPConnection(host,port,timeout=4)) as connection:
+                    connection.request("GET","/api/status",headers={"Host":"foreign.invalid"})
+                    denied=connection.getresponse()
+                    assert denied.status==403 and not denied.read()
+                    events.append(["foreign-host",denied.status])
+            request("/api/status")
+            request("/api/activity")
+            request("/api/status",{})
+            request("/api/activity",{})
         fields={field:value}
         if not pinned:
             fields["nonce"]=re.search(rb'name="nonce" value="([A-Za-z0-9_-]+)"',body)[1].decode()
@@ -108,6 +128,7 @@ def browser(p,pinned,cancel=False):
             return events
         request("/"+field,fields)
         assert events[-1][1]==200
+        if password_only: break
     return events
 
 
@@ -133,7 +154,12 @@ class Login(Peer):
             reply=dict(b=base64.b64encode(s.verifier.get_challenge()[1]).decode(),salt=base64.b64encode(salt).decode(),
                        iteration=12000,c="local",protocol="s2k")
         else:
-            assert s.verifier.verify_session(base64.b64decode(data["m1"]))==base64.b64decode(data["m2"])
+            proof=s.verifier.verify_session(base64.b64decode(data["m1"]))
+            if not proof or proof!=base64.b64decode(data["m2"]):
+                s.calls.append("invalid-proof")
+                self.send_response(401)
+                self.end_headers()
+                return
             reply={}
         self.send_response(200 if path=="init" else 409)
         self.send_header("Content-Type","application/json")

@@ -85,9 +85,15 @@ class Peer(BaseHTTPRequestHandler):
                     if policy and "motion" in policy and key=="asset":
                         fields.update(resOriginalVidComplRes=dict(value=dict(size=len(policy["motion"]),downloadURL="https://peer.invalid/motion",fileChecksum="AA==")),
                                       resOriginalVidComplFileType=dict(value="com.apple.quicktime-movie"))
+                    dates=getattr(self.server,"dates",None)
+                    date=dates[key] if dates else 1700000000
+                    metadata=dict(masterRef=dict(value=dict(recordName=key)))
+                    if date is not None: metadata["assetDate"]=dict(value=date*1000)
                     rows.extend([dict(recordName=key,recordType="CPLMaster",fields=fields),
                                  dict(recordName="p"+key,recordChangeTag="1",recordType="CPLAsset",
-                                      fields=dict(masterRef=dict(value=dict(recordName=key)),assetDate=dict(value=1700000000000)))])
+                                      fields=metadata)])
+            if self.server.flag=="watch-with-interval" and kind.startswith("CPLAssetAndMaster"):
+                op+="/"+str(len(rows))
             reply=dict(records=rows)
         elif op=="modify":
             rec=data["operations"][0]["record"]
@@ -166,13 +172,25 @@ def information():
     return trials
 
 
+def auth_log(out,root):
+    import re
+    # Retain the SHA of the original stream separately. Check every message
+    # with only the observed private directory and timestamp made portable.
+    assert out.endswith(b"\n")
+    lines=[]
+    for line in out.decode().splitlines():
+        assert re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} .+",line)
+        lines.append(line[20:].replace(str(root),"<root>"))
+    return digest(("\n".join(lines)+"\n").encode())
+
+
 def collect(output,selected):
     result={}
     with tempfile.TemporaryDirectory() as work,ThreadingHTTPServer(("127.0.0.1",0),Peer) as peer:
         threading.Thread(target=peer.serve_forever,daemon=True).start()
         ca,key=[Path(work)/name for name in ("cert","key")]
         subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","1","-subj","/CN=localhost",
-                        "-addext","subjectAltName=IP:127.0.0.1","-keyout",key,"-out",ca],check=True,stderr=subprocess.DEVNULL)
+                        "-addext","subjectAltName=IP:127.0.0.1,IP:127.0.0.2","-keyout",key,"-out",ca],check=True,stderr=subprocess.DEVNULL)
         with sink(ca,key,matrix="pinned") as (received,mail,_,secret,*_):
             port=mail[3]
             for name in selected:
@@ -201,13 +219,17 @@ def collect(output,selected):
                         assert secret.encode() not in out+err
                         if os.getenv("DEBUG_OPTION"):
                             print(name,side,p.returncode,peer.calls[:10],received,len(files(root)),flush=True)
-                        result[name].append(dict(id=secrets.token_hex(16),argv=args(name,side),source=stamp(name),watch=watch,status=p.returncode,parts=parts.close(),out=digest(out),
+                        parsed=auth_log(out,root) if name in ("adp-web-access","webui-api","webui-host") else None
+                        result[name].append(dict(raw=digest(out),id=secrets.token_hex(16),argv=args(name,side),source=stamp(name),watch=watch,status=p.returncode,parts=parts.close(),out=parsed or digest(out),
                                                  err=digest(err),files=files(root),server=peer.calls,mail=received.copy(),peak=peer.counter.peak,
                                                  profile=[(root/d/"alice").exists() for d in (".pyicloud","private")]))
         from option_matrix import terminal_progress
         tty=terminal_progress(None,work,peer)
         peer.shutdown()
-    report=bound(result,os.environ["OPTION_SOURCE"])
+        report=bound(result,os.environ["OPTION_SOURCE"])
+        if set(selected)==set(FLAGS):
+            from option_fresh import collect as fresh
+            report["fresh"]=fresh(report,ca,key)
     if set(selected)==set(FLAGS):
         report["info"]=information()
         report["tty"]=tty

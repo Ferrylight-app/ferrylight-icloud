@@ -7,7 +7,7 @@ import re
 import subprocess
 import tempfile
 
-from policy_pairs import MEDIA, MOVIE, EXISTING, DATE, CLEAN, CASES, EXTRA, manifest, flags, listing, source, digest, bound
+from policy_pairs import AGE, MEDIA, MOVIE, EXISTING, DATE, CLEAN, CASES, EXTRA, manifest, flags, listing, source, digest, bound
 
 
 class Approvals:
@@ -34,6 +34,7 @@ class Approvals:
 class Library:
     def __init__(self,name,owner):
         self.shared=name.startswith("prune") or name=="adoption-off"
+        self.dates=None
         self.live=name=="auto-delete"
         self.absent=False
         self.zone=dict(zoneName="PrimarySync",zoneType="REGULAR_CUSTOM_ZONE")
@@ -54,7 +55,8 @@ class Library:
         photos=[]
         for k,(asset,master) in self.ids.items():
             photo=entry(asset,"CPLAsset",masterRef=dict(recordName=master),isHidden=0,isDeleted=int(k in self.trash),
-                        isExpunged=0,assetDate=DATE*1000)
+                        isExpunged=0,assetDate=((self.dates[k] or 0) if self.dates else DATE)*1000)
+            if self.dates and self.dates[k] is None: del photo["fields"]["assetDate"]
             photo.update(zoneID=self.zone,recordChangeTag=self.tags[k])
             photos.append(photo)
             records[asset]=photo
@@ -115,6 +117,11 @@ def collect(exe,ca,port,profile,root,start,trace,confidential,server,owner):
             folder=Path(work)
             (folder/"keep.txt").write_bytes(b"untouched")
             server.pair=lib=Library(name,owner)
+            if name in AGE:
+                ref=Path(os.environ["FL_INSTALLED_OPTIONS"]).with_name("policy-reference.json")
+                lib.dates=json.loads(ref.read_bytes())["cases"][name][0]["dates"]
+                import time
+                assert abs(time.time()-lib.dates["clock"])<3600
             adopt=name.endswith("adopt-existing")
             listing_case=flag.startswith("delete-list")
             if adopt or name=="adoption-off":
@@ -180,11 +187,12 @@ def collect(exe,ca,port,profile,root,start,trace,confidential,server,owner):
                 assert not p.stderr and p.returncode==status,(name,label,stage,p.returncode,trace())
                 assert (reply.get("ok") is (status==0)) if status!=2 else not reply
                 after=manifest(folder)
-                steps.append(dict(id=case,source=source(name),step=label,items=list(keys),options=list(options),status=p.returncode,
+                steps.append(dict(id=case,source=source(name,lib.dates),step=label,items=list(keys),options=list(options),status=p.returncode,
                                   stage=stage,completed=reply.get("completed"),out=digest(p.stdout),err=digest(p.stderr),
                                   projection=digest(encode(projection)),used=used,
                                   before=before,after=after,server=trace(),trashed=sorted("p"+k for k in lib.trash),
                                   absent=["passet"] if lib.absent else [],writes=lib.writes.copy()))
+                if lib.dates: steps[-1]["dates"]=lib.dates
                 return reply.get("confirmation")
             def policy(label,keys,options,proof=None,status=0,mode="policy-pair"):
                 cmd=base.copy()
@@ -240,6 +248,14 @@ def collect(exe,ca,port,profile,root,start,trace,confidential,server,owner):
                 policy("undo",["asset"],opts+["--restore"],proof)
             else:
                 opts=flags(name)
+                if name in AGE and name!="zero-days":
+                    policy("batch",MEDIA,opts,status=1)
+                    policy("recent",["second"],opts,status=1)
+                    proof=policy("preview",["asset"],opts)
+                    policy("commit",["asset"],opts,proof)
+                    assert lib.writes==["asset"]
+                    listing_file.unlink()
+                    continue
                 proof=policy("preview",MEDIA,opts)
                 if name=="partial":
                     second=folder/"second.JPG"

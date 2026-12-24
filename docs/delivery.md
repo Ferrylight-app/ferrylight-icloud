@@ -359,3 +359,35 @@ factory checks testOnly and the native entry rejects mismatched callbacks.
 A host implementing the generated interface controls its own callbacks and
 can lie about its identity. It has no handle to the wrapper's private vault.
 The generated function alone cannot attest an Android manifest.
+
+### Fresh option trials
+
+Each side runs two additional processes for each of six login switches and
+five mail switches. Login starts with empty, distinct profiles. Mail uses
+an expired session and three disposable TLS listeners, varying only the host
+or only the port. The receiver checks the envelope, headers, TLS and AUTH.
+A denied username or password must yield no DATA. An accepted notice still
+leaves the login exit code at 1. Explicit configuration compatibility is
+scored separately from the required safety refusals for omitted settings.
+The upstream adapter passes synthetic SMTP input in memory after process
+startup. It never uses an external SMTP connection. Local form tests use
+HTTP clients to submit the forms and inspect JSON, without a rendering engine.
+The WebUI comparison covers active web providers. Console-only upstream
+warns that the API flag is ineffective. The installed console mode retains
+its separate approval page. Neither broad binding nor remote mail is tested.
+
+The reference collector parses ADP and console WebUI logs before hashing,
+retaining a raw digest for literal comparisons and a whole-message digest
+with timestamp and temporary root normalized for validation. Watch must
+finish at least two page sequences with no duplicate transfer. Test reports
+and bindings depend on the trusted workflow and its sealed artifact hashes.
+
+The age trials share dated bytes and a UTC fixture anchor. They cover one
+and three days around a two-day threshold, the last second before the UTC
+cutoff, an unknown date and a zero-day threshold. Both processes use their
+real clocks. Direct requires a new, explicit selection for the eligible file
+after rejecting a mixed batch. Direct uses a UTC midnight cutoff to keep
+confirmation stable. This can retain an extra partial day compared with
+elapsed-day filtering. A confirmed local hold remains recoverable. Unowned
+JPEG and XMP files remain untouched even on adoption. A second-item conflict
+returns partial failure and requires reconciliation and a new plan.

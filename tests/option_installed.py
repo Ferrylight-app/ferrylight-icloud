@@ -40,7 +40,7 @@ def checkpoints(binary,work):
         network.mode,network.blob=before
 
 
-def collect(exe,ca,key,port,profile,start,trace,login,confidential):
+def collect(exe,ca,key,port,profile,start,trace,login,confidential,fresh):
     binary=exe.with_name("ferrylight-download")
     result={}
     with network.run() as work,sink(ca,key,matrix="installed") as (received,mail,_,secret,*_):
@@ -131,10 +131,11 @@ def collect(exe,ca,key,port,profile,start,trace,login,confidential):
                 calls=trace()
                 if gateway:
                     assert not calls and all(a=="Bearer "+network.secret for _,a,_ in network.calls)
-                    calls=[[path.partition("?")[0],span] for path,_,span in network.calls]
+                    calls=[[path.partition("?")[0]+("/end" if name=="watch-with-interval" and path.endswith("&cursor=second") else ""),span]
+                           for path,_,span in network.calls]
                 else:
                     assert not network.calls
-                row=dict(id=case,argv=args(name,side),source=stamp(name),watch=watch,status=p.returncode,out=digest(prefix+out),browser=browser,body=digest(out),err=digest(err),
+                row=dict(id=case,argv=args(name,side),source=stamp(name),watch=watch,status=p.returncode,out=digest(prefix+out),browser=browser,port=int(address.rsplit(":",1)[1]) if browser else None,body=digest(out),err=digest(err),
                          server=calls,parts=parts.close(),files=files(root),mail=received.copy(),peak=network.server.counter.peak if network.server.counter else 0,
                          profile=(root/"private/.direct-namespace").is_file())
                 if os.getenv("DEBUG_OPTION"):
@@ -145,5 +146,6 @@ def collect(exe,ca,key,port,profile,start,trace,login,confidential):
         report["tty"]=terminal_progress(binary,work)
         report["checkpoints"]=checkpoints(binary,work)
     path=Path(os.environ["FL_INSTALLED_OPTIONS"])
+    report["fresh"]=fresh(report,binary)
     report["reference"]=digest(path.with_name("option-reference.json").read_bytes())
     path.write_text(json.dumps(report))

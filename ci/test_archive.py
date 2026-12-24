@@ -157,6 +157,24 @@ def test(source, sha):
             raise RuntimeError("option substitution accepted "+str(field))
         finally:
             row[field]=saved
+    import option_fresh
+    for report in reports:
+        watch=report["cases"]["watch-with-interval"][1]
+        for end in ((8,11,13) if report is reports[0] else (5,6,7)):
+            reject_change(watch,"server",watch["server"][:end])
+        for name in ("adp-web-access","webui-api","webui-host"):
+            reject_change(report["cases"][name][1],"out","0"*64)
+        for name,rows in report["fresh"].items():
+            reject_change(report["fresh"],name,rows[:1])
+            for side,item in enumerate(rows):
+                changes=dict(argv=item["argv"]+["--foreign"],status=True,source="0"*64,
+                             server=item["server"][:-1] or ["invented"],ui=[["/wrong",200]],mail=[[0,"auth",False,"extra"]])
+                if report is reports[1]:
+                    changes["out"]="a"*64
+                for field,value in changes.items():
+                    forged=dict(item,**{field:value})
+                    forged["binding"]=option_fresh.binding(report,name,side,forged)
+                    reject_change(rows,side,forged)
     for group in reports[0]["info"]:
         for trial in group:
             for field,value in ((1,["--unknown"]),(2,False),(3,"f"*64),(4,"f"*64),(5,1),(6,1)):

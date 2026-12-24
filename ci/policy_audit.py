@@ -3,7 +3,7 @@ import re
 import json
 from acceptance import OPTIONS, SOURCE
 from delivery import require
-from policy_pairs import CASES, CLEAN, EXTRA, EXISTING, MEDIA, MOVIE, digest, flags, source
+from policy_pairs import AGE, CASES, CLEAN, EXTRA, EXISTING, MEDIA, MOVIE, digest, flags, source
 
 
 def tree(files, held=()):
@@ -85,8 +85,10 @@ def upstream(name,steps):
             if n==0:
                 files.update({k+".JPG":b for k,b in MEDIA.items()})
                 events+=["asset","modify-passet","second","conflict-psecond" if name=="partial" else "modify-psecond"]
+            if name in AGE and name!="zero-days":
+                require(events.pop()=="modify-psecond")
             events.append(v)
-            trash=["passet"]+["psecond"]*(name!="partial")
+            trash=["passet"]+["psecond"]*(name not in ("partial","mixed","whole-days","unknown-age"))
         require(x["server"]==events and x["trashed"]==trash and x["after"]==tree(files,held))
 
 
@@ -174,7 +176,12 @@ def direct(name,rows,links):
                 step("download-"+k,"download",prefix+"l"+resource,[k])
                 if name in CLEAN:
                     step("baseline-"+k,"baseline",prefix+"zzl"+resource+"l",[k])
-        if name in CLEAN:
+        if name in AGE and name!="zero-days":
+            step("batch","preflight","vzzlalvzz",MEDIA,opts,1,0)
+            step("recent","selection","vzz",["second"],opts,1)
+            step("preview","planned","vzzlal",one,opts)
+            step("commit","retained","vzzlalwzzlal",one,opts)
+        elif name in CLEAN:
             if shared:
                 if name==CLEAN[2]:
                     files["new.JPG"]=MEDIA["second"]
@@ -220,13 +227,26 @@ def direct(name,rows,links):
 def audit(reports,native,witness):
     require(witness==dict(cases=witness["cases"],program=native["launcher"],**{k:native[k] for k in ("revision","run","attempt")}))
     links=witness["cases"].copy()
+    clocks={}
+    for name in AGE:
+        rows=reports[0]["cases"].get(name,[])
+        require(len(rows)==1)
+        dates=rows[0].get("dates")
+        require(isinstance(dates,dict) and type(dates.get("clock")) is int)
+        now=dates["clock"]
+        first=(now//86400-2)*86400-1 if name=="whole-days" else now-3*86400
+        expected=dict(clock=now,asset=first,second=None if name=="unknown-age" else now-86400)
+        require(json.dumps(dates,sort_keys=True)==json.dumps(expected,sort_keys=True))
+        clocks[name]=dates
     seen=set()
     for report,program,test in zip(reports,(SOURCE[OPTIONS],native["launcher"]),(upstream,direct),strict=True):
         require(report==dict(cases=report["cases"],program=program,**{k:native[k] for k in ("revision","run","attempt")}))
         require(set(report["cases"])==set(CASES))
         for name,rows in report["cases"].items():
             for x in rows:
-                require(type(x["status"]) is int and x["source"]==source(name))
+                stamp=clocks.get(name)
+                require(x.get("dates")==stamp)
+                require(type(x["status"]) is int and x["source"]==source(name,stamp))
                 require(x["id"] not in seen and re.fullmatch("[0-9a-f]{32}",x["id"]))
                 seen.add(x["id"])
                 require(all(re.fullmatch("[0-9a-f]{64}",x[k]) for k in ("out","err")))
