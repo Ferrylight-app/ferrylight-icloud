@@ -3,7 +3,7 @@ import re
 import json
 from acceptance import OPTIONS, SOURCE
 from delivery import require
-from policy_pairs import AGE, CASES, CLEAN, EXTRA, EXISTING, MEDIA, MOVIE, digest, flags, source
+from policy_pairs import snapshot, AGE, CASES, CLEAN, EXTRA, EXISTING, MEDIA, MOVIE, digest, flags, source
 
 
 def tree(files, held=()):
@@ -85,10 +85,10 @@ def upstream(name,steps):
             if n==0:
                 files.update({k+".JPG":b for k,b in MEDIA.items()})
                 events+=["asset","modify-passet","second","conflict-psecond" if name=="partial" else "modify-psecond"]
-            if name in AGE and name!="zero-days":
+            if name in AGE and name not in ("zero-days","spring"):
                 require(events.pop()=="modify-psecond")
             events.append(v)
-            trash=["passet"]+["psecond"]*(name not in ("partial","mixed","whole-days","unknown-age"))
+            trash=["passet"]+["psecond"]*(name!="partial" and (name not in AGE or name in ("zero-days","spring")))
         require(x["server"]==events and x["trashed"]==trash and x["after"]==tree(files,held))
 
 
@@ -128,7 +128,7 @@ def direct(name,rows,links):
         require(x["projection"]==digest(projection))
         if stage!="planned":
             require(x["out"]==digest(projection))
-        consumes=label in ("hold","undo","returned","stale","changed","alias","cut","partial","commit","resume","repeat") or label.startswith("own-")
+        consumes=label in ("hold","undo","expired","returned","stale","changed","alias","cut","partial","commit","resume","repeat") or label.startswith("own-")
         if label=="cut" and name in CLEAN:
             consumes=False
         require(x["used"]==(plans[scope][1] if consumes else None))
@@ -156,6 +156,8 @@ def direct(name,rows,links):
         require(x["after"]==tree(files,held) and x["writes"]==writes)
         require(x["absent"]==["passet"]*gone and x["trashed"]==trash)
     opts=flags(name)
+    if name in AGE:
+        opts+=["--as-of",str(snapshot(name)["clock"])]
     one=["asset"]
     prefix="vL" if shared else "v"
     if name in ("limit","undated"):
@@ -176,10 +178,12 @@ def direct(name,rows,links):
                 step("download-"+k,"download",prefix+"l"+resource,[k])
                 if name in CLEAN:
                     step("baseline-"+k,"baseline",prefix+"zzl"+resource+"l",[k])
-        if name in AGE and name!="zero-days":
+        if name in AGE and name not in ("zero-days","spring"):
             step("batch","preflight","vzzlalvzz",MEDIA,opts,1,0)
             step("recent","selection","vzz",["second"],opts,1)
             step("preview","planned","vzzlal",one,opts)
+            if name=="edge":
+                step("expired","approval","vzz",one,opts[:-1]+[str(snapshot(name)["clock"]+1)],1)
             step("commit","retained","vzzlalwzzlal",one,opts)
         elif name in CLEAN:
             if shared:
@@ -233,9 +237,13 @@ def audit(reports,native,witness):
         require(len(rows)==1)
         dates=rows[0].get("dates")
         require(isinstance(dates,dict) and type(dates.get("clock")) is int)
-        now=dates["clock"]
-        first=(now//86400-2)*86400-1 if name=="whole-days" else now-3*86400
-        expected=dict(clock=now,asset=first,second=None if name=="unknown-age" else now-86400)
+        expected=snapshot(name)
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        zone=ZoneInfo(expected["zone"])
+        current=datetime.fromtimestamp(expected["clock"],zone)
+        eligible=[k for k in MEDIA if expected[k] and (current-datetime.fromtimestamp(expected[k],zone)).days>=int(flags(name)[1])]
+        require(eligible==(["asset","second"] if name in ("zero-days","spring") else ["asset"]))
         require(json.dumps(dates,sort_keys=True)==json.dumps(expected,sort_keys=True))
         clocks[name]=dates
     seen=set()

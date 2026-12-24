@@ -419,8 +419,16 @@ record a protected baseline. Confirmations expire when the selection,
 identity, file or cutoff changes.
 
 * --delete-after-download and --keep-icloud-recent-days N operate on a verified
-  receipt for a completed download. The conservative cutoff is midnight UTC
-  N days ago, with N defaulting to zero for --delete-after-download.
+  receipt for a completed download. Delete-after-download retains its
+  midnight UTC guard. For --keep-icloud-recent-days N, Direct requires
+  at least N days by local wall time, including the exact boundary. This
+  follows icloudpd across daylight-saving changes. Ambiguous or missing
+  local cutoff times fail closed.
+  Zero still excludes future and unknown dates. The optional --as-of
+  EPOCH_SECONDS sets an earlier evaluation instant. Omit it for current
+  time. Use the same value at approval. Old midnight-based approvals are
+  invalid. Changes to the policy, UTC day, ordered targets, revisions or
+  receipts require a new plan. Never append newly eligible rows to a plan.
 * --delete-list TSV checks the original filename, byte count and UTC timestamp
   (epoch seconds or ISO with timezone). --delete-list-allow-undated explicitly
   permits missing dates. --delete-list-max defaults to 50. The explicit Direct batch bound is 32,

@@ -31,6 +31,19 @@ import requests
 import smtplib
 from icloudpd.cli import cli
 
+if "FL_POLICY_CLOCK" in os.environ:
+    # Freeze only the clock dependency of the reference. All selection,
+    # transfer and write decisions still run inside the pinned implementation.
+    import datetime
+    import types
+    import icloudpd.base as base
+    assert "--keep-icloud-recent-days" in sys.argv
+    class Clock(datetime.datetime):
+        @classmethod
+        def now(cls,tz=None):
+            return cls.fromtimestamp(int(os.environ["FL_POLICY_CLOCK"]),tz)
+    base.datetime=types.SimpleNamespace(**dict(vars(datetime),datetime=Clock))
+
 send=requests.adapters.HTTPAdapter.send
 
 

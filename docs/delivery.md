@@ -382,13 +382,23 @@ with timestamp and temporary root normalized for validation. Watch must
 finish at least two page sequences with no duplicate transfer. Test reports
 and bindings depend on the trusted workflow and its sealed artifact hashes.
 
-The age trials share dated bytes and a UTC fixture anchor. They cover one
-and three days around a two-day threshold, the last second before the UTC
-cutoff, an unknown date and a zero-day threshold. Both processes use their
-real clocks. Direct requires a new, explicit selection for the eligible file
-after rejecting a mixed batch. Direct uses a UTC midnight cutoff to keep
-confirmation stable. This can retain an extra partial day compared with
-elapsed-day filtering. A confirmed local hold remains recoverable. Unowned
+The original log digest is diagnostic. The collector reconstructs the
+stream before discarding timestamps and temporary paths. A binding ties
+raw and normalized digests to the trial. A reader can verify the exact
+normalized content and the sealed reference file hash, but cannot recreate
+the original bytes or independently authenticate a rewritten producer.
+
+Thirteen Direct age trials use the same media and fixed snapshot as upstream.
+Only the upstream clock dependency is frozen. Direct uses its historical
+--as-of option, which cannot advance the system clock. These checks cover
+noon, midnight, Tokyo, Los Angeles, 48 hours plus or minus one second,
+an exact boundary, a future date, missing date and a zero-day threshold.
+Direct rechecks eligibility and rejects a changed snapshot with the old
+approval. A mixed batch requires a new explicit selection. Two additional cases span the Los Angeles spring and autumn clock
+changes. Both use local wall-time age, including 47.5 and 48.5 elapsed hours.
+Direct refuses an ambiguous or nonexistent cutoff in a clock change.
+The separate gateway retains its UTC midnight policy.
+A confirmed local hold remains recoverable. Unowned
 JPEG and XMP files remain untouched even on adoption. A second-item conflict
 returns partial failure and requires reconciliation and a new plan.
 

@@ -288,6 +288,7 @@ def direct(row, revision, archive):
         expect("safe-stale",1,"records/lookup",full,authenticated=True)
         expect("safe-corrupt",1,"verify-original",full[:-1],authenticated=True)
         expect("keep-plan",0,"planned",full,authenticated=True)
+        expect("legacy-denied",1,"approval",scan,authenticated=True)
         expect("keep-denied",1,"approval",scan,authenticated=True)
         expect("keep-switch",1,"validate",[validate])
         expect("keep-apply",0,"retained",full+[modify]+full[1:],authenticated=True)
@@ -822,7 +823,7 @@ def main(private_mobile=None):
         observed.add(acceptance.OPTIONS)
     print("Diagnostic option comparisons against pinned upstream (33 pairs, no automatic credit)",stats)
     print("Verified no-owner defaults and scoped owner downloads. Password via private input: login, restore, literal dash and wrong input.")
-    print("Verified Direct vs upstream: eight policies and eight controls. No gateway credit.")
+    print("Verified Direct vs upstream: eight policies and seventeen controls. No gateway credit.")
     print("Live components leave the visible tree. Direct restores both. Matched orphan held, unowned JPEG and XMP retained by Direct.")
     print("409 after one of two writes: both retain local copies, Direct reports failure, blocks replay and resumes only the outstanding row.")
     import automation_audit

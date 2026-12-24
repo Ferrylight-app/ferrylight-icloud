@@ -124,7 +124,7 @@ def main(args):
     if flags in (["--help"],["-h"]):
         if mode=="direct":
             print("direct -u PROFILE -d DIR --asset-id ID --master-id ID --downloaded-name FILE "
-                  "(--delete-after-download | --keep-icloud-recent-days DAYS | --delete-list TSV "
+                  "(--delete-after-download | --keep-icloud-recent-days DAYS [--as-of EPOCH_SECONDS] | --delete-list TSV "
                   "[--delete-list-allow-undated] [--delete-list-max N] | --auto-delete | --prune-orphans "
                   "[--prune-orphans-adopt-existing]) (--dry-run | --confirm-write HASH) [--restore] "
                   "[--library SharedSync-ID --shared-owner OWNER]\nRepeat all three item arguments for a retention batch (up to 32).")

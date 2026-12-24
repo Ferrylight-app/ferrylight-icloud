@@ -173,6 +173,10 @@ def test(source, sha):
             reject_change(watch,"server",watch["server"][:end])
         for name in ("adp-web-access","webui-api","webui-host"):
             reject_change(report["cases"][name][1],"out","0"*64)
+            if report is reports[0]:
+                for observed in report["cases"][name]:
+                    reject_change(observed,"raw","0"*64)
+                    reject_change(observed,"stream","f"*64)
         for name,rows in report["fresh"].items():
             reject_change(report["fresh"],name,rows[:1])
             for side,item in enumerate(rows):

@@ -2,6 +2,26 @@
 use super::*;
 use std::ffi::CString;
 
+const DAY_MS: u64 = 86_400_000;
+
+// Elapsed days include the exact boundary. The inventory uses a strict
+// upper bound. An explicit historical snapshot can only narrow selection.
+fn elapsed(spec: &str, now: u64) -> Result<u64> {
+    let (days, snapshot) = spec.split_once(':').ok_or(Failure)?;
+    let (snapshot, shift) = snapshot.split_once(':').ok_or(Failure)?;
+    let shift = shift.parse::<i64>().map_err(|_| Failure)?;
+    check((-86_400..=86_400).contains(&shift))?;
+    let days = days.parse::<u64>().map_err(|_| Failure)?;
+    let seconds = snapshot.parse::<u64>().map_err(|_| Failure)?;
+    check(days <= 36500 && seconds <= now / 1000)?;
+    let at = if seconds == 0 { now } else { seconds * 1000 };
+    at.checked_sub(days * DAY_MS)
+        .and_then(|limit| limit.checked_add_signed(shift * 1000))
+        .filter(|limit| *limit <= at)
+        .and_then(|limit| limit.checked_add(1))
+        .ok_or(Failure)
+}
+
 struct Component {
     visible: String,
     held: String,
@@ -272,19 +292,26 @@ impl Library<'_, '_> {
         check(
             args.len() == usize::from(retention) + 2 * usize::from(list) + usize::from(!planning),
         )?;
+        let mut elapsed_policy = None;
         let cutoff = if baseline {
             Some(u64::MAX)
         } else if retention {
-            let limit = args[0].parse::<u64>().map_err(|_| Failure)?;
-            check(
-                limit > 0
-                    && u128::from(limit)
-                        <= std::time::SystemTime::now()
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .map_err(|_| Failure)?
-                            .as_millis(),
-            )?;
-            Some(limit)
+            let now = u64::try_from(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_err(|_| Failure)?
+                    .as_millis(),
+            )
+            .map_err(|_| Failure)?;
+            if let Some(spec) = args[0].strip_prefix("elapsed:") {
+                check(!list)?;
+                elapsed_policy = Some((&args[0], now / DAY_MS));
+                Some(elapsed(spec, now)?)
+            } else {
+                let limit = args[0].parse::<u64>().map_err(|_| Failure)?;
+                check(limit > 0 && limit <= now)?;
+                Some(limit)
+            }
         } else {
             None
         };
@@ -370,6 +397,10 @@ impl Library<'_, '_> {
                         && (millis == 0 || number(field(&rows[1], "assetDate"))? == millis),
                 )?;
                 hash(json!([scope, version, cutoff, bytes, millis]).to_string())
+            } else if let Some(policy) = elapsed_policy {
+                // Invalidate midnight approvals and never accept a legacy
+                // cutoff proof for the wider elapsed-day selection.
+                hash(json!(["elapsed-v1", scope, version, policy]).to_string())
             } else {
                 hash(json!([scope, version, cutoff]).to_string())
             };
@@ -450,5 +481,29 @@ impl Library<'_, '_> {
             "restored-local"
         });
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod age_tests {
+    use super::*;
+
+    #[test]
+    fn elapsed_days_are_inclusive_and_snapshots_cannot_advance_time() {
+        let now = 1_700_000_000_000;
+        assert_eq!(elapsed("2:0:0", now).ok(), Some(now - 2 * DAY_MS + 1));
+        assert_eq!(elapsed("0:0:0", now).ok(), Some(now + 1));
+        assert_eq!(elapsed("0:1699999999:0", now).ok(), Some(now - 999));
+        for spec in [
+            "0:1700000001:0",
+            "2:1:0",
+            "36501:0:0",
+            "-1:0:0",
+            "0:0:1",
+            "2:0:86401",
+            "0:1:0:0",
+        ] {
+            assert!(elapsed(spec, now).is_err());
+        }
     }
 }

@@ -7,7 +7,7 @@ import re
 import subprocess
 import tempfile
 
-from policy_pairs import AGE, MEDIA, MOVIE, EXISTING, DATE, CLEAN, CASES, EXTRA, manifest, flags, listing, source, digest, bound
+from policy_pairs import snapshot, AGE, MEDIA, MOVIE, EXISTING, DATE, CLEAN, CASES, EXTRA, manifest, flags, listing, source, digest, bound
 
 
 class Approvals:
@@ -120,8 +120,7 @@ def collect(exe,ca,port,profile,root,start,trace,confidential,server,owner):
             if name in AGE:
                 ref=Path(os.environ["FL_INSTALLED_OPTIONS"]).with_name("policy-reference.json")
                 lib.dates=json.loads(ref.read_bytes())["cases"][name][0]["dates"]
-                import time
-                assert abs(time.time()-lib.dates["clock"])<3600
+                assert lib.dates==snapshot(name)
             adopt=name.endswith("adopt-existing")
             listing_case=flag.startswith("delete-list")
             if adopt or name=="adoption-off":
@@ -148,7 +147,10 @@ def collect(exe,ca,port,profile,root,start,trace,confidential,server,owner):
                 case=start(mode)
                 before=manifest(folder)
                 prior=len(lib.writes)
-                with subprocess.Popen(argv,cwd=folder,env=dict(os.environ,PATH="/nonexistent"),stdout=subprocess.PIPE,
+                env=dict(os.environ,PATH="/nonexistent")
+                if lib.dates:
+                    env["TZ"]=lib.dates["zone"]
+                with subprocess.Popen(argv,cwd=folder,env=env,stdout=subprocess.PIPE,
                                       stderr=subprocess.PIPE,stdin=subprocess.DEVNULL) as child:
                     if "--confirm-write" in argv and label!="wrong-proof":
                         witness.pending=(case,child,tuple(keys))
@@ -248,10 +250,17 @@ def collect(exe,ca,port,profile,root,start,trace,confidential,server,owner):
                 policy("undo",["asset"],opts+["--restore"],proof)
             else:
                 opts=flags(name)
-                if name in AGE and name!="zero-days":
+                if name in AGE:
+                    opts+=["--as-of",str(lib.dates["clock"])]
+                if name in AGE and name not in ("zero-days","spring"):
                     policy("batch",MEDIA,opts,status=1)
                     policy("recent",["second"],opts,status=1)
                     proof=policy("preview",["asset"],opts)
+                    if name=="edge":
+                        # The second member becomes eligible one second later.
+                        advanced=opts[:-1]+[str(lib.dates["clock"]+1)]
+                        policy("expired",["asset"],advanced,proof,1)
+                        assert not lib.writes
                     policy("commit",["asset"],opts,proof)
                     assert lib.writes==["asset"]
                     listing_file.unlink()

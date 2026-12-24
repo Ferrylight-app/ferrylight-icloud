@@ -1,6 +1,6 @@
 """Plan or confirm verified backup actions on the disposable local HTTPS profile."""
 import argparse
-from datetime import datetime
+from datetime import datetime, timedelta
 import json
 import math
 import os
@@ -60,6 +60,7 @@ def policy():
     import re
     p=Arguments(allow_abbrev=False)
     p.add_argument("--direct-policy",action="store_true")
+    p.add_argument("--as-of",type=int)
     p.add_argument("--client",required=True)
     p.add_argument("--local-ca")
     p.add_argument("--port",type=int)
@@ -88,7 +89,8 @@ def policy():
     columns=(a.asset_id,a.master_id,a.downloaded_name)
     count=len(a.asset_id)
     shared=a.library!="PrimarySync"
-    if (count>32 or any(len(c)!=count or len(set(c))!=count for c in columns)
+    if (a.as_of is not None and (a.keep_icloud_recent_days is None or not 0<a.as_of<=int(time.time()))
+        or count>32 or any(len(c)!=count or len(set(c))!=count for c in columns)
         or count>1 and cleanup
         or shared and (not a.prune_orphans or not re.fullmatch("SharedSync-[A-Za-z0-9_-]{1,100}",a.library)
                        or not re.fullmatch("[A-Za-z0-9_-]{1,128}",a.shared_owner or ""))
@@ -110,11 +112,23 @@ def policy():
         op="restore-local" if a.restore else "plan-cleanup" if a.dry_run else "quarantine"
     else:
         op="plan-retention" if a.dry_run else "apply-retention"
-        # Whole-second cutoffs would invalidate approval on every new process.
+        # Explicit snapshots may only make the elapsed age smaller.
         days=a.keep_icloud_recent_days or 0
         if not 0<=days<=36500:
             return 2
-        params=[str((int(time.time())//86400-days)*86400000)]
+        params=[str(int(time.time())//86400*86400000)]
+        if a.keep_icloud_recent_days is not None:
+            # icloudpd subtracts local datetimes with the same timezone.
+            # Bind the offset correction to the proof. A skipped or repeated
+            # local boundary needs review rather than guessing a fold.
+            now=a.as_of or int(time.time())
+            wall=datetime.fromtimestamp(now)-timedelta(days=days)
+            first=int(wall.replace(fold=0).timestamp())
+            second=int(wall.replace(fold=1).timestamp())
+            if first!=second or first<=0 or datetime.fromtimestamp(first)!=wall:
+                return 2
+            adjustment=first-(now-days*86400)
+            params=[f"elapsed:{days}:{a.as_of or 0}:{adjustment}"]
         if a.delete_list:
             limit=50 if a.delete_list_max is None else a.delete_list_max
             if not 1<=limit<=100:

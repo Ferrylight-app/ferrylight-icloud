@@ -1,5 +1,6 @@
 """Validate independent observations before comparing per-switch effects."""
 import re
+import json
 from acceptance import OPTIONS, SOURCE
 from delivery import require
 from option_matrix import args, stamp, digest, FLAGS, MAIL, MEDIA, network
@@ -56,6 +57,9 @@ def audit(reports,native):
         for side,(a,b) in enumerate(zip(left,right,strict=True)):
             for row in (a,b):
                 fields=set("watch source id argv status out err parts files mail server profile peak".split())
+                if row is a and name in ("adp-web-access","webui-api","webui-host"):
+                    fields.add("stream")
+                    require(row["stream"]==digest(json.dumps([row["id"],row["source"],row["raw"],row["out"]]).encode()))
                 require(set(row)==(fields|{"raw"} if row is a else fields|{"browser","body","port"}))
                 require(row["argv"]==args(name,side) and row["source"]==stamp(name))
                 require(type(row["status"]) is int and type(row["peak"]) is int)
@@ -380,7 +384,7 @@ def compare(reports,policies,automation,required):
                     for case in AGE:
                         old=left[case][-1]
                         selected=next(x for x in right[case] if x["step"]=="commit")
-                        keys=["asset","second"] if case=="zero-days" else ["asset"]
+                        keys=["asset","second"] if case in ("zero-days","spring") else ["asset"]
                         require(old["source"]==selected["source"] and old["after"]==selected["after"])
                         require(old["trashed"]==selected["trashed"]==["p"+k for k in keys] and selected["writes"]==keys)
                     effect(left["mixed"][-1]["trashed"]!=left["zero-days"][-1]["trashed"],"age selection unchanged")

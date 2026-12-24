@@ -178,9 +178,12 @@ def auth_log(out,root):
     # with only the observed private directory and timestamp made portable.
     assert out.endswith(b"\n")
     lines=[]
+    original=[]
     for line in out.decode().splitlines():
         assert re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} .+",line)
         lines.append(line[20:].replace(str(root),"<root>"))
+        original.append(line[:20]+lines[-1].replace("<root>",str(root)))
+    assert ("\n".join(original)+"\n").encode()==out
     return digest(("\n".join(lines)+"\n").encode())
 
 
@@ -223,6 +226,9 @@ def collect(output,selected):
                         result[name].append(dict(raw=digest(out),id=secrets.token_hex(16),argv=args(name,side),source=stamp(name),watch=watch,status=p.returncode,parts=parts.close(),out=parsed or digest(out),
                                                  err=digest(err),files=files(root),server=peer.calls,mail=received.copy(),peak=peer.counter.peak,
                                                  profile=[(root/d/"alice").exists() for d in (".pyicloud","private")]))
+                        if parsed:
+                            row=result[name][-1]
+                            row["stream"]=digest(json.dumps([row["id"],row["source"],row["raw"],parsed]).encode())
         from option_matrix import terminal_progress
         tty=terminal_progress(None,work,peer)
         peer.shutdown()

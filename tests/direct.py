@@ -1529,6 +1529,7 @@ with tempfile.TemporaryDirectory() as tmp:
         run(step,stage,1,source,behavior=step)
     proof=run("keep-plan",stage,0,"planned",behavior="safe-ok")["confirmation"]
     command=["apply-retention",*target,"123456790"]
+    run("legacy-denied",["apply-retention",*target,"elapsed:2:0:0",proof],1,"approval",behavior="safe-ok")
     run("keep-denied",command+[rnd()],1,"approval",behavior="safe-ok")
     run("keep-switch",command+[proof],1,"validate",behavior="switch")
     assert not kept["trash"]

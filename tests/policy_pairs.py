@@ -19,13 +19,39 @@ CLEAN=("auto-delete","prune-orphans","prune-orphans-adopt-existing")
 NAMES=(*CLEAN,"delete-after-download","keep-icloud-recent-days","delete-list","delete-list-allow-undated","delete-list-max")
 
 
-AGE=("mixed","unknown-age","zero-days","whole-days")
+# Epoch seconds shared by two subprocesses. The spring and autumn
+# pairs span a DST change. Hours before the threshold are not rounded.
+DAY=86400
+NOON=1700049600  # 2023-11-15 12:00 UTC
+AGE={
+    "mixed":(NOON,3*DAY,DAY,"UTC"),
+    "unknown-age":(NOON,3*DAY,None,"UTC"),
+    "zero-days":(NOON,3600,0,"UTC"),
+    "whole-days":(NOON,2*DAY+43201,DAY,"UTC"),
+    "morning":(NOON,54*3600,DAY,"UTC"),
+    "edge":(NOON,2*DAY,2*DAY-1,"UTC"),
+    "edge-plus":(NOON,2*DAY+1,2*DAY-1,"UTC"),
+    "midnight":(NOON+43200,2*DAY,2*DAY-1,"UTC"),
+    "tokyo":(NOON,2*DAY,2*DAY-1,"Asia/Tokyo"),
+    "west":(NOON,54*3600,2*DAY-1,"America/Los_Angeles"),
+    "spring":(1710158400,3*DAY,47*3600+1800,"America/Los_Angeles"),
+    "autumn":(1730721600,3*DAY,48*3600+1800,"America/Los_Angeles"),
+    "future":(NOON,0,-1,"UTC"),
+}
+
+
+def snapshot(name):
+    clock,first,second,zone=AGE[name]
+    return dict(clock=clock,asset=clock-first,second=None if second is None else clock-second,zone=zone)
+
+
+
 CASES=(*NAMES,*AGE,"partial","limit","undated","adoption-off")
 EXTRA={**dict.fromkeys(AGE,"keep-icloud-recent-days"),"adoption-off":"prune-orphans","partial":"delete-after-download","limit":"delete-list-max","undated":"delete-list-allow-undated"}
 
 
 def flags(name):
-    if name in AGE: return ["--keep-icloud-recent-days","0" if name=="zero-days" else "2"]
+    if name in AGE: return ["--keep-icloud-recent-days","0" if name in ("zero-days","future") else "2"]
     if name=="adoption-off": return ["--prune-orphans"]
     if name=="limit":
         return ["--delete-list","list","--delete-list-max","1"]
@@ -99,13 +125,7 @@ def reference(output,selected=CASES):
                     argv+=["-d","out","--folder-structure","none"]
                 argv+=flags(name)
                 peer.flag=name
-                peer.dates=None
-                if name in AGE:
-                    import time
-                    now=int(time.time())
-                    peer.dates=dict(clock=now,asset=now-3*86400,second=now-86400)
-                    if name=="unknown-age": peer.dates["second"]=None
-                    if name=="whole-days": peer.dates["asset"]=(now//86400-2)*86400-1
+                peer.dates=snapshot(name) if name in AGE else None
                 peer.removed=set()
                 steps=[]
                 for step in range(5 if name=="auto-delete" else 3 if existing or name=="partial" else 3 if shared else 1):
@@ -122,6 +142,8 @@ def reference(output,selected=CASES):
                     peer.calls=[]
                     env=dict(PATH="/usr/bin:/bin",HOME=work,LC_ALL="C.UTF-8",TZ="UTC",PYTHONPATH=os.environ["PYTHONPATH"],
                              PYTHON_KEYRING_BACKEND="keyring.backends.null.Keyring")
+                    if peer.dates:
+                        env.update(FL_POLICY_CLOCK=str(peer.dates["clock"]),TZ=peer.dates["zone"])
                     cmd=[sys.executable,"-B",Path(__file__).with_name("option_peer.py").resolve(),str(peer.server_port),"0",*argv]
                     if dry: cmd.append("--dry-run")
                     before=manifest(folder)
