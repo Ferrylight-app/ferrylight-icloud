@@ -358,8 +358,8 @@ impl Direct<'_> {
             }
             #[cfg(target_os = "linux")]
             (
-                "plan-retention" | "apply-retention" | "plan-cleanup" | "quarantine"
-                | "restore-local",
+                "plan-retention" | "apply-retention" | "plan-cleanup" | "quarantine" | "plan-list"
+                | "apply-list" | "plan-adopt" | "apply-adopt" | "restore-local",
                 [asset, master, name, rest @ ..],
             ) => lib.safety(op, asset, id(master)?, name, rest),
             ("check-retention", [asset, master, name, cutoff]) => {

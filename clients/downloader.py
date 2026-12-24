@@ -100,7 +100,11 @@ def main(args):
         flags=flags[:1]
     if flags in (["--help"],["-h"]):
         if mode=="direct":
-            print("direct -u PROFILE [-u PROFILE ...] (--auth-only | --list-albums | --list-libraries) [--password-provider keyring|console|parameter [--password -] [--mfa-provider console [--mfa-no-auto-push]] [--cookie-directory PRIVATE_DIRECTORY] [--adp-web-access] [--webui-api]] [--watch-with-interval SECONDS [--webui-api [--webui-host 127.0.0.1]]] [--notification-script ABSOLUTE_PATH] [--smtp-host 127.0.0.1 --smtp-port PORT --notification-email ADDRESS [--notification-email-from ADDRESS] [--smtp-username ADDRESS --smtp-password - | --smtp-no-tls]] [--no-progress-bar] [--log-level LEVEL] [--library PrimarySync] [--domain com]")
+            print("direct -u PROFILE -d DIR --asset-id ID --master-id ID --downloaded-name FILE "
+                  "(--delete-after-download | --keep-icloud-recent-days DAYS | --delete-list TSV "
+                  "[--delete-list-allow-undated] [--delete-list-max N] | --auto-delete | --prune-orphans "
+                  "[--prune-orphans-adopt-existing]) (--dry-run | --confirm-write HASH) [--restore]")
+            print("direct -u PROFILE [-u PROFILE ...] (--auth-only | --list-albums | --list-libraries) [--password-provider keyring|console|parameter [--password -] [--mfa-provider console [--mfa-no-auto-push]] [--cookie-directory PRIVATE_DIRECTORY] [--adp-web-access] [--webui-api]] [--watch-with-interval SECONDS [--webui-api [--webui-host 127.0.0.1]]] [--notification-script ABSOLUTE_PATH] [--smtp-host 127.0.0.1 --smtp-port PORT --notification-email ADDRESS [--notification-email-from ADDRESS] [--smtp-username ADDRESS --smtp-password - | --smtp-no-tls]] [--no-progress-bar] [--log-level LEVEL] [--library PrimarySync] [--domain com|cn]")
             return 0
         if mode=="sync":
             print("sync -u PROFILE -d PRIVATE_CACHE [-u PROFILE -d PRIVATE_CACHE ...] [--watch-with-interval SECONDS] [--no-progress-bar]")
@@ -121,8 +125,10 @@ def main(args):
     direct=mode=="direct"
     if direct and any(x.partition("=")[0]=="--client" for x in flags):
         raise ValueError()
+    policy=direct and any(x.partition("=")[0] in ("--auto-delete","--delete-list","--delete-after-download",
+                                             "--keep-icloud-recent-days","--prune-orphans") for x in flags)
     if direct:
-        mode="automation"
+        mode="retention" if policy else "automation"
     reason=None if direct else validate(flags)
     if reason:
         print(reason)
@@ -130,6 +136,15 @@ def main(args):
     cloud=str(root/"ferrylight-cloud")
     if mode=="gateway":
         cmd=[str(root/"ferrylight-fetch")]
+        if "--use-os-locale" in flags:
+            import locale
+            flags.remove("--use-os-locale")
+            try:
+                locale.setlocale(locale.LC_ALL,"")
+            except locale.Error:
+                print("Default locale",file=sys.stderr)
+        import calendar, json
+        os.environ["FERRYLIGHT_MONTHS"]=json.dumps(list(calendar.month_name)[1:])
         if "--only-print-filenames" in flags and not any(flag.partition("=")[0]=="--folder-structure" for flag in flags):
             flags=["--folder-structure","{:%Y/%m/%d}",*flags]
         # Keep the native catalog-only preview available outside this adapter.
@@ -147,7 +162,7 @@ def main(args):
             script=Path(__file__).resolve().with_name(mode+".py")
             cmd=[sys.executable,"-I",str(script)]
         if direct:
-            cmd.append("--direct-profiles")
+            cmd.append("--direct-policy" if policy else "--direct-profiles")
         if sync:
             cmd.append("--sync-catalog")
         if mode!="mirror":

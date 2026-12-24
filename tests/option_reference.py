@@ -2,14 +2,13 @@
 import json
 import os
 import secrets
-import signal
 import subprocess
 import sys
 import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
-from option_matrix import Requests, bound, Parts, MAIL, FLAGS, args, files, digest, network, prepare, stamp
+from option_matrix import communicate, environment, Requests, bound, Parts, MAIL, FLAGS, args, files, digest, network, prepare, stamp
 from local_notices import sink
 
 class Peer(BaseHTTPRequestHandler):
@@ -122,18 +121,13 @@ def collect(output,selected):
                         received.clear()
                         cmd=[sys.executable,"-B",Path(__file__).with_name("option_peer.py").resolve(),str(peer.server_port),port,*argv]
                         parts=Parts(root)
-                        with subprocess.Popen(cmd,cwd=root,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE) as p:
+                        with subprocess.Popen(cmd,cwd=root,env=environment(env,root,name),stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE) as p:
                             stdin=secret.encode()+b"\n" if "--smtp-password" in argv else b"123456\n" if name.startswith("mfa-") else b""
-                            try:
-                                out,err=p.communicate(stdin,timeout=5 if name=="watch-with-interval" and side else 35)
-                            except subprocess.TimeoutExpired:
-                                assert name=="watch-with-interval" and side
-                                p.send_signal(signal.SIGINT)
-                                out,err=p.communicate(timeout=4)
+                            out,err,watch=communicate(p,stdin,name=="watch-with-interval" and side)
                         assert secret.encode() not in out+err
                         if os.getenv("DEBUG_OPTION"):
                             print(name,side,p.returncode,peer.calls[:10],received,len(files(root)),flush=True)
-                        result[name].append(dict(id=secrets.token_hex(16),argv=args(name,side),source=stamp(name),status=p.returncode,parts=parts.close(),out=digest(out),
+                        result[name].append(dict(id=secrets.token_hex(16),argv=args(name,side),source=stamp(name),watch=watch,status=p.returncode,parts=parts.close(),out=digest(out),
                                                  err=digest(err),files=files(root),server=peer.calls,mail=received.copy(),peak=peer.counter.peak,
                                                  profile=[(root/d/"alice").exists() for d in (".pyicloud","private")]))
         peer.shutdown()
@@ -141,4 +135,6 @@ def collect(output,selected):
 
 
 if __name__=="__main__":
+    import signal
+    signal.signal(signal.SIGINT,signal.default_int_handler)
     collect(sys.argv[1],sys.argv[2:] or FLAGS)

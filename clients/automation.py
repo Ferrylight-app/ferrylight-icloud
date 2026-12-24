@@ -545,7 +545,7 @@ def direct_profiles(args):
     parser.add_argument("--no-progress-bar",action="store_true")
     parser.add_argument("--log-level",choices=["debug","info","error"],default="info")
     parser.add_argument("--library",default="PrimarySync")
-    parser.add_argument("--domain",choices=["com"])
+    parser.add_argument("--domain",choices=["com","cn"])
     group=parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--auth-only",action="store_true")
     group.add_argument("--list-libraries",action="store_true")
@@ -557,6 +557,8 @@ def direct_profiles(args):
             (a.local_ca is None)!=(a.port is None) or a.port is not None and
             (not 0<a.port<65536 or not a.local_ca) or
             a.notification_script and not Path(a.notification_script).is_absolute()):
+        parser.error("")
+    if a.domain=="cn" and (not a.auth_only or a.adp_web_access):
         parser.error("")
     if a.adp_web_access and (not a.auth_only or len(a.username)!=1 or a.watch_with_interval or a.password or a.password_provider not in (None,"keyring")):
         parser.error("")
@@ -631,7 +633,9 @@ def profile_loop(a,feed,mail_secret):
         feed.snapshot=dict(states[i],profiles=states.copy())
     peer=[] if a.port is None else ["--local-ca",a.local_ca,"--port",str(a.port)]
     op=["relogin"] if a.password_provider=="console" else ["restore"] if a.auth_only else ["libraries"] if a.list_libraries else ["albums",a.library]
-    if a.cookie_directory and a.password_provider=="console":
+    if a.domain=="cn":
+        peer.append("--cn")
+    if (a.cookie_directory or a.domain=="cn") and a.password_provider=="console":
         op=["login"] # the library refuses to overwrite an existing profile
     if a.adp_web_access:
         op=["web-access"]

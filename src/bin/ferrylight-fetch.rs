@@ -179,6 +179,7 @@ impl Options {
                 | "--allow-loopback"
                 | "--list-libraries"
                 | "--list-albums"
+                | "--keep-unicode-in-filenames"
                 | "--skip-photos"
                 | "--skip-screenshots"
                 | "--set-exif-datetime"
@@ -385,7 +386,7 @@ impl Options {
         }
         if !matches!(
             o.get("--folder-structure"),
-            None | Some("none" | "{:%Y}" | "{:%Y/%m}" | "{:%Y/%m/%d}")
+            None | Some("none" | "{:%Y/%B}" | "{:%Y}" | "{:%Y/%m}" | "{:%Y/%m/%d}")
         ) || !matches!(
             o.get("--align-raw"),
             None | Some("as-is" | "alternative" | "original")
@@ -841,6 +842,26 @@ fn pass(o: &Options, probes: &Probes, cache: &mut Option<(Vec<u8>, Catalog)>) ->
                 }
                 _ => format!("{id}.{version}"),
             };
+            let keep = o.has("--keep-unicode-in-filenames");
+            let name = if let ("original", Some(base)) = (version, catalog.original_basename(id)?) {
+                if (!safe(base) && !ferrylight_icloud::transfer::unicode_leaf(base))
+                    || !matches!(
+                        base.rsplit_once('.')
+                            .map(|(_, e)| e.to_ascii_lowercase())
+                            .as_deref(),
+                        Some("jpeg" | "jpg" | "heic" | "png" | "mov" | "mp4" | "dng")
+                    )
+                {
+                    return Err(Error::UnsafePath);
+                }
+                if keep {
+                    base.to_owned()
+                } else {
+                    base.chars().filter(char::is_ascii).collect()
+                }
+            } else {
+                name
+            };
             for pattern in &o.excludes {
                 if filter::matches_name(pattern, &name, &mut budget)? {
                     continue 'versions;
@@ -853,7 +874,7 @@ fn pass(o: &Options, probes: &Probes, cache: &mut Option<(Vec<u8>, Catalog)>) ->
             } else {
                 name
             };
-            if !safe(&name) {
+            if !(safe(&name) || keep && ferrylight_icloud::transfer::unicode_leaf(&name)) {
                 return Err(Error::UnsafePath);
             }
             let companion = version.starts_with("live-");
@@ -869,7 +890,24 @@ fn pass(o: &Options, probes: &Probes, cache: &mut Option<(Vec<u8>, Catalog)>) ->
             let child;
             if let Some(style) = o.get("--folder-structure").filter(|v| *v != "none") {
                 let date = catalog.calendar(id)?.replace('-', "/");
+                let localized;
                 let prefix = match style {
+                    "{:%Y/%B}" => {
+                        let months: [String; 12] = serde_json::from_str(
+                            &std::env::var("FERRYLIGHT_MONTHS").map_err(|_| Error::UnsafePath)?,
+                        )
+                        .map_err(|_| Error::UnsafePath)?;
+                        let index = date[5..7].parse::<usize>().map_err(|_| Error::UnsafePath)?;
+                        let month = months.get(index.wrapping_sub(1)).ok_or(Error::UnsafePath)?;
+                        if month.is_empty()
+                            || month.len() > 48
+                            || !month.chars().all(char::is_alphabetic)
+                        {
+                            return Err(Error::UnsafePath);
+                        }
+                        localized = format!("{}/{}", &date[..4], month);
+                        &localized[..]
+                    }
                     "{:%Y}" => &date[..4],
                     "{:%Y/%m}" => &date[..7],
                     _ => &date,

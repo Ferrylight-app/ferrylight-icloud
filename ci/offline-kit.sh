@@ -69,7 +69,7 @@ test "$(adb shell getprop ro.product.cpu.abi | tr -d '\r')" = x86_64
 adb install "$apk"
 python3 -B - <<'PY'
 import base64,gzip,hashlib,json,subprocess,time,budget
-import offline_report
+import offline_report,secrets
 from pathlib import Path
 out=[]
 pids=set()
@@ -78,18 +78,23 @@ for phase in ('initial','reopened'):
         return subprocess.check_output(['adb',*args],text=True,timeout=25)
     adb('shell','am','force-stop','org.ferrylight.lab.offline')
     adb('logcat','-c')
-    adb('shell','am','start','-W','-n','org.ferrylight.lab.offline/.Check',*(['--ez','timing','true'] if phase=='reopened' else []))
+    launch=secrets.token_hex(16)
+    adb('shell','am','start','-W','-n','org.ferrylight.lab.offline/.Check','--es','launch',launch,*(['--ez','timing','true'] if phase=='reopened' else ['--ez','recreate','true']))
     # logcat -c alone cannot identify the launch which wrote a record.
     pid=adb('shell','pidof','org.ferrylight.lab.offline').strip()
     assert pid.isdecimal() and pid not in pids, (phase,"expected one fresh process")
     def records(tag):
         return adb('logcat','-b','main','--pid='+pid,'-d','-v','raw','-s',tag+':I')
     for _ in range(30):
+        if phase=='initial' and 'ready' not in records('OfflineRecreated').splitlines():
+            time.sleep(.5)
+            continue
         log=records('OfflineCheck')
         rows=[s for s in log.splitlines() if s.startswith('{')]
         if rows: break
         time.sleep(.5)
-    out.append(offline_report.check(rows,pid,pids,phase,Path("REVISION").read_text().strip()))
+    else: raise ValueError(phase+" missing recreation or report")
+    out.append(offline_report.check(rows,pid,pids,phase,Path("REVISION").read_text().strip(),launch))
 report=dict(environment="emulator",apk=hashlib.sha256(Path('Ferrylight-Offline-Check.apk').read_bytes()).hexdigest(),results=out)
 Path('../emulator.json').write_text(json.dumps(report,indent=2)+'\n')
 print(json.dumps(report))

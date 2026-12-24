@@ -70,7 +70,7 @@ mod linux {
         PathBuf::from(format!("/proc/self/fd/{}", f.as_raw_fd()))
     }
     fn checked(name: &str) -> Result<(), Error> {
-        if safe(name) {
+        if safe(name) || super::super::unicode_leaf(name) {
             Ok(())
         } else {
             Err(Error::UnsafePath)
@@ -194,14 +194,20 @@ mod linux {
             self.dir.sync_all().map_err(io)
         }
 
-        /// Descend only into numeric capture date components through pinned descriptors.
+        /// Descend only into capture date components through pinned descriptors.
         pub fn dated(&self, relative: &str, create: bool) -> Result<Option<Self>, Error> {
             use std::os::unix::fs::DirBuilderExt;
             let mut dir = self.dir.try_clone().map_err(io)?;
             for (i, key) in relative.split('/').enumerate() {
+                let month = i == 1
+                    && relative.split('/').count() == 2
+                    && !key.is_empty()
+                    && key.len() <= 48
+                    && key.chars().all(char::is_alphabetic);
                 if i >= 3
-                    || key.len() != if i == 0 { 4 } else { 2 }
-                    || !key.bytes().all(|b| b.is_ascii_digit())
+                    || (!month
+                        && (key.len() != if i == 0 { 4 } else { 2 }
+                            || !key.bytes().all(|b| b.is_ascii_digit())))
                 {
                     return Err(Error::UnsafePath);
                 }

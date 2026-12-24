@@ -98,6 +98,22 @@ pub fn safe(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
 }
 
+/// Conservative opt-in for single Unicode leaf names. No marks, controls,
+/// lookalike path delimiters, leading dots or ASCII device names.
+pub fn unicode_leaf(name: &str) -> bool {
+    !name.is_ascii()
+        && name.len() <= 120
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || "._-".contains(c))
+        && safe(
+            &name
+                .chars()
+                .map(|c| if c.is_ascii() { c } else { '_' })
+                .collect::<String>(),
+        )
+}
+
 #[cfg(target_os = "linux")]
 fn io(error: std::io::Error) -> Error {
     if error.kind() == ErrorKind::AlreadyExists {

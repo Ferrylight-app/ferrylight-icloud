@@ -95,6 +95,9 @@ class Handler(BaseHTTPRequestHandler):
             item = dict(id="asset", kind="image", asset={"assetDate": {"value": 500}},
                         master={"resOriginalRes": {"value": dict(size=len(blob), sha256=hashlib.sha256(blob).hexdigest())}})
             if mode=="matrix": item["asset"]["assetDate"]["value"]=1700000000000
+            if mode=="matrix-unicode":
+                item["asset"]["assetDate"]["value"]=1700000000000
+                item["master"]["filenameEnc"]={"type":"STRING","value":"café.JPG"}
             page = dict(zone="PrimarySync", status=200, changes=[] if more else [item])
             if "&base=" in self.path:
                 base=self.path.split("&base=",1)[1].split("&")[0]
@@ -111,6 +114,8 @@ class Handler(BaseHTTPRequestHandler):
             if mode=="subset" and not more:
                 page["changes"].append(dict(item,id="second"))
                 page["albums"]=[dict(id="album",kind="album",name="Park",members=["second"])]
+            if mode=="matrix-unicode" and not more:
+                page["changes"].append(dict(item,id="second",master=dict(item["master"],filenameEnc={"type":"STRING","value":"second.JPG"})))
             if mode in ("two","matrix") and not more:
                 page["changes"].append(dict(item,id="second"))
             if mode == "video":

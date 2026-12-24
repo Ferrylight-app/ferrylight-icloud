@@ -23,6 +23,7 @@ impl Component {
         let m = f.metadata()?;
         check(
             m.is_file()
+                && m.uid() == File::open(".")?.metadata()?.uid()
                 && m.nlink() == 1
                 && m.mode() & 0o077 == 0
                 && (1..=1 << 34).contains(&m.len())
@@ -128,6 +129,105 @@ impl Library<'_, '_> {
         Err(Failure)
     }
 
+    // Existing bytes become managed only after complete selection, a full
+    // remote read and a second invocation with the same inode and proof.
+    fn adopt(
+        &mut self,
+        asset: &str,
+        master: &str,
+        name: &str,
+        planning: bool,
+        args: &[String],
+    ) -> Result<()> {
+        check(args.len() == usize::from(!planning))?;
+        let key = hash(json!([self.key, master, name]).to_string());
+        check(
+            self.session.state["copies"][&key].is_null()
+                && self.session.state["heldCopies"][&key] != true
+                && self.session.state["copies"]
+                    .as_object()
+                    .is_none_or(|v| v.len() < 32),
+        )?;
+        let version = self.selection(asset, master, Some(u64::MAX))?;
+        let rows = self.lookup(&[master, asset])?;
+        let original = &rows[0];
+        let rev = tag(original)?;
+        let mut parts = Vec::new();
+        for (resource, path) in [
+            ("resOriginalRes", name.to_owned()),
+            ("resOriginalVidComplRes", format!("{name}.mov")),
+        ] {
+            if resource == "resOriginalVidComplRes" && field(original, resource).is_null() {
+                break;
+            }
+            let mut file = options().open(&path)?;
+            let m = file.metadata()?;
+            check(
+                m.is_file()
+                    && m.uid() == File::open(".")?.metadata()?.uid()
+                    && m.nlink() == 1
+                    && m.mode() & 0o077 == 0
+                    && m.len() == number(&field(original, resource)["size"])?
+                    && (1..=1 << 34).contains(&m.len()),
+            )?;
+            let mut h = Sha256::new();
+            let mut buf = [0; 65536];
+            let mut left = m.len();
+            while left > 0 {
+                self.session.active()?;
+                let n = file.read(&mut buf)?;
+                check(n > 0 && n as u64 <= left)?;
+                h.update(&buf[..n]);
+                left -= n as u64;
+            }
+            parts.push(Component {
+                visible: path,
+                held: format!(".hold-{key}.adopt"),
+                identity: json!([m.dev(), m.ino()]),
+                digest: crate::hex(&h.finalize()),
+            });
+        }
+        let movie = parts.get(1).map(|p| p.digest.as_str());
+        self.verify_remote(
+            master,
+            asset,
+            &parts[0].digest,
+            movie,
+            Some((rev, &version, false)),
+        )?;
+        check(self.selection(asset, master, Some(u64::MAX))? == version)?;
+        for part in &parts {
+            check(!part.verify(self.session)?)?;
+        }
+        let receipt = json!({"tag":rev,"still":parts[0].digest,"motion":movie,"ownership":parts.iter().map(|p|&p.identity).collect::<Vec<_>>()});
+        let meta = File::open(".")?.metadata()?;
+        let scope = hash(
+            json!([
+                self.key,
+                asset,
+                master,
+                name,
+                meta.dev(),
+                meta.ino(),
+                receipt
+            ])
+            .to_string(),
+        );
+        let proof = hash(json!(["adopt", scope, version]).to_string());
+        self.session.stage("approval");
+        if planning {
+            self.session.result["confirmation"] = json!(proof);
+            self.session.stage("planned");
+        } else {
+            check(args[0] == proof)?;
+            self.session.state["copies"][key] = receipt;
+            self.session.state["baselines"][scope] = json!(version);
+            self.session.pending = true;
+            self.session.stage("adopted");
+        }
+        Ok(())
+    }
+
     pub(in super::super) fn safety(
         &mut self,
         op: &str,
@@ -142,8 +242,14 @@ impl Library<'_, '_> {
         let meta = dir.metadata()?;
         check(meta.mode() & 0o077 == 0)?;
         let planning = op.starts_with("plan-");
-        let retention = op.ends_with("retention");
-        check(args.len() == usize::from(retention) + usize::from(!planning))?;
+        let list = op.ends_with("-list");
+        let retention = op.ends_with("retention") || list;
+        if op.ends_with("-adopt") {
+            return self.adopt(asset, master, name, planning, args);
+        }
+        check(
+            args.len() == usize::from(retention) + 2 * usize::from(list) + usize::from(!planning),
+        )?;
         let cutoff = if retention {
             let limit = args[0].parse::<u64>().map_err(|_| Failure)?;
             check(
@@ -202,7 +308,27 @@ impl Library<'_, '_> {
             check(self.session.state["holds"][&scope] == args[0])?;
         } else {
             let version = self.selection(asset, master, cutoff)?;
-            let proof = hash(json!([scope, version, cutoff]).to_string());
+            let proof = if list {
+                let rows = self.lookup(&[master, asset])?;
+                let original = &rows[0];
+                let encoded = text(field(original, "filenameEnc"))?;
+                let same = if original["fields"]["filenameEnc"]["type"] == "STRING" {
+                    encoded == name
+                } else {
+                    B64.decode(encoded).is_ok_and(|v| v == name.as_bytes())
+                };
+                let bytes = args[1].parse::<u64>().map_err(|_| Failure)?;
+                let millis = args[2].parse::<u64>().map_err(|_| Failure)?;
+                check(
+                    same && tag(&rows[1])? == version
+                        && receipt["tag"] == tag(original)?
+                        && number(&field(original, "resOriginalRes")["size"])? == bytes
+                        && (millis == 0 || number(field(&rows[1], "assetDate"))? == millis),
+                )?;
+                hash(json!([scope, version, cutoff, bytes, millis]).to_string())
+            } else {
+                hash(json!([scope, version, cutoff]).to_string())
+            };
             self.session.stage("approval");
             if !planning {
                 check(args.last() == Some(&proof))?;

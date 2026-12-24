@@ -34,7 +34,7 @@ def args(name, side):
         if name.startswith("prune"):
             base+=["--library","SharedSync-one"]
         if not name.startswith("delete-list"):
-            base+=["--directory","out","--folder-structure","none"]
+            base+=["--directory","out","--folder-structure","{:%Y/%B}" if name=="use-os-locale" else "none"]
         if name.startswith("delete-list-"):
             base+=["--delete-list","list"]
         if name=="prune-orphans-adopt-existing":
@@ -134,3 +134,37 @@ class Parts:
             return names
         finally:
             os.close(self.fd)
+
+
+def environment(env,root,name):
+    if name=="use-os-locale":
+        # Synthetic LC_TIME with an unmistakable change, independent of installed language packs.
+        data=Path("/usr/lib/locale/C.utf8/LC_TIME").read_bytes()
+        assert b"November" in data
+        time_dir=root/"locales"/"zz_ZZ"
+        time_dir.mkdir(parents=True)
+        (time_dir/"LC_TIME").write_bytes(data.replace(b"November",b"Novembre").replace("November".encode("utf-32le"),"Novembre".encode("utf-32le")))
+        env.pop("LC_ALL",None)
+        env.update(LANG="C.UTF-8",LC_TIME="zz_ZZ",LOCPATH=str(time_dir.parent))
+    return env
+
+
+def communicate(p,data,watch):
+    import signal
+    import subprocess
+    started=time.monotonic_ns()
+    try:
+        out,err=p.communicate(data,timeout=5 if watch else 35)
+        assert not watch
+        return out,err,None
+    except subprocess.TimeoutExpired:
+        assert watch and p.poll() is None
+        sent=time.monotonic_ns()
+        p.send_signal(signal.SIGINT)
+        try:
+            out,err=p.communicate(timeout=6)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.communicate()
+            raise
+        return out,err,[int(signal.SIGINT),5,(sent-started)//1000000,(time.monotonic_ns()-sent)//1000000,p.returncode]

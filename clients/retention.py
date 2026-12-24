@@ -54,7 +54,87 @@ def entries(path, allow, maximum):
     return records
 
 
+def policy():
+    """Bind one approval to one durable receipt and complete provider traversal."""
+    import fcntl
+    import re
+    p=Arguments(allow_abbrev=False)
+    p.add_argument("--direct-policy",action="store_true")
+    p.add_argument("--client",required=True)
+    p.add_argument("--local-ca")
+    p.add_argument("--port",type=int)
+    p.add_argument("-u","--username",required=True)
+    p.add_argument("-d","--directory",required=True,type=Path)
+    p.add_argument("--asset-id",required=True)
+    p.add_argument("--master-id",required=True)
+    p.add_argument("--downloaded-name",required=True)
+    p.add_argument("--delete-list-max",type=int)
+    p.add_argument("--delete-list-allow-undated",action="store_true")
+    p.add_argument("--prune-orphans-adopt-existing",action="store_true")
+    p.add_argument("--restore",action="store_true")
+    actions=p.add_mutually_exclusive_group(required=True)
+    actions.add_argument("--delete-list",type=Path)
+    actions.add_argument("--delete-after-download",action="store_true")
+    actions.add_argument("--keep-icloud-recent-days",type=int)
+    actions.add_argument("--auto-delete",action="store_true")
+    actions.add_argument("--prune-orphans",action="store_true")
+    mode=p.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--dry-run",action="store_true")
+    mode.add_argument("--confirm-write")
+    a=p.parse_args()
+    cleanup=a.auto_delete or a.prune_orphans
+    if (a.restore and (not cleanup or a.dry_run or a.prune_orphans_adopt_existing)
+        or a.prune_orphans_adopt_existing and not a.prune_orphans
+        or not a.delete_list and (a.delete_list_max is not None or a.delete_list_allow_undated)
+        or (a.port is None)!=(a.local_ca is None) or a.port is not None and not 1024<=a.port<=65535
+        or not re.fullmatch("[A-Za-z0-9_]{1,48}",a.username)
+        or not all(re.fullmatch("[A-Za-z0-9_-]{1,128}",v) for v in (a.master_id,a.asset_id))
+        or not re.fullmatch("[A-Za-z0-9_-][A-Za-z0-9_.-]{0,119}",a.downloaded_name)
+        or not a.dry_run and not re.fullmatch("[a-f0-9]{64}",a.confirm_write)):
+        return 2
+    params=[]
+    if a.prune_orphans_adopt_existing:
+        op="plan-adopt" if a.dry_run else "apply-adopt"
+    elif cleanup:
+        op="restore-local" if a.restore else "plan-cleanup" if a.dry_run else "quarantine"
+    else:
+        op="plan-retention" if a.dry_run else "apply-retention"
+        # Whole-second cutoffs would invalidate approval on every new process.
+        days=a.keep_icloud_recent_days or 0
+        if not 0<=days<=36500:
+            return 2
+        params=[str((int(time.time())//86400-days)*86400000)]
+        if a.delete_list:
+            limit=50 if a.delete_list_max is None else a.delete_list_max
+            if not 1<=limit<=100:
+                return 2
+            rows=entries(a.delete_list,a.delete_list_allow_undated,limit)
+            if list(rows)!=[a.downloaded_name]:
+                return 2
+            row=rows[a.downloaded_name]
+            params.extend([str(row["size"]),str(row["millis"] or 0)])
+            op="plan-list" if a.dry_run else "apply-list"
+    path=Path.cwd()/a.directory
+    if path.resolve(strict=True)!=path:
+        return 2
+    peer=[] if not a.local_ca else ["--local-ca",str(Path(a.local_ca).resolve(strict=True)),"--port",str(a.port)]
+    fd=os.open(path,os.O_DIRECTORY|os.O_NOFOLLOW)
+    try:
+        info=os.fstat(fd)
+        if info.st_uid!=os.geteuid() or info.st_mode&0o077:
+            return 2
+        fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        cmd=[a.client,"direct",*peer,a.username,op,"PrimarySync",a.asset_id,a.master_id,a.downloaded_name,*params]
+        if not a.dry_run:
+            cmd.append(a.confirm_write)
+        return subprocess.run(cmd,cwd=f"/proc/self/fd/{fd}",pass_fds=(fd,),stdin=subprocess.DEVNULL).returncode
+    finally:
+        os.close(fd)
+
+
 def run():
+    if sys.argv[1:2]==["--direct-policy"]:
+        return policy()
     p=Arguments(allow_abbrev=False)
     p.add_argument("--client",required=True,type=Path)
     p.add_argument("--test-ca",required=True)

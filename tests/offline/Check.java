@@ -167,8 +167,18 @@ public final class Check extends Activity {
         }).start();
     }
 
-    @Override public void onCreate(Bundle state) {
-        super.onCreate(state);
+    // Activity recreation must not act as a second cold process launch.
+    private static String processReport;
+    private static String processRevision;
+    private static String processResult;
+    private static boolean automaticTiming;
+    private static boolean recreating;
+
+    private static String abi() {
+        return Build.SUPPORTED_ABIS[0].equals("arm64-v8a") ? "arm64-v8a" : "x86_64";
+    }
+
+    private void checkProcess() {
         String revision = "unknown";
         String result = "FAIL";
         String phase = "initial";
@@ -186,10 +196,26 @@ public final class Check extends Activity {
         } catch (Throwable ignored) {
             result = "FAIL";
         }
-        String abi = Build.SUPPORTED_ABIS[0].equals("arm64-v8a") ? "arm64-v8a" : "x86_64";
+        String abi = abi();
         String report = "{\"version\":\"0.1.0-check\",\"revision\":\"" + revision
             + "\",\"abi\":\"" + abi + "\",\"phase\":\"" + phase + "\",\"result\":\"" + result + "\"}";
-        Log.i("OfflineCheck",report);
+        processReport = report;
+        processRevision = revision;
+        processResult = result;
+        String launch = getIntent().getStringExtra("launch");
+        if (launch != null && launch.matches("[a-f0-9]{32}")) {
+            Log.i("OfflineCheck",report.substring(0,report.length()-1)
+                + ",\"launch\":\"" + launch + "\",\"pid\":" + android.os.Process.myPid() + "}");
+        }
+    }
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        if (processReport == null) checkProcess();
+        String report = processReport;
+        String revision = processRevision;
+        String result = processResult;
+        String abi = abi();
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
         int padding = (int) (24 * getResources().getDisplayMetrics().density);
@@ -211,6 +237,14 @@ public final class Check extends Activity {
         ScrollView scroll = new ScrollView(this);
         scroll.addView(layout);
         setContentView(scroll);
+        if (getIntent().getBooleanExtra("recreate", false)) {
+            if (!recreating) {
+                recreating = true;
+                scroll.post(this::recreate);
+            } else {
+                Log.i("OfflineRecreated","ready");
+            }
+        }
         if (result.equals("PASS")) {
             android.widget.Button button = new android.widget.Button(this);
             button.setText("Run offline benchmark");
@@ -232,7 +266,10 @@ public final class Check extends Activity {
                 }
             });
             layout.addView(save);
-            if (getIntent().getBooleanExtra("timing", false)) measure(button, sha, abi, true);
+            if (getIntent().getBooleanExtra("timing", false) && !automaticTiming) {
+                automaticTiming = true;
+                measure(button, sha, abi, true);
+            }
         }
     }
 }

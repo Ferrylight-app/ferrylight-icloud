@@ -98,6 +98,7 @@ pub struct Direct<'a> {
     cancelled: bool,
     trace: Option<Vec<String>>,
     last_status: Option<u16>,
+    china: bool,
     truncated: bool,
     fields: Vec<String>,
 }
@@ -141,9 +142,16 @@ impl<'a> Direct<'a> {
             cancelled: false,
             trace: None,
             last_status: None,
+            china: false,
             truncated: false,
             fields: Vec::new(),
         })
+    }
+    /// Separate authentication realm. Use a distinct host vault per realm.
+    pub fn china_auth(mut self) -> Self {
+        self.china = true;
+        self.binding = hash(format!("cn:{}", self.binding));
+        self
     }
     fn stage(&mut self, s: &str) {
         self.result["stage"] = json!(s)
@@ -176,6 +184,11 @@ impl<'a> Direct<'a> {
         check(self.host.load()?.as_deref() == Some(&*data))
     }
     fn request(&self, method: &str, host: &str, path: &str) -> ureq::http::request::Builder {
+        let host = match (self.china, host) {
+            (true, AUTH) => "idmsa.apple.com.cn",
+            (true, SETUP) => "setup.icloud.com.cn",
+            _ => host,
+        };
         let origin = self
             .port
             .map_or_else(|| host.into(), |port| format!("127.0.0.1:{port}"));
@@ -251,6 +264,11 @@ impl<'a> Direct<'a> {
         allowed: &[u16],
     ) -> Result<(u16, V)> {
         self.stage(stage);
+        let home = if self.china {
+            "https://www.icloud.com.cn"
+        } else {
+            HOME
+        };
         let prefix = match host {
             AUTH => "/appleauth/auth",
             SETUP | "p00-setup.icloud.com" => "/setup/ws/1",
@@ -267,8 +285,8 @@ impl<'a> Direct<'a> {
                 },
             )
             .header("Accept", "application/json")
-            .header("Origin", HOME)
-            .header("Referer", format!("{HOME}/"))
+            .header("Origin", home)
+            .header("Referer", format!("{home}/"))
             .header("User-Agent", "Mozilla/5.0 Ferrylight");
         if host == AUTH {
             for (key, value) in [
@@ -278,7 +296,7 @@ impl<'a> Direct<'a> {
                 ("X-Apple-Frame-Id", &self.frame),
                 ("X-Apple-OAuth-Response-Mode", "web_message"),
                 ("X-Apple-OAuth-Response-Type", "code"),
-                ("X-Apple-OAuth-Redirect-URI", HOME),
+                ("X-Apple-OAuth-Redirect-URI", home),
                 ("X-Apple-OAuth-Client-Type", "firstPartyAuth"),
                 ("X-Apple-OAuth-Require-Grant-Code", "true"),
             ] {
@@ -327,9 +345,13 @@ impl<'a> Direct<'a> {
                     check(
                         !value.is_empty()
                             && attrs.iter().any(|a| a == "secure")
-                            && attrs
-                                .iter()
-                                .any(|a| a == "domain=.icloud.com" || a == "domain=icloud.com")
+                            && attrs.iter().any(|a| {
+                                if self.china {
+                                    a == "domain=.icloud.com.cn" || a == "domain=icloud.com.cn"
+                                } else {
+                                    a == "domain=.icloud.com" || a == "domain=icloud.com"
+                                }
+                            })
                             && attrs.iter().any(|a| a == "path=/")
                             && !attrs.iter().any(|a| a == "max-age=0"),
                     )?;
@@ -560,8 +582,13 @@ impl<'a> Direct<'a> {
             }
             return Ok(false);
         }
+        let url = text(&v["webservices"]["ckdatabasews"]["url"])?;
         self.cloud = service(
-            text(&v["webservices"]["ckdatabasews"]["url"])?,
+            if self.china {
+                url.strip_suffix(".cn").ok_or(Failure)?
+            } else {
+                url
+            },
             &["ckdatabasews"],
         )?;
         self.upload = v["webservices"]["photosupload"]["url"]
@@ -573,6 +600,12 @@ impl<'a> Direct<'a> {
     fn run(&mut self, args: &[String], ask: &mut dyn FnMut(&str) -> Option<String>) -> Result<()> {
         self.active()?;
         let (op, opts) = args.split_first().ok_or(Failure)?;
+        if self.china {
+            check(matches!(
+                op.as_str(),
+                "login" | "relogin" | "restore" | "renew" | "local-logout"
+            ))?;
+        }
         let saved = self.host.load()?;
         if matches!(op.as_str(), "login" | "relogin") {
             if op == "relogin" {

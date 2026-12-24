@@ -75,6 +75,7 @@ changed_cursor=rnd()
 collections=[]
 live_events=[]
 safety=[]
+policies=False
 kept={"trash":False,"writes":0}
 mark,terminal_token=rnd(),rnd()
 def document(action):
@@ -156,6 +157,13 @@ class Peer(BaseHTTPRequestHandler):
     def serve(self):
         global token, cookie, trust, flow, verifier, trusted, favorite, restored, old_trust
         host = self.headers["Host"]
+        china=host in (auth+".cn",setup+".cn")
+        if china:
+            assert self.headers["Origin"]=="https://www.icloud.com.cn"
+            assert self.headers["Referer"]=="https://www.icloud.com.cn/"
+            if host==auth+".cn":
+                assert self.headers["X-Apple-OAuth-Redirect-URI"]=="https://www.icloud.com.cn"
+            host=host[:-3]
         path = self.path.split("?")[0]
         if path.endswith("/validate"):
             validations.append((case,time.monotonic_ns()))
@@ -436,7 +444,7 @@ class Peer(BaseHTTPRequestHandler):
                 return self.send(200,dict(records=list(committed.values())))
             if mode.startswith("safe-"):
                 rev=tag+"x" if kept["trash"] else tag
-                photo=entry(subject,"CPLAsset",masterRef=dict(recordName=record),isHidden=0,isDeleted=int(kept["trash"]),isExpunged=0,assetDate=123456789)
+                photo=entry(subject,"CPLAsset",masterRef=dict(recordName=record),isHidden=0,isDeleted=int(kept["trash"]),isExpunged=0,assetDate=1700000000000 if policies else 123456789)
                 photo["recordChangeTag"]=rev
                 if path.endswith("/zone"):
                     z,=data["zones"]
@@ -461,7 +469,7 @@ class Peer(BaseHTTPRequestHandler):
                     return self.send(200,dict(records=[dict(recordName=subject,recordType="CPLAsset",recordChangeTag=tag+"x",fields={})]))
                 assert path.endswith("/lookup") and [x["recordName"] for x in data["records"]]==[record,subject]
                 original=entry(record,"CPLMaster",isExpunged=0,isDeleted=0,
-                    resOriginalRes={"size":len(payload),"downloadURL":"https://"+cdn+"/media?sig="+flow},
+                    filenameEnc=encode("asset.JPG"),resOriginalRes={"size":len(payload),"downloadURL":"https://"+cdn+"/media?sig="+flow},
                     resOriginalVidComplRes={"size":len(video),"downloadURL":"https://"+cdn+"/companion?sig="+flow})
                 if mode=="safe-stale" and events[-1][3]=="/companion":
                     original["recordChangeTag"]=rnd()
@@ -767,7 +775,7 @@ class Peer(BaseHTTPRequestHandler):
                 if mode == "lost-store":
                     # Remove only this child's alias after the real lookup and peer rotation.
                     alias.unlink()
-                headers = {"Set-Cookie":"X-APPLE-WEBAUTH-TOKEN="+cookie+"; Domain=.icloud.com; Path=/; Secure; HttpOnly",
+                headers = {"Set-Cookie":"X-APPLE-WEBAUTH-TOKEN="+cookie+"; Domain=.icloud.com"+(".cn" if china else "")+"; Path=/; Secure; HttpOnly",
                            "X-Apple-Session-Token":token}
         else:
             if path.endswith("/validate") and cookie is None:
@@ -847,7 +855,7 @@ class Peer(BaseHTTPRequestHandler):
         switch=android and path.endswith("/validate") and sum(e[3].endswith("/validate") for e in events)==2
         return self.send(200, dict(dsInfo={"dsid":other if mode == "switch" or switch else owner,"hsaVersion":2},
             hsaChallengeRequired=not trusted,hsaTrustedBrowser=trusted,isADPEnabled=mode=="adp",
-            webservices={"photosupload":{"url":"https://"+photos},"ckdatabasews":{"url":"https://"+cloud}}), **headers)
+            webservices={"photosupload":{"url":"https://"+photos},"ckdatabasews":{"url":"https://"+cloud+(".cn" if china else "")}}), **headers)
 
     def do_GET(self):
         try:
@@ -1066,18 +1074,26 @@ with tempfile.TemporaryDirectory() as tmp:
             return case
         def trace():
             assert not errors
-            return [[method,path.split("/")[-1],status] for ident,method,host,path,status in events if ident==case]
+            return [[method,path.split("/")[-1]+("/cn" if host.endswith(".cn") else ""),status] for ident,method,host,path,status in events if ident==case]
         cmd=[exe.with_name("ferrylight-download"),"direct","--local-ca",ca,"--port",str(server.server_port),
              "--username",profile,"--auth-only"]
         start("matrix-denied")
         denied=subprocess.run([*cmd,"--adp-web-access"],cwd=root,input=b"",capture_output=True,timeout=15)
         assert denied.returncode==1 and json.loads(denied.stdout)==dict(index=1,ok=False)
         assert [r[1] for r in trace()]==["validate","requestWebAccessState"]
-        for wrong in (["--password","unsafe"],["--password","-","--watch-with-interval","1"],
+        for wrong in (["--domain","example.invalid"],["--domain","cn.example.invalid"],["--password","unsafe"],["--password","-","--watch-with-interval","1"],
                       ["--password","-","--password-provider","keyring"],["--mfa-no-auto-push"]):
             start("never")
             bad=subprocess.run([*cmd,*wrong],cwd=root,input=b"",capture_output=True,timeout=10)
             assert bad.returncode==2 and not bad.stdout and bad.stderr==b"Invalid direct options\n" and not trace()
+        import policy_runs,network
+        policies=True
+        payload=network.JPEG
+        video=Path(__file__).with_name('pattern.mp4').read_bytes()
+        report=policy_runs.run(exe.with_name("ferrylight-download"),ca,server.server_port,profile,root,start,trace,
+                               confidential,subject,record,payload,video,kept)
+        Path(os.environ["FL_INSTALLED_OPTIONS"]).with_name("policies.json").write_text(json.dumps(report))
+        policies=False
         collect(exe,ca,key,server.server_port,profile,start,trace,login,confidential)
         server.shutdown()
         sys.exit(0)

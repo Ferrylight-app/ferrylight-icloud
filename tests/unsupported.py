@@ -13,6 +13,8 @@ with tempfile.TemporaryDirectory() as root:
             for binary,args in [('cloud',['--test-ca',str(home/'not-a-ca')]),('fetch',['--allow-loopback','--session',str(home/'no-session'),'-d',root])]:
                 if binary=="fetch" and alias=="--set-exif-datetime":continue
                 value=[] if "action='store_true'" in contract else ['synthetic-invalid-argument']
+                if binary=="fetch" and alias=="--keep-unicode-in-filenames":
+                    value=[alias]
                 proc=subprocess.run([str((Path(sys.argv[1])/('ferrylight-'+binary)).absolute()),'-u','fixture-test',*args,alias,*value],env=env,capture_output=True,timeout=3)
                 assert proc.returncode==2 and not proc.stdout and proc.stderr==b'Invalid arguments\n',(binary,alias,proc.returncode)
                 assert not list(home.iterdir())

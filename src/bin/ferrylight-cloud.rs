@@ -1044,9 +1044,15 @@ fn direct(args: &[String], compact: bool) -> Option<u8> {
     } else {
         (None, args)
     };
-    let (profile, ops) = args.split_first()?;
-    let host = SecretService::open(&scope(local), profile).ok()?;
+    let china = args.first().is_some_and(|s| s == "--cn");
+    let (profile, ops) = args[usize::from(china)..].split_first()?;
+    let mut realm = scope(local);
+    if china {
+        realm.push_str("-cn");
+    }
+    let host = SecretService::open(&realm, profile).ok()?;
     let client = Direct::new(&host, profile, local).ok()?;
+    let client = if china { client.china_auth() } else { client };
     let planned;
     let ops = if let [action, path] = ops {
         if matches!(action.as_str(), "write-directory" | "probe-directory") {

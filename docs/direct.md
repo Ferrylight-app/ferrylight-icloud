@@ -239,7 +239,7 @@ SHA-256 prehash feeds PBKDF2 only. The client never returns it to Python.
 Explicit Rust buffers are cleared on drop. This does not guarantee erasure
 of host, OS or third-party library copies. No plaintext password fallback.
 The local test negotiates s2k and s2k_fo and independently verifies proofs.
-Device enrollment, security keys, ADP approval, region-specific domains,
+Device enrollment, security keys, ADP approval, regional media access,
 repair and phone discovery remain unsupported. The quota, remote logout,
 Photos write schema and signed media transport are experimental assumptions.
 The pinned downloader supplies no end-to-end photo upload oracle. Success
@@ -259,7 +259,10 @@ The Rust and Python positive controls use isolated databases. No alert is waived
 Use `ferrylight-download direct --help` for the supported subset. With a
 provisioned Secret Service profile, select --auth-only, --list-libraries or --list-albums.
 The launcher uses system Python and the installed Rust client. Supply up to
-eight distinct -u names. Only PrimarySync and domain com are accepted.
+eight distinct -u names. Media operations require PrimarySync and domain com.
+For authentication only, --domain cn selects fixed regional HTTPS origins
+and a separate Secret Service namespace. Supplying an arbitrary host or
+combining this realm with ADP access fails before credentials are read.
 The default --password-provider keyring restores a saved profile.
 For a single saved owner, --auth-only --password-provider console
 [--mfa-provider console] permits reauthentication. Use a private terminal
@@ -404,3 +407,37 @@ media interface and direct profile operations. SMTP and browser checks use
 local peers. A rejection, a silent no-op, or identical output without the
 required effect earns no credit. These measurements do not certify the 66
 option groups or replace the separate delivery comparisons.
+
+
+## Explicit backup policies in the installed launcher
+
+Use an exclusively controlled private directory on Linux. Start with
+`ferrylight-download direct -u PROFILE -d DIR --asset-id ASSET --master-id MASTER --downloaded-name FILE --dry-run`
+and one policy below. Inspect the selection and replace --dry-run with
+--confirm-write HASH only after verifying the backup. The preview can
+record a protected baseline. Confirmations expire when the selection,
+identity, file or cutoff changes.
+
+* --delete-after-download and --keep-icloud-recent-days N operate on a verified
+  receipt for a completed download. The conservative cutoff is midnight UTC
+  N days ago, with N defaulting to zero for --delete-after-download.
+* --delete-list TSV checks the original filename, byte count and UTC timestamp
+  (epoch seconds or ISO with timezone). --delete-list-allow-undated explicitly
+  permits missing dates. --delete-list-max defaults to 50. Only one row per
+  approval is supported. Exceeding either limit fails before network access.
+* --prune-orphans --prune-orphans-adopt-existing can establish ownership
+  of an existing private copy after verifying the remote original and
+  any paired video, then checking the full selection again.
+* --auto-delete and --prune-orphans require explicit remote trash state,
+  a recorded baseline and the same owner. Both quarantine the local
+  components reversibly. Add --restore with the same confirmation to undo.
+  A missing index entry never authorizes removal.
+
+These operations require explicit identifiers and approval. The unattended
+gateway forms, shared-library pruning and multi-row writes are unsupported.
+In gateway mode --keep-unicode-in-filenames supports safe original media
+basenames from STRING metadata. For --folder-structure '{:%Y/%B}',
+--use-os-locale selects the system month name. Month components must be
+alphabetic and at most 48 bytes. Matrix results and the additional Direct
+policy observations are separate diagnostics. A successful policy exercise
+does not qualify an unsupported gateway invocation.

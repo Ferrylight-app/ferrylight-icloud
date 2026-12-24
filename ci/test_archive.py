@@ -27,6 +27,17 @@ def test(source, sha):
     import option_audit
     reports=[gate.decode((source/("option-"+side+".json")).read_bytes()) for side in ("reference","installed")]
     option_audit.check(source,direct,gate.decode)
+    policy=gate.decode((source/"policies.json").read_bytes())
+    for name,row in policy["cases"].items():
+        for key,value in (("calls",row["calls"][:-1] if row["calls"] else [["GET","media",200]]),
+                          ("files",[]),("writes",2),("code",3),("flags",[]),("id",""),("stage","invalid")):
+            cases=dict(policy["cases"])
+            cases[name]=dict(row,**{key:value})
+            try:
+                option_audit.policies(dict(policy,cases=cases),direct)
+            except ValueError:
+                continue
+            raise RuntimeError(f"accepted policy substitution {name} {key}")
     def reject_change(row,field,value):
         saved=row[field]
         row[field]=value
@@ -40,6 +51,7 @@ def test(source, sha):
             row[field]=saved
     for report in reports:
         cases=report["cases"]
+        reject_change(cases["watch-with-interval"][1],"watch",None)
         for base,item in cases.values():
             reject_change(item,"source","0"*64)
             reject_change(item,"argv",item["argv"]+["--foreign"])

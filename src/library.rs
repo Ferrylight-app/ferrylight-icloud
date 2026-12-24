@@ -110,6 +110,19 @@ impl Catalog {
         self.items.get(id)?["kind"].as_str()
     }
 
+    /// Optional provider basename. The destination must validate it as a leaf.
+    pub fn original_basename(&self, id: &str) -> Result<Option<&str>, Error> {
+        let row = self.items.get(id).ok_or(Error::Missing)?;
+        let field = &row["master"]["filenameEnc"];
+        if field.is_null() {
+            return Ok(None);
+        }
+        if field["type"] != "STRING" {
+            return Err(Error::Invalid);
+        }
+        field["value"].as_str().map(Some).ok_or(Error::Invalid)
+    }
+
     /// Type of the selected original. Never interpret a server-provided filename as a path.
     pub fn original_type(&self, id: &str) -> Result<Option<&str>, Error> {
         let row = self.items.get(id).ok_or(Error::Missing)?;
