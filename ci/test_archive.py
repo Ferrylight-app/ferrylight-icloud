@@ -28,7 +28,18 @@ def test(source, sha):
     reports=[gate.decode((source/("option-"+side+".json")).read_bytes()) for side in ("reference","installed")]
     option_audit.check(source,direct,gate.decode)
     import automation_audit as auto
+    import acceptance
+    assert auto.qualify(source,direct,gate.decode,acceptance.EXTRA[acceptance.AUTOMATION])=={acceptance.AUTOMATION}
     runs=auto.check(source,direct,gate.decode)
+    for role in ("cloud","fetch","download"):
+        blob=(source/(role+".bin")).read_bytes()
+        old=blob.replace(direct["archive"].encode(),b"0"*64)
+        for spoof in (old,blob+old,blob+b"fl-package-v1-"+b"0"*64):
+            try:
+                auto.identity(spoof,direct["archive"],gate.digest(spoof))
+            except ValueError:
+                continue
+            raise RuntimeError("accepted mixed package "+role)
     def reject_run(item,key,wrong):
         old=item[key]
         item[key]=wrong
@@ -44,20 +55,22 @@ def test(source, sha):
             reject_run(run,key,"other")
         for name,rows in run["cases"].items():
             reject_run(run["cases"],name,rows[:-1])
-            for i,row in enumerate(rows):
-                swaps=dict(argv=row["argv"]+["--extra"],source="0"*64,status=bool(row["status"]),
-                           server=row["server"]+["extra"],id=rows[i-1]["id"])
-                if side:
-                    swaps.update(out="a"*64,err="b"*64)
+            for i,observation in enumerate(rows):
+                swaps=dict(argv=observation["argv"]+["--extra"],source="0"*64,status=bool(observation["status"]),
+                           server=observation["server"]+["extra"],id=rows[i-1]["id"])
+                for field in ("provider","summary","passes","interrupted"):
+                    if field in observation:
+                        swaps[field]=None
+                swaps.update(out="a"*64,err="b"*64)
                 if name in auto.SYNC:
                     swaps.update(after=[],before=["extra"],signal=True)
                 else:
                     swaps["ui"]=[["/code",True]]
                 for key in ("delay","intervals","mail"):
-                    if row.get(key):
+                    if observation.get(key):
                         swaps[key]=[True]
                 for key,value in swaps.items():
-                    changed=dict(row,**{key:value})
+                    changed=dict(observation,**{key:value})
                     changed["seal"]=auto.seal(run["revision"],run["program"],i,changed)
                     reject_run(rows,i,changed)
     import policy_audit

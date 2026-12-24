@@ -1126,6 +1126,14 @@ fn direct(args: &[String], compact: bool) -> Option<u8> {
 }
 
 fn main() -> ExitCode {
+    if std::env::args_os().skip(1).eq(["--package-id"]) {
+        println!(
+            "{} {}",
+            env!("CARGO_BIN_NAME"),
+            option_env!("FL_PACKAGE_ID").unwrap_or("unbound")
+        );
+        return ExitCode::SUCCESS;
+    }
     let Ok(args) = std::env::args_os()
         .skip(1)
         .map(|a| a.into_string())

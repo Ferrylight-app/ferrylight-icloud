@@ -5,8 +5,8 @@ import json
 # Values are sanitized operands in their actual command positions.
 AUTOMATION = {
     "multi-sync": ("gateway -u a --directory a -u b --directory b -u c --directory c", 1,
-                   ["a:complete","b:denied","c:complete","b:resumed"],
-                   ["a/get","b/403","c/get","b/get"],["a","b","c"],[],[]),
+                   ["a:complete","b:denied","b:resumed","c:complete"],
+                   ["a/get","b/403","b/get","c/get"],["a","b","c"],[],[]),
     "providers": ("direct -u a --auth-only --password-provider console --mfa-provider console",0,
                   ["a:authenticated"],["a/challenge","a/trust","a/validate"],[],["missing","prompt","mfa","store","restore"],[]),
     "web-login": ("direct -u a --auth-only --password-provider webui --mfa-provider webui --webui-host loopback",0,

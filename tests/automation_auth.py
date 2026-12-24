@@ -37,7 +37,17 @@ def observe(p,ui=(),data=b"",confidential=None):
     assert all(v.encode() not in out+err for v in sample()[1:])
     if os.getenv("DEBUG_OPTION"):
         print("observer",p.returncode,len(out),len(err),ui,flush=True)
-    return dict(id=secrets.token_hex(16),status=p.returncode,out=digest(out),err=digest(err),ui=list(ui))
+    row=dict(id=secrets.token_hex(16),status=p.returncode,out=digest(out),err=digest(err),ui=list(ui))
+    if confidential is None:
+        row["summary"]=[]
+        for line in out.splitlines():
+            if b"Authentication completed successfully" in line:
+                row["summary"].append("authenticated")
+            if b"Sending 'two-step expired' notification via email" in line:
+                row["summary"].append("sending")
+            if b"Notification of the required MFA failed" in line:
+                row["summary"].append("failed")
+    return row
 
 
 def browser(p,pinned,cancel=False):
@@ -147,6 +157,7 @@ def reference(names):
                 s.trust=s.verified=False
                 s.calls=[]
                 web=name=="web-login"
+                env["FL_PROBE_KEYRING"]="1"
                 s.flag="mfa-provider"
                 base=[*cli(s.server_port),"-u",sample()[0],"--auth-only"]
                 flags=(["--password-provider","webui","--mfa-provider","webui","--webui-host","127.0.0.1"]
@@ -154,6 +165,8 @@ def reference(names):
                 result[name]=[]
                 for i in range(2):
                     s.calls=[]
+                    trace=root/"provider.trace"
+                    trace.write_bytes(b"")
                     with subprocess.Popen(base+(flags if not i else ["--password-provider","keyring"]),cwd=root,env=env,start_new_session=True,
                                           stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE) as p:
                         try:
@@ -161,6 +174,8 @@ def reference(names):
                             row=observe(p,ui,b"" if web or i else ("\n".join(sample()[1:])+"\n").encode())
                         finally:
                             if p.poll() is None: p.kill()
+                    row["provider"]=trace.read_text().splitlines()
+                    assert row["summary"]==["authenticated"]
                     args=p.args[5:]
                     row.update(server=s.calls.copy(),argv=["owner" if x==sample()[0] else x for x in args])
                     result[name].append(row)

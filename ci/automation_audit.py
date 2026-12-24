@@ -40,6 +40,8 @@ def transfers(name,rows,reference):
         require(r["status"]==code and r["signal"]==(2 if running else None))
         if reference:
             require(r["out"]!=EMPTY and (r["err"]!=EMPTY)==running)
+            passes={"multi-sync":[1,3],"multi-watch":[4,1],"watch-sync":[3,1,1]}
+            require(type(r["passes"]) is int and r["passes"]==passes[name][i] and r["interrupted"] is running)
         else:
             require(r["out"]==EMPTY and r["err"]==(digest(b"Denied\n") if not watch and not i else EMPTY))
         if watch:
@@ -56,7 +58,7 @@ def transfers(name,rows,reference):
             for owner in owners:
                 if not i and owner=="bob":
                     events.append("bob/403")
-                    if reference and not cycles:
+                    if not cycles:
                         break
                     continue
                 events.append(owner+"/validate")
@@ -64,6 +66,9 @@ def transfers(name,rows,reference):
                 if file not in current:
                     current=sorted(current+[file])
                     events.append(owner+"/asset")
+            if cycles and not i:
+                events+=["alice/validate"]+(["bob/403"] if reference else [])+["carol/validate"]
+                timing(r["intervals"][2:3],1)
             require(len(r["intervals"])==sum(e.endswith(("/403","/validate")) for e in events)-1)
             require(all(type(t) is int and 0<=t<20000 for t in r["intervals"]))
         require(r["after"]==current and r["server"]==events)
@@ -85,6 +90,10 @@ def login(name,rows,reference):
             require(r["out"]!=EMPTY and r["status"]==int(mail))
             if mail:
                 require(r["err"]!=EMPTY)
+                require(r["summary"]==(["sending"] if i else ["sending","failed"]))
+            else:
+                require(r["provider"]==([] if i or web else ["miss","miss"]))
+                require(r["summary"]==["authenticated"])
             require(r["ui"]==([["/password",200],["/code",200]] if web and not i else []))
             if mail:
                 require(r["server"]==["validate/com","auth","PUT-code"])
@@ -153,7 +162,12 @@ def login(name,rows,reference):
 def audit(reports,native):
     seen=set()
     for data,program,ref in zip(reports,(SOURCE[AUTOMATION],native["launcher"]),(True,False),strict=True):
-        require(data==dict(program=program,cases=data["cases"],**{k:native[k] for k in ("revision","run","attempt")}))
+        meta={k:native[k] for k in ("revision","run","attempt")}
+        if not ref:
+            # The installed collector commits to the unmodified upstream file
+            # before running any candidate command. The job seals both files.
+            meta["reference"]=digest(json.dumps(reports[0]).encode())
+        require(data==dict(program=program,cases=data["cases"],**meta))
         require(set(data["cases"])==SYNC|AUTH)
         for name,rows in data["cases"].items():
             src=fingerprint(name,native["run"],native["attempt"])
@@ -161,8 +175,14 @@ def audit(reports,native):
                 keys=set("id status out err server argv source seal".split())
                 if name in SYNC:
                     keys.update(("after","before","intervals","signal"))
+                    if ref:
+                        keys.update(("passes","interrupted"))
                 else:
                     keys.add("ui")
+                    if ref:
+                        keys.add("summary")
+                        if name!="notification-retry":
+                            keys.add("provider")
                     if not ref:
                         keys.add("step")
                     if name=="notification-retry" and r.get("step")!="logout":
@@ -191,9 +211,61 @@ def seal(sha,program,i,row):
     return digest(json.dumps([sha,program,i,{k:v for k,v in row.items() if k!="seal"}],separators=(",",":"),sort_keys=True).encode())
 
 
+def identity(binary,package,observed):
+    require(binary.startswith(b"\x7fELF") and observed==digest(binary))
+    require(re.fullmatch(r"[a-f0-9]{64}",package))
+    require(re.findall(rb"fl-package-v1-([a-f0-9]{64})",binary)==[package.encode()])
+
+
 def check(root,native,decode):
     reports=[decode((root/("automation-"+key+".json")).read_bytes()) for key in ("reference","installed")]
-    for exe in ("cloud","fetch"):
-        require(reports[1].pop(exe)==digest((root/(exe+".bin")).read_bytes()))
+    require(reports[1]["reference"]==digest((root/"automation-reference.json").read_bytes()))
+    package=digest((root/"ferrylight-icloud-0.1.0.crate").read_bytes())
+    require(reports[1].pop("archive")==native["archive"]==package)
+    for exe in ("cloud","fetch","download"):
+        binary=(root/(exe+".bin")).read_bytes()
+        observed=reports[1]["program"] if exe=="download" else reports[1].pop(exe)
+        identity(binary,package,observed)
+        if exe=="cloud":
+            require(observed==native["program"])
     audit(reports,native)
+    compare(*[report["cases"] for report in reports])
     return reports
+
+
+def compare(upstream,client):
+    """Only compare effects after both protocol-specific checks have succeeded."""
+    for name in SYNC:
+        for i,(left,right) in enumerate(zip(upstream[name],client[name],strict=True)):
+            require(left["source"]==right["source"])
+            for state in ("before","after"):
+                def assets(r):
+                    return [(user,path.rsplit(".",1)[0],sha) for user,path,sha in r[state]]
+                require(assets(left)==assets(right))
+            require(left["signal"]==right["signal"])
+            require((130 if left["status"]==-2 and left["signal"]==2 else left["status"])==right["status"])
+            # Second watch cycle: upstream rechecks B, Ferrylight suspends B.
+            if name=="multi-watch" and i==0:
+                require(left["server"][:6]==right["server"][:6] and left["server"][7:]==right["server"][6:])
+            else:
+                require(left["server"]==right["server"])
+    for name in ("providers","web-login"):
+        runs={x["step"]:x for x in client[name]}
+        for ref,step in zip(upstream[name],("authenticate","restore"),strict=True):
+            actual=runs[step]
+            require(ref["source"]==actual["source"] and ref["status"]==actual["status"]==0)
+            require(ref["ui"]==[event for event in actual["ui"] if event[1]==200])
+    first,second=upstream["notification-retry"]
+    retry=next(row for row in client["notification-retry"] if row["step"]=="retry")
+    require(first["source"]==second["source"]==retry["source"])
+    require(first["status"]==second["status"]==retry["status"]==1)
+    require(first["mail"]==retry["mail"][:1] and retry["mail"][1][1:]==second["mail"][0][1:3])
+
+
+def qualify(root,native,decode,required):
+    reports=check(root,native,decode)
+    scenarios=set(required)
+    require(scenarios=={"multi-sync","watch-sync","providers","web-login","notification-retry"})
+    for report in reports:
+        require(set(report["cases"])==scenarios|{"multi-watch"})
+    return {AUTOMATION}

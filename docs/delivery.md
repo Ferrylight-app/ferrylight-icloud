@@ -6,7 +6,7 @@ The separate delivery job requires evidence from a clean install. It verifies
 the sealed archive, actual subprocess exits, gateway calls, uploaded bytes,
 readback, cancellation and logout. It currently refuses full delivery because
 there is incomplete evidence for remote service compatibility, writes and
-the entire mobile and automation contract. No production service was contacted.
+mobile, Android and option coverage. No production service was contacted.
 
 | Group | Reachable from the package | Unproven or unavailable |
 |---|---|---|
@@ -33,7 +33,7 @@ the entire mobile and automation contract. No production service was contacted.
 | offline | Cache read and queue, replay export | Complete offline mutation synchronization |
 | mobile_cli | Direct login, separate views, snapshot, thumbnail, create, add, upload and local logout subset plus fixture aliases | Installed full command execution independent of private observations |
 | options | Installed argument rejection for all 66 families and selected successful operations | Complete behavior including side effects and combinations |
-| automation | Direct profile checks, watch, cancellation and local expiry hook | Full provider, UI and SMTP behavior |
+| automation | Paired file sync, account fallback, browser MFA, watch, local TLS mail | Platform keyrings, browser rendering and real services untested |
 | isolation | Separate profile leases and local-only namespace | Simultaneous direct accounts across machines |
 | redaction | Fixed diagnostics, disabled TTY echo, process and response canaries | Review every new route |
 | paths | Private directories and no-follow opens | Unsupported filesystems and platforms |
@@ -170,7 +170,7 @@ The installed CLI reports category sizes in media-key order, without the keys.
 Direct profile reauthentication explicitly selects the console provider for a
 single existing profile. The native client reads hidden terminal input or a
 dedicated pipe. Multi-profile prompts, watch and concurrent SMTP input are
-rejected. Browser controls do not accept credentials. On Direct notification
+rejected. The console approval page cannot accept credentials. On Direct notification
 a temporary DATA rejection permits one retry after one second. A disconnect,
 a permanent rejection or an authentication failure does not trigger a retry.
 The disposable TLS sink measures both attempts and checks the message and
@@ -184,12 +184,13 @@ reports or count the candidate checks as ten paired passes.
 With console reauthentication, --webui-api adds one loopback approval
 before the terminal exchange. Origin, Host and CSRF must match. The browser
 can cancel the operation. Neither credentials nor codes are accepted by the
-HTTP listener. This is not browser-based credential entry.
+approval listener. The separate webui provider has a credential form
+documented in [Direct enrollment](direct.md#installed-automation-checks).
 
 Gateway watch retains a catalog per profile in memory. Before sending a delta
 token it rechecks the endpoint, account and zone scope. After 64 successful
-cycles or a restart the next cycle reads a full snapshot. A failed read leaves
-the batch unsuccessful while independent profiles can finish. Failed cycles
+cycles or a restart the next cycle reads a full snapshot. A failed one-shot read stops the batch. In watch, healthy profiles continue
+after another owner is denied. Failed cycles
 are not silently retried. These checks do not prove Direct media sync.
 
 ### Supplemental option checks
@@ -216,9 +217,44 @@ checks raw candidate stream hashes, the file manifest, exact service trace
 and simulated server state. Identical inputs alone are insufficient.
 The supplemental observer compares normalized commands, outcomes and
 observer channels. For mobile, the installed run ID and input digest must
-also match the corresponding sealed case. Normalized automation and Android
-channels describe the verifier contract. They do not demonstrate that
-independent producers have executed. Unavailable comparisons stay open.
+also match the corresponding sealed case. Android controls alone cannot prove execution. The delivery job rejects automation
+rows in supplemental reports. Instead it requires the two dedicated collectors.
+
+### Paired automation criteria
+
+Each clean preview builds download, fetch and cloud together. The installation
+embeds the SHA-256 of the extracted crate in all three executables. The producer
+checks roles and identifiers before and after the trials. The consumer verifies
+the anchored binary copies, crate digest and run-specific report bindings.
+A normal build without the CI package identifier reports unbound. The identifier
+is provenance within the trusted CI job, not a cryptographic signature.
+
+The common contract covers these observed effects on the same disposable inputs.
+
+* A single run writes A, stops at denied B and leaves C untouched. Reopening
+  downloads B and C without touching A. In watch, C continues after B fails.
+  The reference rechecks B on the next pass. The candidate suspends that owner
+  until explicit restart. Both must restore B separately without rewriting A or C.
+* An empty keyring leads to console MFA. A separate process restores the session
+  without another challenge. The reference uses an isolated null keyring and
+  session files. Direct uses disposable Secret Service storage.
+* Loopback password and MFA forms lead to a trusted login and independent restore.
+  The candidate must additionally reject stale nonces, support cancellation
+  and prove local logout. The test drives HTTP forms without rendering a browser.
+* Watch must transfer new JPEG bytes, wait between cycles, handle actual SIGINT,
+  skip unchanged data on restart and transfer a third file. The reference exits
+  by signal and the candidate returns 130. Both raw statuses are required.
+  Extensions differ. Owner, stem and content must agree for every file.
+* The local TLS recipient must observe a temporary DATA rejection and exactly
+  one delivery. The reference needs a second process. Direct retries in-process
+  after a delay and must avoid retries on ambiguous and permanent failures.
+  The authorization failure remains visible. No foreign-owner mail is allowed.
+
+These checks concern functional effects. They do not imply literal console parity,
+the same retry schedule, or Direct file synchronization. Gateway file cases
+use independent gateway credentials. Only the local Direct peer receives the
+synthetic sign-in challenge. Raw streams stay private. The reference reports
+stream digests and semantic log events, the candidate checks exact JSON output.
 
 ### Mobile profile and option controls
 

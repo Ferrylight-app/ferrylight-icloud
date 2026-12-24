@@ -52,4 +52,13 @@ smtplib.SMTP._get_socket=relay
 socket.getfqdn=lambda *args:"localhost.invalid"
 if "--smtp-password" in sys.argv:
     sys.argv[sys.argv.index("--smtp-password")+1]=sys.stdin.readline().strip()
+# Passive observation of the isolated null backend. Never inspect credentials.
+import os
+if os.environ.get("FL_PROBE_KEYRING")=="1":
+    def observe(frame,event,result):
+        if (event=="return" and frame.f_globals.get("__name__")=="keyring.backends.null"
+            and frame.f_code.co_name=="get_password" and result is None):
+            with open("provider.trace","ab") as trace:
+                trace.write(b"miss\n")
+    sys.setprofile(observe)
 sys.exit(cli())

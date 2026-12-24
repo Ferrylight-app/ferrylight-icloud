@@ -622,9 +622,9 @@ fn run(users: Vec<Options>) -> Result<(), Error> {
                     eprintln!("Denied");
                 }
                 Err(error) => {
-                    // A read failure is scoped to one owner. Never continue
-                    // a destructive batch or automatically retry a failed cycle.
-                    if user.has("--logout") {
+                    // One-shot batches stop at the failed owner. Watch can
+                    // finish the current read cycle for independent owners.
+                    if seconds == 0 || user.has("--logout") {
                         return Err(error);
                     }
                     failure.get_or_insert(error);
@@ -1057,6 +1057,14 @@ fn install_handlers() -> Result<(), Error> {
     Ok(())
 }
 fn main() -> ExitCode {
+    if std::env::args_os().skip(1).eq(["--package-id"]) {
+        println!(
+            "{} {}",
+            env!("CARGO_BIN_NAME"),
+            option_env!("FL_PACKAGE_ID").unwrap_or("unbound")
+        );
+        return ExitCode::SUCCESS;
+    }
     let Ok(args) = std::env::args_os()
         .skip(1)
         .map(|a| a.into_string())

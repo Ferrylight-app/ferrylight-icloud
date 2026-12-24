@@ -51,8 +51,7 @@ def exercise(binary, parser=None):
             assert [v for _, v, _ in net.calls] == [one]*3 + [two]*3
             assert not any(a.iterdir()) and not any(b.iterdir())
 
-        # A failed middle owner must neither stop the third profile nor
-        # cause the successful transfers to be repeated on restart.
+        # A single run stops before C. Restart must transfer only B and C.
         c=root/"c"
         c.mkdir(mode=0o700)
         third=root/"third"
@@ -64,12 +63,12 @@ def exercise(binary, parser=None):
         result=subprocess.run(triple,input=net.probes().encode(),capture_output=True,timeout=20)
         assert (result.returncode,result.stdout,result.stderr)==(1,b"",b"Denied\n")
         three="Bearer "+net.third
-        assert [v for _,v,_ in net.calls]==[one]*5+[two]+[three]*5
-        assert (a/"asset.original").read_bytes()==(c/"asset.original").read_bytes()==net.blob
-        assert not list(b.iterdir())
+        assert [v for _,v,_ in net.calls]==[one]*5+[two]
+        assert (a/"asset.original").read_bytes()==net.blob
+        assert not list(b.iterdir()) and not list(c.iterdir())
         net.mode="ok"
         assert not invoke(triple,0)
-        assert [v for p,v,_ in net.calls if p.startswith("/media?")]==[two,two]
+        assert [v for p,v,_ in net.calls if p.startswith("/media?")]==[two,two,three,three]
         assert all([p.read_bytes() for p in directory.iterdir()]==[net.blob] for directory in (a,b,c))
         # Isolate the subsequent two-owner failure using new destinations.
         a,b=root/"again-a",root/"again-b"

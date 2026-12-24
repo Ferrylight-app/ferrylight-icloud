@@ -895,6 +895,18 @@ with tempfile.TemporaryDirectory() as tmp:
     new, received, committed = str(uuid.uuid4()), [], {}
     if sys.argv[2:]==["--automation"]:
         from automation_auth import installed,sample
+        archive=sha(Path(os.environ["FL_ARCHIVE"]).read_bytes())
+        def installed_programs():
+            hashes={}
+            for role in ("download","fetch","cloud"):
+                path=exe.with_name("ferrylight-"+role)
+                assert path.is_file() and not path.is_symlink()
+                hashes[role]=sha(path.read_bytes())
+                check=subprocess.run([path,"--package-id"],stdin=subprocess.DEVNULL,capture_output=True,timeout=5,check=True)
+                assert not check.stderr and check.stdout==f"ferrylight-{role} fl-package-v1-{archive}\n".encode()
+            return hashes
+        original_install=installed_programs()
+        reference=Path(os.environ["FL_INSTALLED_OPTIONS"]).with_name("automation-reference.json").read_bytes()
         from automation_study import sync,report
         user,password,code=sample()
         def begin(behavior):
@@ -907,9 +919,9 @@ with tempfile.TemporaryDirectory() as tmp:
         server.shutdown()
         launcher=exe.with_name("ferrylight-download")
         observations.update(sync(launcher))
-        data=report(observations,sha(launcher.read_bytes()))
-        data["cloud"]=sha(exe.read_bytes())
-        data["fetch"]=sha(exe.with_name("ferrylight-fetch").read_bytes())
+        assert installed_programs()==original_install
+        data=report(observations,original_install["download"])
+        data.update(archive=archive,cloud=original_install["cloud"],fetch=original_install["fetch"],reference=sha(reference))
         Path(os.environ["FL_INSTALLED_OPTIONS"]).with_name("automation-installed.json").write_text(
             json.dumps(data))
         sys.exit(0)

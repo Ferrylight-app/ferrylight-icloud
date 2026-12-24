@@ -27,7 +27,7 @@ EXTRA = {
         "pipeline": "stdin consent stdout stderr redacted",
     },
     AUTOMATION: {
-        "multi-sync": "profile-a download profile-b denied profile-c download resume",
+        "multi-sync": "profile-a download profile-b denied resume profile-c download",
         "providers": "keyring unavailable prompt mfa trust reopen",
         "web-login": "loopback csrf password mfa restore logout",
         "watch-sync": "download interval delta interrupt restart no-duplicate",
@@ -139,7 +139,7 @@ def evaluate(required, reports, identity, artifacts):
 
 def read(preview,platform,decode):
     reports={}
-    for job,folder,keys in (("preview",preview,{MOBILE,OPTIONS,AUTOMATION}),("platform",platform,{ANDROID})):
+    for job,folder,keys in (("preview",preview,{MOBILE,OPTIONS}),("platform",platform,{ANDROID})):
         path=folder/FILES[job]
         if path.exists():
             data=decode(path.read_bytes())

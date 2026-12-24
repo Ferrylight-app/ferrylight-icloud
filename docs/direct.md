@@ -479,7 +479,7 @@ through a terminal with echo off. Reopen with just `--auth-only`. Logout clears 
 
 File automation uses the separate gateway transport with its own credentials.
 Use private, non-overlapping directories and a separate session for each owner.
-A single pass continues healthy profiles after a denial, unlike the pinned downloader.
+A single pass stops at the failed profile. Restart the list to fetch outstanding files.
 In multi-owner watch a denied profile stays suspended until restart. A separate run
 for that owner can resume downloads. The paired test checks file hashes, preservation
 of existing inodes and modification times, and request order across restart.

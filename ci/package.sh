@@ -23,8 +23,12 @@ trap 'rm -rf "$temp"' EXIT
 tar -xzf "$name.crate" -C "$temp"
 cd "$temp/$name"
 python3 -c 'import json,sys; assert json.load(open(".cargo_vcs_info.json"))["git"]["sha1"] == sys.argv[1]' "$sha"
+export FL_PACKAGE_ID="fl-package-v1-$(sha256sum "$out/$name.crate" | cut -d' ' -f1)"
 cargo install --locked --offline --path . --root "$temp/root"
 bin="$temp/root/bin"
+for role in download cloud fetch; do
+    test "$("$bin/ferrylight-$role" --package-id)" = "ferrylight-$role $FL_PACKAGE_ID"
+done
 export FL_SRP_WHEELS="$temp/testdeps"
 python3 -m pip download --only-binary=:all: --require-hashes --no-deps -r tests/direct.lock -d "$FL_SRP_WHEELS"
 # Independent pre-execution copies for hash validation, never executed by the consumer.
