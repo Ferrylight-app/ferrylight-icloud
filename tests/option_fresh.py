@@ -151,7 +151,7 @@ def collect(report,ca,key,installed=None):
                             # Additional Direct contract, outside the upstream pair.
                             for payload in (b"", (identity+"\n\n").encode(), data):
                                 start("")
-                                explicit=base+["--auth-only","--username",secrets.token_hex(14),
+                                explicit=base+["--auth-only","--no-progress-bar","--username",secrets.token_hex(14),
                                                "--password-stdin","--mfa-provider","console"]
                                 with subprocess.Popen(explicit,cwd=root,env=env,stdin=subprocess.PIPE,
                                                       stdout=subprocess.PIPE,stderr=subprocess.PIPE) as p:
@@ -165,6 +165,11 @@ def collect(report,ca,key,installed=None):
                                     assert result["status"] in (1,130)
                                     assert trace()==row["server"][:int(bool(payload))]
                             start("")
+                            # Account-bound saved state cannot be replaced by an explicit fresh login.
+                            with subprocess.Popen(explicit,cwd=root,env=env,stdin=subprocess.PIPE,
+                                                  stdout=subprocess.PIPE,stderr=subprocess.PIPE) as p:
+                                refused=observe(p,data=data,confidential=confidential)
+                            assert refused["status"]==1 and not trace()
                             bad=subprocess.run(explicit+["--password","-"],cwd=root,env=env,input=b"",capture_output=True,timeout=5)
                             assert bad.returncode==2 and not trace()
                             confidential(bad.stdout+bad.stderr)
