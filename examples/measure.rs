@@ -37,12 +37,13 @@ fn counters() -> [u64; 4] {
 }
 
 fn main() {
-    let diagnostic = std::env::args().nth(1).as_deref() == Some("--trace");
+    let mode = std::env::args().nth(1);
+    let diagnostic = matches!(mode.as_deref(), Some("--trace" | "--paired-trace"));
     let mut trace = Vec::<[u64; 4]>::new();
     let template = std::fs::read_to_string("target/big.json").unwrap();
     let mut samples = Vec::new();
     let mut digest = Sha256::new();
-    let factor = if std::env::args().nth(1).as_deref() == Some("--paired") {
+    let factor = if matches!(mode.as_deref(), Some("--paired" | "--paired-trace")) {
         5
     } else {
         1
@@ -55,7 +56,7 @@ fn main() {
         let ns = start.elapsed().as_nanos() as u64;
         if let Some(before) = before {
             let after = counters();
-            if i >= 100 {
+            if i >= 100 * factor {
                 trace.push(std::array::from_fn(|j| after[j] - before[j]));
             }
         }

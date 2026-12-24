@@ -808,6 +808,14 @@ for family in (socket.AF_INET, socket.AF_INET6, socket.AF_UNIX):
         tail=gate.compare.rust_tail
         rows=[dict(digest=tail.EXPECTED,samples=[1]*1000,trace=[[1,0,0,0]]*1000) for _ in range(6)]
         tail.audit(rows)
+        self.assertEqual(tail.summary(rows)["slow_count"],60)
+        long=[dict(digest=tail.PAIRED,samples=[1]*4949+[2]*51,trace=[[1,0,0,0]]*4949+[[1,1,1,0]]*51) for _ in range(6)]
+        self.assertEqual(tail.summary(long,paired=True),dict(slow_count=300,p99_cv=0,cpu99_cv=0,slow_off_cpu=300,
+                                                             slow_switch=300,slow_fault=300))
+        for wrong,paired in ((rows,True),(long,False),([dict(r,digest=tail.EXPECTED) for r in long],True),
+                             ([dict(r,trace=r["trace"][:-1]) for r in long],True)):
+            with self.assertRaises(ValueError):
+                tail.audit(wrong,paired=paired)
         for change in (lambda d:d.pop(),lambda d:d[0].update(digest="wrong"),
                        lambda d:d[0]["trace"].pop(),lambda d:d[0]["trace"][0].__setitem__(1,-1)):
             bad=copy.deepcopy(rows)

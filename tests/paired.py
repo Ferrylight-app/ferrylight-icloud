@@ -187,6 +187,19 @@ def prepare():
                 affinity=sorted(os.sched_getaffinity(0)))
 
 
+def control_tail(rows):
+    # Diagnostic only. Show temporal clustering without changing any samples
+    # or scoring. Split each baseline process into ten fixed 500-page bins.
+    for i, row in enumerate(rows):
+        for side in row["order"]:
+            run = row[side]
+            limit = run["metrics"][2]
+            raw = run["samples"]
+            yield dict(pair=i, side=side, p99=limit, preemptions=run["preemptions"],
+                       minor=run["minor_faults"], major=run["major_faults"],
+                       above=[sum(t>limit for t in raw[j:j+500]) for j in range(0,len(raw),500)])
+
+
 def run(base, candidate, index):
     cpu = max(os.sched_getaffinity(0))
     if os.sched_getaffinity(0) != {cpu}:
@@ -222,7 +235,9 @@ def suite(base, candidate, output):
     # Do not instrument or alter any primary timing. Probe the same baseline
     # after all rounds on the same core, including after a noisy measurement.
     import rust_tail
-    rust_tail.collect(base,Path(output).with_name("control-trace.json"))
+    for index,report in enumerate(bundle["series"]):
+        print("A/A p99 blocks",index+1,list(control_tail(report["rounds"]["control"])))
+    rust_tail.collect(base,Path(output).with_name("control-trace.json"),paired=True)
     return max(bundle["statuses"])
 
 

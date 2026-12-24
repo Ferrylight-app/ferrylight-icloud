@@ -66,3 +66,21 @@ acceptance. Keep the 100 and 1200 warmup scheduling controls with and without
 schedstat, compiler and GC counters and separate CPU/wall Rust diagnostics.
 Neither diagnostic samples nor local receipts substitute for an anchored CI
 report. Physical Android remains a separate measurement.
+
+### Reading the Rust tail diagnostics
+
+For each of three paired series, the log prints all twelve A/A processes in
+pair order. Each list counts wall times strictly above that process's p99 in
+ten consecutive blocks of 500 pages. Ties at the threshold can reduce the
+sum. Preemption and fault counts cover the entire process, including warmup.
+They cannot identify the cause of an individual slow page.
+
+After scoring, six additional baseline processes use the paired workload
+of 500 warmup and 5,000 measured pages with the same digest. The separate
+cross trace retains 100 warmup and 1,000 measured pages. The validator
+rejects traces exchanged between these protocols. Wall and thread CPU
+quantiles are computed independently. Switch and fault counts refer to the
+slowest one percent by wall time, 300 observations for paired and 60 for
+cross. Counter reads bracket a slightly wider interval than wall timing.
+This later cohort cannot reconstruct a previous stall. It never replaces
+a primary series or changes the 10% limit.

@@ -168,7 +168,7 @@ def cases(root, job, sha):
     if job == "performance":
         driver = digest(Path("examples/measure.rs").read_bytes())
         require((root/"revisions.txt").read_text().splitlines() == [BASE, sha, driver+"  examples/measure.rs"])
-        compare.rust_tail.audit(decode((root/"control-trace.json").read_bytes()))
+        compare.rust_tail.audit(decode((root/"control-trace.json").read_bytes()),paired=True)
         paired.audit(decode((root/"paired.json").read_bytes()))
         return ["paired"]
     if job == "platform":

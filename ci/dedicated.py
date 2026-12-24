@@ -235,7 +235,7 @@ def verify(p, files, out):
     compare.jitter.audit(gc,cpu)
     compare.jitter.summary(gc)
     for f in ("control-trace.json","cross/rust-trace.json"):
-        print(compare.rust_tail.summary(json.loads((out/f).read_bytes())))
+        print(compare.rust_tail.summary(json.loads((out/f).read_bytes()),paired=f=="control-trace.json"))
     print("Paired statuses",statuses,"stable_cross",stable)
     inspect_samples([json.loads(s) for s in (out/"monitor.jsonl").read_text().splitlines()],p,receipt["siblings"])
     paired_audit(d)

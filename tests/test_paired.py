@@ -1,6 +1,6 @@
 import unittest
 from copy import deepcopy
-from paired import choose, audit, TEMPLATE, validate, EXPECTED, METRICS, PAIRS, ROUNDS, assess, summarize
+from paired import control_tail, choose, audit, TEMPLATE, validate, EXPECTED, METRICS, PAIRS, ROUNDS, assess, summarize
 
 
 def case(loss=0):
@@ -18,6 +18,15 @@ class Controls(unittest.TestCase):
                 self.assertEqual(assess(summary)[0], status)
                 summary["control"][metric]["spread"] = .101
                 self.assertEqual(assess(summary)[0], 2)
+
+    def test_burst_report_keeps_both_sides_and_ties(self):
+        item=dict(metrics=[100]*5,preemptions=1,minor_faults=2,major_faults=0,samples=[100]*4950+[120]*50)
+        rows=[dict(order=["right","left"],left=item,right=dict(item,samples=item["samples"][::-1]))]
+        before=deepcopy(rows)
+        right,left=control_tail(rows)
+        self.assertEqual((right["side"],right["above"]),("right",[50]+[0]*9))
+        self.assertEqual((left["side"],left["above"]),("left",[0]*9+[50]))
+        self.assertEqual(before,rows)
 
     def test_raw(self):
         data = dict(samples=[100]*5000, metrics=[100,100,100,10000000,4000], peak_KiB=4000, digest=EXPECTED)
