@@ -916,9 +916,9 @@ with tempfile.TemporaryDirectory() as tmp:
             for role in ("cloud","fetch"):
                 selected=directory/("ferrylight-"+role)
                 content=selected.read_bytes()
-                for other in (content.replace(archive.encode(),b"0"*64),
+                for replacement in (content.replace(archive.encode(),b"0"*64),
                               (directory/("ferrylight-fetch" if role=="cloud" else "ferrylight-cloud")).read_bytes()):
-                    selected.write_bytes(other)
+                    selected.write_bytes(replacement)
                     rejected=subprocess.run([directory/"ferrylight-download","gateway"],cwd=mixed,
                                            stdin=subprocess.DEVNULL,capture_output=True,timeout=10)
                     assert (rejected.returncode,rejected.stdout,rejected.stderr)==(2,b"",b"Inconsistent Ferrylight installation\n")
