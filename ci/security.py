@@ -131,7 +131,8 @@ def sarif(report, on_block=None):
         level = hit.get("level", rule.get("defaultConfiguration", {}).get("level", "warning"))
         if level not in ("none","note","warning") and re.fullmatch(r"[a-zA-Z0-9._/-]+", hit["ruleId"]):
             print("Blocking SARIF level", hit["ruleId"], score)
-        require(level in ("none","note","warning"))
+        require(level in ("none","note","warning","error"))
+        blocked |= level == "error"
         if re.fullmatch(r"[a-zA-Z0-9._/-]+", hit["ruleId"]):
             positions = [location(run, loc, commit) for loc in hit.get("locations", [])]
             require(positions)
@@ -152,6 +153,7 @@ def collect(root, jvm=False, diagnostic_root=Path("target/blocked")):
     reports = {}
     blockers=set()
     expected={"java"} if jvm else LANGUAGES
+    rejected = {}
     for path in sorted((root / "sarif").glob("*.sarif")):
         name = path.stem
         require(name in ({"java"} if jvm else LANGUAGES) and name not in reports)
@@ -161,9 +163,10 @@ def collect(root, jvm=False, diagnostic_root=Path("target/blocked")):
             row=sarif(json.loads(path.read_bytes()),captured.append)
         except (ValueError,TypeError,KeyError,IndexError,OverflowError,OSError,subprocess.SubprocessError):
             frame = sys.exc_info()[2]
-            while frame.tb_next and frame.tb_next.tb_frame.f_code.co_filename == __file__:
+            while frame.tb_next and frame.tb_next.tb_frame.f_code.co_name != "require" and frame.tb_next.tb_frame.f_code.co_filename == __file__:
                 frame = frame.tb_next
             print("Rejected scanner evidence", name, "validator line", frame.tb_lineno)
+            rejected[name] = dict(line=frame.tb_lineno, sha256=sha(path))
             blockers.add(name)
             if not captured or any(not math.isfinite(alert[1]) for alert in captured[0]["alerts"]):
                 continue
@@ -179,6 +182,8 @@ def collect(root, jvm=False, diagnostic_root=Path("target/blocked")):
         (diagnostic_root/"review.sarif").write_bytes(render(reports,revision))
         failure=dict(revision=revision,accepted=False,blocked=sorted(blockers),
                      missing=sorted(expected-set(reports)),code=reports)
+        if jvm:
+            failure["rejected"] = rejected
         if not jvm:
             failure["lock"]=sha(Path("Cargo.lock"))
             for key,filename in (("leaks","leaks.json"),("deny","deny.jsonl")):

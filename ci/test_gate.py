@@ -28,6 +28,23 @@ def timed_sample(row):
 
 
 class Evidence(unittest.TestCase):
+    def test_private_mobile_observations(self):
+        import mobile_compare as m
+        name="summary"
+        def observe(out,code=0):
+            return m.reference(name,code,out,b"",[],b"",{},"a"*64,m.INPUTS[name],m.CASES[name])
+        out=b"3 in 6 pages, 35 ms; duplicate ids=2 no fingerprint=3 2 album members, 1 indexed 0 changed, 0 deleted"
+        row,timer=observe(out)
+        self.assertEqual(timer,35)
+        self.assertEqual(row,observe(out.replace(b"35",b"946"))[0])
+        self.assertNotEqual(row,observe(out+b" extra")[0])
+        for bad in (out.replace(b"35",b"-1"),out.replace(b"=3",b"=2"),out*2):
+            with self.assertRaises(ValueError):
+                observe(bad)
+        with self.assertRaises(ValueError):
+            observe(out,False)
+        self.assertNotEqual(m.commitment({name:row}),m.ROOT)
+
     def test_mobile_help_matches_both_reviewed_contracts(self):
         import mobile_reports
         import mobile_evidence
@@ -195,6 +212,28 @@ class Evidence(unittest.TestCase):
         for kind in bad:
             with self.subTest(python=kind), self.assertRaises(ValueError):
                 security.sarif(mutate(kind))
+        for kind in ("revision","level","default","diagnostic","failed","location","missing"):
+            with tempfile.TemporaryDirectory() as work:
+                source=Path(work)/"sarif"
+                source.mkdir()
+                out=Path(work)/"blocked"
+                doc=mutate(kind)
+                hit=doc["runs"][0]["results"][0]
+                hit["message"]={"text":"DO_NOT_EXPORT"}
+                if kind=="location":
+                    hit["locations"]=[]
+                if kind!="missing":
+                    (source/"java.sarif").write_bytes(gate.encode(doc))
+                with self.assertRaises(ValueError):
+                    security.collect(Path(work),True,out)
+                failure=gate.decode((out/"blocked.json").read_bytes())
+                self.assertFalse(failure["accepted"])
+                self.assertEqual(failure["blocked"],[] if kind=="missing" else ["java"])
+                if kind in ("level","default"):
+                    self.assertEqual(failure["code"]["java"]["alerts"][0][2],"error")
+                else:
+                    self.assertEqual(failure["missing"],["java"])
+                self.assertNotIn(b"DO_NOT_EXPORT", b"".join(x.read_bytes() for x in out.iterdir()))
         blocked=report()
         blocked["runs"][0]["tool"]["driver"]["rules"][0]["properties"]["security-severity"]="7.5"
         blocked["runs"][0]["results"][0]["message"]={"text":"DO_NOT_EXPORT"}

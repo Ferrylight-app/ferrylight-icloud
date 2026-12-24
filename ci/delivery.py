@@ -779,7 +779,7 @@ def validate_contracts(row):
     require(all(type(r[2]) is int for r in row["contracts"]))
 
 
-if __name__=="__main__":
+def main(private_mobile=None):
     import os
     import gate
     root=Path("installed")
@@ -822,8 +822,17 @@ if __name__=="__main__":
     observed |= automation_audit.qualify(root,direct_report,gate.decode,requirements.pop(acceptance.AUTOMATION))
     print("Validated five paired automation effects and multi-watch. Signal encoding, UI, filenames and SMTP retry scope differ.")
     print("Validated deterministic installed candidate",len(native),"cases. Reference comparisons are separate.")
-    for name,pair in reports.get(acceptance.MOBILE,{}).items():
-        require(pair["actual"][0]["id"]==native[name]["id"] and pair["input"]==native[name]["input"])
+    # Never accept mutually consistent self-declarations as an executor.
+    require(acceptance.MOBILE not in reports)
+    if private_mobile is not None:
+        import mobile_compare
+        receipts=mobile_compare.execute(gate.decode((root/"mobile-installed.json").read_bytes()),
+                                        direct_report,private_mobile,requirements.pop(acceptance.MOBILE))
+        require(set(receipts)==set(native))
+        observed.add(acceptance.MOBILE)
+        print("Private mobile execution, bindings", {k:r["binding"] for k,r in receipts.items()})
+    else:
+        print("Private reference executor absent. Installed-only checks cannot grant mobile delivery.")
     import android_delivery
     require(acceptance.ANDROID not in reports)
     cloud=gate.decode(Path("platform/android-cloud.json").read_bytes())
@@ -841,3 +850,7 @@ if __name__=="__main__":
         print("No validated installed product path for",operation)
     if absent:
         raise SystemExit("Delivery blocked. Regression coverage alone cannot establish product support.")
+
+
+if __name__=="__main__":
+    main()

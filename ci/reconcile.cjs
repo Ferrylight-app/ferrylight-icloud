@@ -61,7 +61,8 @@ function main() {
             const props = rule.properties ?? {};
             const level = Object.hasOwn(hit,"level") ? hit.level :
                 (Object.hasOwn(rule.defaultConfiguration ?? {},"level") ? rule.defaultConfiguration.level : "warning");
-            check(["note","warning","none"].includes(level));
+            check(["note","warning","none","error"].includes(level));
+            blocking ||= level === "error";
             check(!(props.tags ?? []).includes("security") || Object.hasOwn(props,"security-severity"));
             check(hit.locations.length > 0);
             const score = Number(props["security-severity"] ?? 0);

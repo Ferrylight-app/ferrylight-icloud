@@ -258,9 +258,15 @@ jobs:
           upload: never
           upload-database: false
       - id: seal
+        if: ${{ !cancelled() }}
         run: |
           mkdir -p target/jvm-scan
-          python3 -B ci/security.py "$RUNNER_TEMP/scan" target/jvm-scan/jvm.json jvm
+          if ! python3 -B ci/security.py "$RUNNER_TEMP/scan" target/jvm-scan/jvm.json jvm; then
+            if test -s target/blocked/blocked.json; then
+              node ci/reconcile.cjs "$RUNNER_TEMP/scan/sarif" target/blocked/blocked.json
+            fi
+            exit 1
+          fi
           node ci/reconcile.cjs "$RUNNER_TEMP/scan/sarif" target/jvm-scan/jvm.json
           python3 -B ci/gate.py record jvm-scan target/jvm-scan
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -268,6 +274,16 @@ jobs:
           name: jvm-scan-${{ env.EXPECTED_SHA }}-${{ github.run_attempt }}
           path: target/jvm-scan/
           if-no-files-found: error
+          retention-days: 7
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: blocked-jvm-${{ env.EXPECTED_SHA }}-${{ github.run_attempt }}
+          path: |
+            target/blocked/*.sarif
+            target/blocked/blocked.json
+            target/blocked/reconciliation.json
+          if-no-files-found: warn
           retention-days: 7
   security:
     outputs:

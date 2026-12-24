@@ -16,11 +16,13 @@ import uniffi.projection_probe.isolatedSession
 private class DeviceVault(
     context: Context,
     private val profile: String,
+    private val realmId: String,
     private val media: (ByteArray) -> Boolean,
     private val prompt: (String) -> String?,
     private val cancelled: () -> Boolean,
     private val receive: (String) -> Boolean
 ) : Vault {
+    override fun realm(): String = realmId
     private val directory = context.filesDir.canonicalPath
     override fun uploadRoot(): String = directory
     private val prefs = context.getSharedPreferences("app.ferrylight.icloud.sessions", Context.MODE_PRIVATE)
@@ -83,7 +85,12 @@ class CloudClient private constructor(
         synchronized(active) { check(active.add(profile)) { "Profile busy" } }
         return try {
             val namespace = if (local == null) "icloud" else "isolated"
-            val vault = DeviceVault(app, "app.ferrylight.$namespace.$profile", media, prompt, cancelled, receive)
+            val scope = local?.let { (port, ca) ->
+                require(app.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_TEST_ONLY != 0)
+                val hash = java.security.MessageDigest.getInstance("SHA-256").digest(ca).joinToString("") { "%02x".format(it) }
+                "$hash-$port"
+            } ?: "icloud"
+            val vault = DeviceVault(app, "app.ferrylight.$namespace.$profile", "$scope:$profile", media, prompt, cancelled, receive)
             if (local == null) directSession(profile, command.toList(), vault).toInt()
             else isolatedSession(profile, command.toList(), vault, local.first.toUShort(), local.second).toInt()
         } finally {

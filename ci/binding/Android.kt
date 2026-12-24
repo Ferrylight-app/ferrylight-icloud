@@ -67,6 +67,31 @@ class BridgeActivity : Activity() {
         val profile = fixture.getString("profile")
         fun isolated(id: String) = CloudClient.isolated(this, id, fixture.getInt("port"), File(filesDir, "peer.pem").readBytes())
         val client = isolated(profile)
+        // Bypass the high-level factory. No callback other than realm may
+        // run with the public vault, another profile or another trust root.
+        val cert = File(filesDir, "peer.pem")
+        val port = fixture.getInt("port")
+        val realm = "${digest(cert)}-$port:$profile"
+        var accessed = false
+        fun wrongVault(scope: String) = object : uniffi.projection_probe.Vault {
+            override fun realm() = scope
+            override fun uploadRoot() = "".also { accessed = true }
+            override fun interrupted() = true.also { accessed = true }
+            override fun loadSession() = "!".also { accessed = true }
+            override fun saveSession(data: String) = false.also { accessed = true }
+            override fun clearSession() = false.also { accessed = true }
+            override fun receiveMedia(bytes: ByteArray) = false.also { accessed = true }
+            override fun deliver(data: String) = false.also { accessed = true }
+            override fun answer(label: String): String? { accessed = true; return null }
+        }
+        for (command in listOf("login", "restore", "local-logout")) {
+            for (scope in listOf("icloud:$profile", realm + "0", "0".repeat(64) + "-$port:$profile")) {
+                check(uniffi.projection_probe.isolatedSession(
+                    profile, listOf(command), wrongVault(scope), port.toUShort(), cert.readBytes()
+                ).toInt() == 1 && !accessed)
+            }
+            check(uniffi.projection_probe.directSession(profile, listOf(command), wrongVault(realm)).toInt() == 1 && !accessed)
+        }
         val alias = "app.ferrylight.isolated.$profile"
         val outputFile = File(filesDir, "received.bin")
         val phase = when {

@@ -21,6 +21,7 @@ use ferrylight_icloud::client::direct::{Direct, Failure, Host};
 
 #[uniffi::export(callback_interface)]
 pub trait Vault: Send + Sync {
+    fn realm(&self) -> String;
     fn upload_root(&self) -> String;
     fn receive_media(&self, bytes: Vec<u8>) -> bool;
     fn answer(&self, label: String) -> Option<String>;
@@ -115,6 +116,12 @@ fn execute(
                 | "rename-album"
         )
     ) {
+        return 1;
+    }
+    // Reject a misrouted host callback before reading storage, credentials,
+    // paths or media. Direct additionally binds each saved session to this scope.
+    let scope = ferrylight_icloud::client::direct::scope(endpoint);
+    if vault.realm() != format!("{scope}:{profile}") {
         return 1;
     }
     let store = Store(vault);

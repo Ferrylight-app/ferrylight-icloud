@@ -304,3 +304,34 @@ captured plan pipe. The sealed policy-links.json file contains only run
 metadata, observation IDs and plan output hashes. Missing or substituted
 links invalidate a comparison even when every use in the main report is
 changed to match the forged output. This relies on a trusted CI collector.
+
+### Private mobile executor
+
+The public workflow rejects supplemental mobile declarations. The installed
+half is mandatory even when no private runtime is available. In a trusted
+offline checkout the operator can invoke `delivery.main(private_mobile=adapter)`
+with the same sealed inputs and producer identities. The adapter exposes the
+pinned source revision and JAR path. Its launch method receives an empty
+per-case work area containing only timestamped media, a fresh execution ID
+and the synthetic model. It must start the pinned JVM with external sockets
+disabled and collect argv, process streams and status, peer calls, response
+observations, final state and separate PTY observations. The PTY run starts
+with echo enabled and an empty disposable store. It checks hidden prompts,
+mode 0600, echo restoration and reopening by a new process. Use umask 077.
+Never run private dependencies or real secrets in a pull request job.
+
+The verifier checks a commitment to both offline reference runs, including
+the wire sequence, before comparing the actual package. The elapsed index
+timer is parsed separately. It is the only normalized text. The 10-second
+video wait and fixed capture time remain mandatory. A receipt binds each
+observed candidate ID, build, run, attempt and reference execution. A digest
+cannot authenticate an untrusted adapter. No saved execution is imported
+into public CI. A separate local comparison cannot turn the hosted job green.
+
+The Android callback now declares its realm before any prompt, file or
+storage callback. Production and loopback have distinct namespaces. Test
+realms include the certificate digest, port and profile. The public Kotlin
+factory checks testOnly and the native entry rejects mismatched callbacks.
+A host implementing the generated interface controls its own callbacks and
+can lie about its identity. It has no handle to the wrapper's private vault.
+The generated function alone cannot attest an Android manifest.
