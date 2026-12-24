@@ -22,7 +22,7 @@ def scan(data, markers):
 def failure_site(stderr):
     # Extract only line numbers in known scripts, never exception or source text.
     known = ("direct", "delivery", "installed", "mobile_contract", "network",
-             "batch", "mirror", "unsupported", "cloud", "vault_pair", "option_runs", "policy_pairs", "policy_direct", "automation_study", "automation_auth", "sdk", "mcp")
+             "batch", "mirror", "unsupported", "cloud", "vault_pair", "option_runs", "option_fresh", "option_installed", "policy_pairs", "policy_direct", "automation_study", "automation_auth", "sdk", "mcp")
     scripts = "|".join(known)
     sites = re.findall(r'^  File "[^"\n]*/tests/(' + scripts + r')\.py", line ([1-9][0-9]{0,3}), in ',
                        stderr.decode("utf8", "replace"), re.MULTILINE)

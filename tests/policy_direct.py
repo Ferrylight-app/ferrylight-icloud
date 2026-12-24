@@ -1,4 +1,5 @@
 """Network boundary and observations for installed Direct policy commands."""
+from contextlib import ExitStack, contextmanager
 import json
 import os
 from pathlib import Path
@@ -106,14 +107,26 @@ class Library:
 
 
 def collect(exe,ca,port,profile,root,start,trace,confidential,server,owner):
+    # All cases share one real profile. Keep the prior receipt files alive
+    # until its last check, so a new mirror cannot recycle their inodes.
+    with ExitStack() as mirrors:
+        return collect_cases(exe,ca,port,profile,root,start,trace,confidential,server,owner,mirrors)
+
+
+def collect_cases(exe,ca,port,profile,root,start,trace,confidential,server,owner,mirrors):
     binary=exe.with_name("ferrylight-download")
     endpoint=["direct","--local-ca",str(ca),"--port",str(port)]
     results={}
     witness=server.approvals=Approvals()
+    @contextmanager
+    def mirror():
+        work=mirrors.enter_context(tempfile.TemporaryDirectory(dir=root))
+        yield work
+        assert witness.pending is None
     for name in CASES:
         witness.raw.clear()
         flag=EXTRA.get(name,name)
-        with tempfile.TemporaryDirectory(dir=root) as work:
+        with mirror() as work:
             folder=Path(work)
             (folder/"keep.txt").write_bytes(b"untouched")
             server.pair=lib=Library(name,owner)
@@ -273,7 +286,17 @@ def collect(exe,ca,port,profile,root,start,trace,confidential,server,owner):
                         p=subprocess.run(cmd+args,cwd=folder,env=dict(os.environ,PATH="/nonexistent"),
                                          stdin=subprocess.DEVNULL,capture_output=True,timeout=30)
                         confidential(p.stdout+p.stderr)
-                        assert not p.stderr and p.returncode==status,(name,status,p.returncode,trace())
+                        if p.stderr or p.returncode!=status:
+                            if lib.live:
+                                raise AssertionError("Live Photo quarantine status")
+                            if not p.stdout:
+                                raise AssertionError("Mirror invocation")
+                            stage=json.loads(p.stdout)["stage"]
+                            if stage=="local-copy":
+                                raise AssertionError("Mirror local verification")
+                            if stage=="approval":
+                                raise AssertionError("Mirror approval")
+                            raise AssertionError("Mirror selection or operation")
                         assert not lib.writes and lib.trash==({"asset"} if lib.live else set())
                         if status or "--dry-run" in args:
                             assert tree()==original
