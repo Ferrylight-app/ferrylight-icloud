@@ -28,6 +28,32 @@ class Controls(unittest.TestCase):
         self.assertEqual((left["side"],left["above"]),("left",[0]*9+[50]))
         self.assertEqual(before,rows)
 
+    def test_process_time_excludes_parent_decode(self):
+        from unittest.mock import patch
+        import paired
+        data = dict(samples=[100]*5000, metrics=[100,100,100,10000000,4000], peak_KiB=4000, digest=EXPECTED)
+        raw = paired.json.dumps(data).encode()
+        now = 0
+        loads = paired.json.loads
+
+        def decode(value):
+            nonlocal now
+            now += 900
+            return loads(value)
+
+        def child(*args, **kwargs):
+            nonlocal now
+            now += 100
+            return raw
+
+        with (patch.object(paired.time, "monotonic_ns", lambda: now),
+              patch.object(paired.subprocess, "check_output", child),
+              patch.object(paired.json, "loads", decode)):
+            result = paired.measure("synthetic")
+        self.assertEqual(result["elapsed_ns"], 100)
+        self.assertEqual(result["samples"], data["samples"])
+        self.assertEqual(result["metrics"], data["metrics"])
+
     def test_raw(self):
         data = dict(samples=[100]*5000, metrics=[100,100,100,10000000,4000], peak_KiB=4000, digest=EXPECTED)
         validate(data)

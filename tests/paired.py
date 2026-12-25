@@ -20,11 +20,14 @@ ROUNDS = ("control", "candidate", "repeat")
 
 
 def measure(executable):
-    start = time.monotonic_ns()
     before = resource.getrusage(resource.RUSAGE_CHILDREN)
-    result = json.loads(subprocess.check_output([executable, "--paired"], timeout=120))
+    start = time.monotonic_ns()
+    raw = subprocess.check_output([executable, "--paired"], timeout=120)
+    elapsed = time.monotonic_ns() - start
     after = resource.getrusage(resource.RUSAGE_CHILDREN)
-    result["elapsed_ns"] = time.monotonic_ns() - start
+    # Keep parent-side JSON decoding outside the process timing window.
+    result = json.loads(raw)
+    result["elapsed_ns"] = elapsed
     result["cpu_ns"] = int(1e9*(after.ru_utime+after.ru_stime-before.ru_utime-before.ru_stime))
     result["preemptions"]=after.ru_nivcsw-before.ru_nivcsw
     result["minor_faults"]=after.ru_minflt-before.ru_minflt
