@@ -46,6 +46,19 @@ def test(source, sha):
     print("e750 measured differences",len(strict))
     for side,report in enumerate(paired_policies):
         rows=report["edges"]
+        e750.edges(gate.decode(gate.encode(rows)),side)
+        assert any(r["step"]=="repeat" and r["requests"]==[] for r in rows)
+        i=next(i for i,r in enumerate(rows) if r["requests"]==[200,409,200])
+        for codes in ([200,409.0,200],[200,409,200.0],[200,True,200],None,{}, "200,409,200",
+                      [409,200,200],[200,409],[200,409,200,200]):
+            altered=rows[:i]+[dict(rows[i],requests=codes)]+rows[i+1:]
+            test_e750.reject(e750.edges,gate.decode(gate.encode(altered)),side)
+        if side:
+            for step,change in (("repeat",dict(status=0)),("replan",dict(requests=[200])),
+                                ("resume",dict(requests=[200,200,200]))):
+                i=next(i for i,r in enumerate(rows) if r["reason"]=="other" and r["step"]==step)
+                test_e750.reject(e750.edges,rows[:i]+[dict(rows[i],**change)]+rows[i+1:],side)
+                test_e750.reject(e750.edges,rows[:i]+rows[i+1:],side)
         for bad in (rows[:-1], [dict(rows[0],status=True),*rows[1:]], [dict(rows[0],requests=[]),*rows[1:]]):
             try:
                 e750.edges(bad,side)

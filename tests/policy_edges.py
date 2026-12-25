@@ -181,9 +181,8 @@ def installed(exe,ca,port,profile,root,start,trace,confidential,server,owner,rot
             lib.conflict_id=keys[i]
             lib.conflict_body=body
             lib.conflict_cut=reason=="cut"
-            flexible=reason in ("empty","null","cut")
-            result=run(apply,(0,1) if flexible else int(reason=="other"),"policy-pair-partial",step="first")
-            fatal=evidence[-1]["status"]==1
+            fatal=reason in ("other","empty","null","cut")
+            result=run(apply,int(fatal),"policy-pair-partial",step="first")
             expected=keys[:i]+([] if fatal else keys[i+1:])
             assert [x[2] for x in trace() if x[1]=="modify"]==[200]*i+[409]+([] if fatal else [200]*(len(keys)-i-1))
             assert lib.writes==expected and result["ok"] is False
@@ -196,12 +195,33 @@ def installed(exe,ca,port,profile,root,start,trace,confidential,server,owner,rot
                 assert result["completed"]==len(expected) and result["unconfirmed"]==len(keys)-len(expected)
             run(apply,1,step="stale")
             assert all(x[1]!="modify" for x in trace())
-            new=run(base+["--dry-run"],step="repeat")
-            if fatal and i+1<len(keys):
-                assert new["confirmation"]!=plan["confirmation"]
-                assert run(base+["--confirm-write",new["confirmation"]],step="resume")["completed"]==len(keys)-i-1
+            # Only TRY_AGAIN_LATER clears the 409 fence. Even {} keeps the
+            # subject pending although the launcher continued with other rows.
+            pending=reason!="retry"
+            new=run(base+["--dry-run"],int(pending),step="repeat")
+            assert not evidence[-1]["requests"] and "confirmation" not in new
+            if pending:
+                assert new["ok"] is False
+                assert new["stage"]==("pending-review" if len(keys)==1 else "preflight")
             else:
-                assert new["stage"]=="skipped"
+                assert new["ok"] is True and new["stage"]=="skipped"
+            tail=keys[i+1:] if fatal else []
+            if tail:
+                # Same profile and directory. Explicitly select only untouched pairs.
+                rest=[launcher,*endpoint,"-u",profile,"-d",str(folder)]
+                for k in tail:
+                    a,m=lib.ids[k]
+                    rest+=["--asset-id",a,"--master-id",m,"--downloaded-name",k+".JPG"]
+                rest+=["--delete-after-download"]
+                fresh=run(rest+["--dry-run"],step="replan")
+                assert not evidence[-1]["requests"] and fresh["ok"] is True and fresh["stage"]=="planned"
+                assert fresh["confirmation"]!=plan["confirmation"]
+                done=run(rest+["--confirm-write",fresh["confirmation"]],step="resume")
+                assert done["ok"] is True and done["stage"]=="retained"
+                if len(tail)>1:
+                    assert type(done["completed"]) is int and done["completed"]==len(tail)
+                assert evidence[-1]["requests"]==[200]*len(tail)
+            assert lib.attempts==keys
             assert lib.writes==keys[:i]+keys[i+1:] and files()=={k+".JPG":ITEMS[k] for k in keys}
             print("Direct",reason,len(keys),i,lib.writes,flush=True)
 

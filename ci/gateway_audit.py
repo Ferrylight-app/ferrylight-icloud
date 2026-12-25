@@ -141,13 +141,13 @@ def streams(source,report,options=None,policy=None,mail=None):
         for i,r in enumerate(pair):
             add("edge",[r["id"],name,i,r["source"]],r)
             rows.append([report["revision"],report["run"],report["attempt"],"observation",
-                         ["edge",name,i,r["id"]],r["status"],stream_capture.footprint(r),r["source"]])
+                         ["edge",name,i,r["id"]],r["status"],stream_capture.footprint(r,"edge",name,i),r["source"]])
     if options:
         for group,key in (("option","cases"),("fresh","fresh")):
             for name,pair in options[key].items():
                 for side,r in enumerate(pair):
                     rows.append([report["revision"],report["run"],report["attempt"],"observation",
-                                 [group,name,side,r["id"]],r["status"],stream_capture.footprint(r),r["source"]])
+                                 [group,name,side,r["id"]],r["status"],stream_capture.footprint(r,group,name,side),r["source"]])
         for r in options["tty"]: add("tty",[r["id"],r["argv"],r["clock"],r["progress"]],r)
         for name,r in options.get("preflight",{}).items():
             add("preflight",[r["id"],name,r["source"]],r)
@@ -167,7 +167,7 @@ def streams(source,report,options=None,policy=None,mail=None):
             if group=="smtp":add(group,key,r)
             else:add(group,key,r,"stdout","stderr")
             rows.append([report["revision"],report["run"],report["attempt"],"observation",
-                         [group,r.get("reason","DATA"),r["step"],r["id"]],r["status"],stream_capture.footprint(r),r["source"]])
+                         [group,r.get("reason","DATA"),r["step"],r["id"]],r["status"],stream_capture.footprint(r,group,r.get("reason","DATA"),r["step"]),r["source"]])
     actual=[json.loads(line) for line in source.read_bytes().splitlines()]
     require(sorted(map(json.dumps,actual))==sorted(map(json.dumps,rows)))
 

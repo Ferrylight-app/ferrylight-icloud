@@ -14,12 +14,12 @@ def edges(rows, installed):
         require(count<len(rows))
         prior=rows[count]["before"]
         full={k+".JPG":digest(ITEMS[k]) for k in keys}
-        require(prior=={} or installed and prior==full)
-        preloaded=bool(prior)
-        fatal=reason=="other" or installed and reason in ("empty","cut","null") and rows[count]["status"]==1
+        require(prior==(full if installed else {}))
+        preloaded=bool(installed)
+        fatal=reason=="other" or installed and reason in ("empty","cut","null")
         tail=keys[i+1:] if fatal else []
         steps=["first","stale","repeat"] if installed else ["first","repeat"]
-        if installed and tail and preloaded: steps.append("resume")
+        if installed and tail: steps.extend(["replan","resume"])
         for step in steps:
             row=next(it,None)
             count+=1
@@ -31,10 +31,13 @@ def edges(rows, installed):
             requests=([200]*i+[409]+([] if fatal else [200]*(len(keys)-i-1)) if first else
                       [200]*len(tail) if resumed else [])
             require(type(row.get("status")) is int and type(row.get("signal")) is int)
+            require(type(row.get("requests")) is list and all(type(code) is int for code in row["requests"]))
             require(type(row.get("position")) is type(row.get("size")) is int)
             require(re.fullmatch("[0-9a-f]{64}",row["stdout"]) and row["stderr"]==digest(b""))
             require(row==dict(before=prior,reason=reason,size=len(keys),position=i,step=step,body=digest(body),
-                              status=int(first and fatal or step=="stale"),signal=0,stdout=row["stdout"],stderr=digest(b""),
+                              status=int(first and fatal or step=="stale" or
+                                         installed and step=="repeat" and reason!="retry"),
+                              signal=0,stdout=row["stdout"],stderr=digest(b""),
                               writes=sorted(changed),files={k+".JPG":digest(ITEMS[k]) for k in copied},requests=requests))
             prior=row["files"]
     require(next(it,False) is False and len(rows)==count)

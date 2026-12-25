@@ -233,7 +233,7 @@ def chain(src,ident,*,repeat=True):
                 if group in ('public409','smtp'):m=public[ident_row]
                 else:m=gw['edges'][name][i] if group=='edge' else cand['cases' if group=='option' else 'fresh'][name][i]
                 assert ident_row==m['id']
-                r[-3:]=[m['status'],footprint(m),m['source']]
+                r[-3:]=[m['status'],footprint(m,group,name,i),m['source']]
                 continue
             elif r[3]=='option':m=cand['cases'][r[4][1]][r[4][2]]
             elif r[3]=='fresh':
@@ -260,12 +260,14 @@ def chain(src,ident,*,repeat=True):
             filename="option-"+role+".json"
             saved=(tmp/filename).read_bytes()
             report=read(filename)
-            owner=report["fresh"]["password"][2]
-            assert owner["reopen"]["id"]==reopen[4][0]
+            # Join the independent witness to exactly one trial, then verify its role.
+            (case,side,owner),=[(case,side,row) for case,pair in report["fresh"].items()
+                                for side,row in enumerate(pair) if row.get("reopen",{}).get("id")==reopen[4][0]]
+            assert (case,side)==("password",2)
             owner["reopen"]["out"]=owner["reopen"]["body"]=reopen[-2]
             owner["binding"]=binding(report,"password",2,owner)
             entry,=[line for line in entries if line[3]=="observation" and line[4]==["fresh","password",2,owner["id"]]]
-            entry[-2]=footprint(owner)
+            entry[-2]=footprint(owner,"fresh","password",2)
             write(filename,report)
             path.write_text("".join(json.dumps(item)+"\n" for item in entries))
             ga.streams(path,gw if role=="installed" else ref["gateway"],report,read("policy-"+role+".json"),read("automation-"+role+".json")["smtp"])

@@ -87,7 +87,7 @@ def trial(launcher,name,side):
         finally:
             s.shutdown()
             thread.join()
-        assert all(v.encode() not in out+err for v in (network.secret,network.second))
+        assert all(v.encode() not in out+err for v in (network.secret,network.second)), "private observation"
         assert not select.select([sink],[],[],0)[0] and set(f.name for f in root.iterdir())<=({"out","session"} if launcher else {"out",".pyicloud"})
         # Observe both sides identically. The mandatory xmp_existing.py run
         # checks product preservation and diagnostics on separate fixtures.
@@ -96,7 +96,7 @@ def trial(launcher,name,side):
         for f in path.iterdir():
             assert not f.is_symlink() and f.is_file() and f.stat().st_nlink==1
             content=f.read_bytes()
-            assert all(v.encode() not in content+os.fsencode(f.name) for v in (network.secret,network.second))
+            assert all(v.encode() not in content+os.fsencode(f.name) for v in (network.secret,network.second)), "private observation"
             files[f.name]=digest(content)
         if launcher and name in INDEX:
             assert not err

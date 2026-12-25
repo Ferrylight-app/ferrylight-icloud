@@ -240,8 +240,9 @@ def collect(report,ca,key,installed=None):
                             finally:
                                 os.close(slave)
                                 os.close(master)
-                    row["binding"]=binding(report,name,side,row)
                     import stream_capture
+                    stream_capture.fresh(row,name,side,bound=False)
+                    row["binding"]=binding(report,name,side,row)
                     stream_capture.observation("fresh",name,side,row)
                     results[name].append(row)
                     if os.getenv("DEBUG_OPTION"):

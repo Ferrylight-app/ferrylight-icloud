@@ -108,6 +108,49 @@ class DirectDeliveryModel(unittest.TestCase):
 
 
 class Evidence(unittest.TestCase):
+    def test_public_observation_schema(self):
+        from unittest.mock import patch
+        from option_matrix import args
+        from option_fresh import treatment
+        import stream_capture as sc
+
+        h = "a"*64
+        common = dict(id="1"*32, source=h, status=0)
+        pipes = dict(common, out=h, err=h, server=[])
+        edge = dict(pipes, argv="-u alice --directory out --folder-structure none --xmp-sidecar".split(),
+                    signal=0, before={}, files={}, elapsed=1, intervals=[], sent=0)
+        option = dict(pipes, argv=args("smtp-password",1), watch=None, parts=[], files=[], profile=False, peak=0,
+                      mail=[], body=h, browser=[], port=None)
+        reopen = dict(id="2"*32, status=0, ui=[], out=h, err=h, body=h, server=[],
+                      argv="--auth-only --no-progress-bar --username owner --cookie-directory private --password-provider keyring".split())
+        fresh = dict(pipes, argv=treatment("password",2), body=h, binding=h, provider=[], ui=[], mail=[], guards=[],
+                     port=None, reopen=reopen, stdin={k:v for k,v in reopen.items() if k!="argv"})
+        public = dict(common, argv="-u alice -d out --folder-structure none".split(), trace=[], step="off", reason="retry",
+                      size=1, position=0, body=h, signal=0, stdout=h, stderr=h, requests=[], writes=[], before={}, files={})
+        smtp = dict(pipes, argv=("-u owner --auth-only --smtp-host 127.0.0.1 --smtp-port smtp --notification-email "
+                                 "target@example.invalid --notification-email-from source@example.invalid").split(),
+                    step="retry", signal=0, wire=[["DATA",True,False,451,h,h]])
+        for group,name,side,row,bad in [
+            ("edge","empty",0,edge,dict(files={"private":h})),
+            ("option","smtp-password",1,option,dict(argv=option["argv"][:-1]+["private"])),
+            ("fresh","password",2,fresh,dict(reopen=dict(reopen,extra="private"))),
+            ("fresh","password",2,fresh,dict(stdin=dict(fresh["stdin"],status=False))),
+            ("public409","retry","off",public,dict(trace=["private"])),
+            ("smtp","DATA","retry",smtp,dict(wire=[["DATA",1,False,451,h,h]])),
+        ]:
+            with self.subTest(group=group), patch.object(sc,"write") as sink:
+                expected = hashlib.sha256(json.dumps(row,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+                sc.observation(group,name,side,row)
+                sink.assert_called_once_with("observation",[group,name,side,row["id"]],0,expected,h)
+                sink.reset_mock()
+                with patch.object(sc.json,"dumps") as encode:
+                    for invalid in (dict(row,**bad),dict(row,extra="private"),dict(row,status=False),
+                                    {k:v for k,v in row.items() if k!="source"}):
+                        with self.assertRaises(ValueError):
+                            sc.observation(group,name,side,invalid)
+                    encode.assert_not_called()
+                sink.assert_not_called()
+
     def test_before_adp_normalization(self):
         from adp_observer import observe
         from option_reference import auth_log
@@ -212,29 +255,35 @@ class Evidence(unittest.TestCase):
                     self.assertEqual((row["out"], row["err"]), tuple(map(edge_trials.digest, pipes)))
                     self.assertEqual(journal.call_count, 2)
                     self.assertEqual(journal.call_args_list[0].args[3:], (row["out"], row["err"]))
-                    self.assertEqual(journal.call_args_list[1].args[3], stream_capture.footprint(row))
+                    self.assertEqual(journal.call_args_list[1].args[3], stream_capture.footprint(row,"edge",name,1))
 
     def test_xmp_observer_rejects_leaks_before_recording(self):
         from unittest.mock import patch
         import edge_trials
         import stream_capture
-        for channel in ("out", "err", "file"):
-            with self.subTest(channel=channel), patch.object(edge_trials.subprocess, "Popen") as launch, \
-                 patch.object(stream_capture, "write") as journal:
-                child = launch.return_value.__enter__.return_value
-                child.poll.return_value = child.returncode = 0
+        read = Path.read_bytes
+        markers = ("synthetic-first-canary", "synthetic-second-canary")
+        with patch.multiple(edge_trials.network, secret=markers[0], second=markers[1]):
+            for marker in map(str.encode, markers):
+                for channel in ("out", "err", "file"):
+                    with self.subTest(channel=channel), patch.object(edge_trials.subprocess, "Popen") as launch, \
+                         patch.object(stream_capture, "write") as journal:
+                        child = launch.return_value.__enter__.return_value
+                        child.poll.return_value = child.returncode = 0
+                        child.communicate.return_value = tuple(marker if part == channel else b"" for part in ("out", "err"))
+                        injected = []
 
-                def leak(*args, **kwargs):
-                    marker = edge_trials.network.secret.encode()
-                    if channel == "file":
-                        root = Path(launch.call_args.kwargs["cwd"])
-                        (root/"out"/"asset.JPG.xmp").write_bytes(marker)
-                    return tuple(marker if channel == part else b"" for part in ("out", "err"))
+                        def observe(path):
+                            if channel == "file" and launch.called and path == Path(launch.call_args.kwargs["cwd"])/"out"/"asset.JPG.xmp":
+                                injected.append(True)
+                                return marker
+                            return read(path)
 
-                child.communicate.side_effect = leak
-                with self.assertRaises(AssertionError):
-                    edge_trials.trial("synthetic-control", "empty", 1)
-                journal.assert_not_called()
+                        with patch.object(Path, "read_bytes", observe), self.assertRaisesRegex(AssertionError, "^private observation$"):
+                            edge_trials.trial("synthetic-control", "empty", 1)
+                        child.communicate.assert_called_once()
+                        self.assertEqual(injected, [True] if channel == "file" else [])
+                        journal.assert_not_called()
 
     def test_xmp_false_completion(self):
         from xmp_existing import check_outcome
@@ -398,9 +447,13 @@ rustc --version
 
     def test_package_failure_keeps_only_known_frame_numbers(self):
         message = (b'  File "/tmp/secret/tests/direct.py", line 812, in secret\n'
+                   b'  File "/private/tests/policy_edges.py", line 199, in private\n'
+                   b'  File "/private/tests/policy_edges_extra.py", line 1, in private\n'
+                   b'  File "/private/tests/policy_edges.py", line 0, in private\n'
+                   b'  File "/private/tests/policy_edges.py", line 12345, in private\n'
                    b'  File "/tmp/tests/secrets.py", line 124, in secret\n'
                    b'AssertionError: token\nPACKAGE_STEP 47\nPACKAGE_STEP 8::error::token\n')
-        self.assertEqual(failure_site(message), "package line 47, frames direct:812")
+        self.assertEqual(failure_site(message), "package line 47, frames direct:812 policy_edges:199")
         self.assertEqual(failure_site(b"secret"), "package line unknown, frames ")
 
     def setUp(self):
