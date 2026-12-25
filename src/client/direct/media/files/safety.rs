@@ -288,7 +288,11 @@ impl Library<'_, '_> {
         let key = hash(json!([self.session.owner, self.z, kind, record]).to_string());
         let addr =
             SocketAddr::from_abstract_name(format!("fl-trash-{key}")).map_err(|_| Failure)?;
-        UnixListener::bind_addr(&addr).map_err(|_| {
+        UnixListener::bind_addr(&addr).map_err(|_error| {
+            #[cfg(test)]
+            if let Some(peer) = self.session.peer {
+                peer.guard_failure(kind, &_error);
+            }
             self.session.stage("write-busy");
             Failure
         })

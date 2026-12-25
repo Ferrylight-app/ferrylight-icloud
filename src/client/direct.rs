@@ -924,6 +924,9 @@ mod restart {
     }
 
     pub(super) struct Peer {
+        scenario: Fault,
+        prior: bool,
+        phase: Cell<&'static str>,
         owner: &'static str,
         durable: RefCell<String>,
         fault: Cell<Fault>,
@@ -981,6 +984,17 @@ mod restart {
     }
 
     impl Peer {
+        pub(super) fn guard_failure(&self, kind: &str, error: &std::io::Error) {
+            eprintln!(
+                "trash guard kind={kind} errno={:?} error={:?} scenario={:?} prior={} phase={}",
+                error.raw_os_error(),
+                error.kind(),
+                self.scenario,
+                self.prior,
+                self.phase.get(),
+            );
+        }
+
         fn state(&self) -> V {
             serde_json::from_str(&self.durable.borrow()).unwrap()
         }
@@ -1084,6 +1098,7 @@ mod restart {
             Ok((200, value))
         }
 
+        #[track_caller]
         fn run(
             &self,
             args: &[&str],
@@ -1139,6 +1154,37 @@ mod restart {
         }
     }
 
+    // A concurrent crash test can fork while our abstract socket is live.
+    // CLOEXEC only releases the child's copy at exec. Run the entire scenario
+    // once in a process with no sibling tests, keeping all real locks intact.
+    fn isolated(case: &str) -> bool {
+        if std::env::var("FL_RESTART_CASE").ok().as_deref() == Some(case) {
+            // Do not forward assertion operands or fixture contents to CI.
+            std::panic::set_hook(Box::new(|info| {
+                if let Some(at) = info.location() {
+                    eprintln!("restart assertion at line {}", at.line());
+                }
+            }));
+            return false;
+        }
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", case, "--nocapture", "--color", "never"])
+            .env("FL_RESTART_CASE", case)
+            .stderr(std::process::Stdio::inherit())
+            .output()
+            .unwrap();
+        // Keep nested libtest output out of rust.log. Zero matches also exit 0.
+        assert!(
+            child.status.success(),
+            "isolated restart failed: {}",
+            child.status
+        );
+        assert!(String::from_utf8_lossy(&child.stdout)
+            .lines()
+            .any(|line| line.starts_with("test result: ok. 1 passed;")));
+        true
+    }
+
     fn zone() -> V {
         json!({"zoneName":"RestartFixture","zoneType":"REGULAR_CUSTOM_ZONE"})
     }
@@ -1146,6 +1192,11 @@ mod restart {
     #[test]
     fn execute_trash_reopens_after_delivery_and_storage_faults() {
         use Fault::*;
+        if isolated(
+            "client::direct::restart::execute_trash_reopens_after_delivery_and_storage_faults",
+        ) {
+            return;
+        }
         exercise(
             "713",
             &[
@@ -1164,6 +1215,9 @@ mod restart {
     #[test]
     fn execute_trash_reopens_after_post_apply_save_faults() {
         use Fault::*;
+        if isolated("client::direct::restart::execute_trash_reopens_after_post_apply_save_faults") {
+            return;
+        }
         // A separate synthetic owner keeps the real Linux guards independent.
         exercise(
             "714",
@@ -1193,6 +1247,9 @@ mod restart {
         for prior in [false, true] {
             for &(fault, rc, ok, stage, stores, loads, sent, written, advanced) in scenarios {
                 let peer = Peer {
+                    scenario: fault,
+                    prior,
+                    phase: Cell::new("initial"),
                     owner,
                     durable: RefCell::new(
                         json!({"binding":hash("icloud:fixture"),"owner":owner,"cookie":"fixture"})
@@ -1267,10 +1324,12 @@ mod restart {
                 } else {
                     "pending-review"
                 };
+                peer.phase.set("stale");
                 peer.run(&cmd, Clean, 1, false, true, stale);
                 // Even an active target with the same link must reject the old proof.
                 peer.restored.set(true);
                 if advanced {
+                    peer.phase.set("restored");
                     peer.run(&cmd, Clean, 1, false, true, "records/lookup");
                 }
                 peer.relink.set(true);
@@ -1288,6 +1347,7 @@ mod restart {
                 peer.relink.set(false);
                 peer.restored.set(false);
                 assert_eq!(peer.state(), state);
+                peer.phase.set("remainder");
                 let rest = peer.run(&["plan-trash", z, "b"], Clean, 0, true, true, "plan");
                 let delta = peer.run(
                     &[
