@@ -445,6 +445,27 @@ rustc --version
                      b'  File "/private/tests/stop_matrix.py", line 26, in exercise\n')
             self.assertEqual(failure_site(trace), "package line unknown, rustup selection failed, frames stop_matrix:26")
 
+    def test_package_progress_preserves_capture(self):
+        import io
+        from contextlib import redirect_stderr, redirect_stdout
+        from capture import PACKAGE_PHASES, package_diagnostics
+        script = Path("ci/package.sh").read_text()
+        before, after = script.split("bash ci/stop_compiler.sh")
+        scripts = before + Path("tests/vault.sh").read_text() + after
+        signals = [line.strip().split('"')[1][2:-2] + "\n" for line in scripts.splitlines()
+                   if line.strip().startswith('printf "\\nPACKAGE_BEGIN ')]
+        self.assertEqual(signals, [f"PACKAGE_BEGIN {phase}\n" for phase in PACKAGE_PHASES])
+        noise = b"PACKAGE_BEGIN crate\nPACKAGE_BEGIN bindings::error::private\n\xff\n"
+        raw = noise + "".join(signals).encode() + b"PACKAGE_BEGIN reports\nincomplete"
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            kept = package_diagnostics(io.BytesIO(raw))
+        self.assertEqual(kept, raw)
+        self.assertEqual(stdout.getvalue(), "")
+        self.assertEqual(stderr.getvalue(), "".join(f"package start {p}\n" for p in PACKAGE_PHASES))
+        with self.assertRaises(ValueError):
+            scan(kept, [b"private"])
+
     def test_package_failure_keeps_only_known_frame_numbers(self):
         message = (b'  File "/tmp/secret/tests/direct.py", line 812, in secret\n'
                    b'  File "/private/tests/policy_edges.py", line 199, in private\n'

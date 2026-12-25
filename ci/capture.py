@@ -1,5 +1,6 @@
 """Contain both diagnostic streams and emit only a checked, fixed transcript."""
 import base64
+from concurrent.futures import ThreadPoolExecutor
 import os
 import re
 from pathlib import Path
@@ -76,11 +77,42 @@ def retention_proof(stdout):
         raise ValueError("missing or inconsistent retention contention evidence")
 
 
+# Diagnostics only. Never copy child bytes into the runner log.
+PACKAGE_PHASES = (
+    "bindings crate install dependencies sdk mobile network xmp gallery watch batch "
+    "host kotlin keyring race backup inode options automation direct delivery installed cloud vault reports"
+).split()
+
+
+def package_diagnostics(stream):
+    raw = bytearray()
+    pending = iter(PACKAGE_PHASES)
+    phase = next(pending)
+    for line in stream:
+        raw.extend(line)
+        if phase and line == f"PACKAGE_BEGIN {phase}\n".encode():
+            print("package start", phase, file=sys.stderr, flush=True)
+            phase = next(pending, None)
+    return bytes(raw)
+
+
+def run_stage(stage, env):
+    args = ["bash", f"ci/{stage}.sh"]
+    if stage != "package":
+        return subprocess.run(args, env=env, capture_output=True)
+    # Drain both pipes concurrently and retain both in full for scan().
+    with subprocess.Popen(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as child:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            stdout = pool.submit(child.stdout.read)
+            stderr = package_diagnostics(child.stderr)
+            return subprocess.CompletedProcess(args, child.wait(), stdout.result(), stderr)
+
+
 def capture(stage):
     table = {"reference":REFERENCE, "package":PACKAGE}[stage]
     markers = {key:secrets.token_hex(16) for key in ("FL_FIRST", "FL_SECOND", "FL_VAULT")}
     values = [v.encode() for v in markers.values()]
-    result = subprocess.run(["bash", f"ci/{stage}.sh"], env={**os.environ, **markers}, capture_output=True)
+    result = run_stage(stage, {**os.environ, **markers})
     scan(result.stdout, values)
     scan(result.stderr, values)
     if result.returncode:
