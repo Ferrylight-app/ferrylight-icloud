@@ -203,3 +203,35 @@ impl Catalog {
         self.refresh(account, &[page], || false)
     }
 }
+
+impl Catalog {
+    pub(crate) fn backup_record(&self, id: &str) -> Result<&serde_json::Value, Error> {
+        let row = self.items.get(id).ok_or(Error::Missing)?;
+        if !self.in_collection(id, "visible")?
+            || row["kind"] != "image"
+            || self.original_type(id)? != Some("public.jpeg")
+            || ["master", "asset"].iter().any(|k| {
+                row[k].as_object().is_none_or(|fields| {
+                    fields.keys().any(|f| {
+                        f.starts_with("res")
+                            && !matches!(f.as_str(), "resOriginalRes" | "resOriginalFileType")
+                    })
+                })
+            })
+            || row["asset"].get("resOriginalRes").is_some()
+        {
+            return Err(Error::Denied);
+        }
+        Ok(row)
+    }
+    pub(crate) fn backup_matches(&self, next: &Self, id: &str, removed: bool) -> bool {
+        next.items.len() + usize::from(removed) == self.items.len()
+            && self.items.iter().all(|(k, v)| {
+                if removed && k == id {
+                    !next.items.contains_key(k)
+                } else {
+                    next.items.get(k) == Some(v)
+                }
+            })
+    }
+}

@@ -24,6 +24,7 @@ MAIL = {"smtp-host":["127.0.0.1"],"smtp-port":["PORT"],"smtp-username":["user@ex
 AUTH = {"no-progress-bar": [], "adp-web-access":[], "cookie-directory":["private"], "domain":["cn"], "log-level":["error"],
         "mfa-no-auto-push":[], "mfa-provider":["console"], "password":["-"], "password-provider":["console"],
         "webui-host":["127.0.0.1"], "webui-api":[]}
+INCOMPLETE=("smtp-host","smtp-port","smtp-password","smtp-username","notification-email")
 FLAGS = MEDIA | MAIL | AUTH
 assert len(FLAGS)==33
 
@@ -149,31 +150,106 @@ def environment(env,root,name):
     return env
 
 
-def communicate(p,data,watch):
+def watch_boundary(out, reference):
+    """Count complete passes only at a flushed boundary of the one-second watch."""
+    import re
+    if not out or not out.endswith(b"\n"):
+        return 0
+    events=[b"DEBUG    Authenticating...",b"INFO     All photos and videos have been downloaded"]
+    if reference:
+        events.append(b"INFO     Waiting for 1 sec...")
+    lines=out.splitlines()
+    if lines[-1][20:]!=events[-1]:
+        return 0
+    matched=0
+    for line in lines:
+        if line[20:] in events:
+            if (not re.fullmatch(rb"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d ",line[:20])
+                    or line[20:]!=events[matched%len(events)]):
+                return 0
+            matched+=1
+    return matched//len(events) if matched>=2*len(events) else 0
+
+
+def communicate(p,data,watch,*,reference=False):
     import signal
     import subprocess
     started=time.monotonic_ns()
     try:
-        out,err=p.communicate(data,timeout=5 if watch else 35)
-        assert not watch
-        return out,err,None
-    except subprocess.TimeoutExpired:
-        assert watch and p.poll() is None
+        if not watch:
+            out,err=p.communicate(data,timeout=35)
+            return out,err,None
+        # TimeoutExpired.output contains the cumulative pipe, including partial
+        # lines. Resume draining the same process, never send the input twice.
+        deadline=started+6_000_000_000
+        timeout=5
+        while True:
+            try:
+                p.communicate(data,timeout=timeout)
+            except subprocess.TimeoutExpired as pending:
+                data=None
+                prefix=pending.output
+            else:
+                raise AssertionError("watch exited before SIGINT")
+            if watch_boundary(prefix,reference):
+                break
+            remaining=deadline-time.monotonic_ns()
+            if remaining<=0:
+                raise TimeoutError("no complete watch pass in signal window")
+            timeout=min(.01,remaining/1e9)
         sent=time.monotonic_ns()
+        assert started+5_000_000_000<=sent<deadline and p.poll() is None
         p.send_signal(signal.SIGINT)
-        try:
-            out,err=p.communicate(timeout=6)
-        except subprocess.TimeoutExpired:
+        out,err=p.communicate(timeout=6)
+        ended=time.monotonic_ns()
+        assert out==prefix and p.returncode==-signal.SIGINT
+        return out,err,[int(signal.SIGINT),5,(sent-started)//1000000,(ended-sent)//1000000,p.returncode]
+    finally:
+        if p.poll() is None:
             p.kill()
             p.communicate()
-            raise
-        return out,err,[int(signal.SIGINT),5,(sent-started)//1000000,(time.monotonic_ns()-sent)//1000000,p.returncode]
+
+
+def terminal_process(cmd,data,root,env):
+    """Drain the PTY and stderr concurrently until EOF, including output beyond 64 KiB."""
+    from concurrent.futures import ThreadPoolExecutor
+    import errno,pty,select,subprocess,time
+
+    def drain(fd):
+        end=time.monotonic()+26
+        output=bytearray()
+        while True:
+            if not select.select([fd],[],[],max(0,end-time.monotonic()))[0]:
+                raise TimeoutError("terminal output incomplete")
+            try:
+                chunk=os.read(fd,65536)
+            except OSError as error:
+                if error.errno!=errno.EIO:raise
+                break  # Linux PTY end-of-file after the last slave closes
+            if not chunk:break
+            output.extend(chunk)
+            if len(output)>1024*1024:raise ValueError("terminal output too large")
+        return bytes(output)
+
+    master,slave=pty.openpty()
+    try:
+        with subprocess.Popen(cmd,stdin=subprocess.PIPE,stdout=slave,stderr=subprocess.PIPE,cwd=root,env=env) as child:
+            os.close(slave)
+            slave=None
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                output=pool.submit(drain,master)
+                try:
+                    _,err=child.communicate(data,timeout=25)
+                finally:
+                    if child.poll() is None:child.kill()
+                return subprocess.CompletedProcess(cmd,child.returncode,output.result(),err)
+    finally:
+        os.close(master)
+        if slave is not None:os.close(slave)
 
 
 def terminal_progress(binary,work,peer=None):
     """Use a real stdout terminal while capturing stderr separately."""
-    import pty
-    import subprocess
     import secrets
     from automation_study import cli,isolated
     import tempfile
@@ -201,22 +277,21 @@ def terminal_progress(binary,work,peer=None):
                 cmd=[binary,"gateway","--allow-loopback","--session",str(Path(work)/"session")]
                 data=network.probes().encode()
                 env=dict(os.environ,PATH="/nonexistent")
-            master,slave=pty.openpty()
-            try:
-                result=subprocess.run([*cmd,*flags],input=data,stdout=slave,stderr=subprocess.PIPE,timeout=25,cwd=root,env=env)
-                os.set_blocking(master,False)
-                try:
-                    output=os.read(master,65536)
-                except BlockingIOError:
-                    output=b""
-            finally:
-                os.close(master)
-                os.close(slave)
+            result=terminal_process([*cmd,*flags],data,root,env)
+            output=result.stdout
             if peer:
                 calls=peer.calls
             else:
                 assert all(auth=="Bearer "+network.secret for _,auth,_ in network.calls)
                 calls=[[path.partition("?")[0],span] for path,_,span in network.calls]
-            trials.append(dict(id=secrets.token_hex(16),argv=flags,status=result.returncode,files=files(root),server=calls,
-                               out=digest(output),err=digest(result.stderr),progress=(b"\r" in result.stderr and b"it/s" in result.stderr) if peer else bool(result.stderr)))
+            import stream_capture
+            from option_effects import clock_rows
+            ident=secrets.token_hex(16)
+            stamps=clock_rows(output)
+            progress=(b"\r" in result.stderr and b"it/s" in result.stderr)
+            if not peer and result.stderr==b"1 resources published\n2 resources published\n":
+                progress=True
+            stream_capture.record("tty",[ident,flags,stamps,progress],result.returncode,output,result.stderr)
+            trials.append(dict(id=ident,argv=flags,status=result.returncode,files=files(root),server=calls,
+                               out=digest(output),err=digest(result.stderr),progress=progress,clock=stamps))
     return trials

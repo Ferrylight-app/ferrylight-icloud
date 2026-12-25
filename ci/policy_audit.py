@@ -110,8 +110,8 @@ def direct(name,rows,links):
         require(type(x["completed"]) is type(done))
         if done is not None:
             require(0<=done<=len(keys) and done==len(x["writes"])-len(writes))
-            expected=dict(ok=code==0,stage=stage,completed=done,total=len(keys))
-            if stage=="inspect":
+            expected=dict(ok=code==0 and stage!="conflict",stage=stage,completed=done,total=len(keys))
+            if stage in ("inspect","conflict"):
                 expected["unconfirmed"]=len(keys)-expected["completed"]
         elif code==2:
             expected={}
@@ -119,9 +119,12 @@ def direct(name,rows,links):
             expected=dict(authenticated=True,codeAccepted=False,ok=code==0,stage=stage)
             if stage=="download":
                 expected["bytes"]=len(MEDIA[keys[0]])+(len(MOVIE) if "m" in events else 0)
-            if (stage in ("adopted","baseline","retained") or label.startswith("inspect-")
-                    or stage in ("planned","quarantined") and not shared):
+            if (stage in ("adopted","baseline","retained") or label=="change-sidecar" or label.startswith("inspect-")
+                    or stage in ("planned","quarantined","deleted-local") and not shared):
                 expected["paired"]=name==CLEAN[0] and keys[0]=="asset"
+        if label=="reversible":
+            expected["quarantine"]=dict(files=[dict(name=k,bytes=len(files[k])) for k in ("asset.JPG","asset.JPG.mov")],
+                                        bytes=len(MEDIA["asset"])+len(MOVIE),restoreFlag="--restore")
         scope=tuple(keys)
         if stage=="planned":
             expected["confirmation"]="<protected>"
@@ -130,7 +133,7 @@ def direct(name,rows,links):
         require(x["projection"]==digest(projection))
         if stage!="planned":
             require(x["out"]==digest(projection))
-        consumes=label in ("hold","undo","expired","returned","stale","changed","alias","cut","partial","commit","resume","repeat") or label.startswith("own-")
+        consumes=label in ("hold","undo","expired","returned","stale","changed","alias","cut","partial","commit","resume","repeat","change-sidecar","cross-mode") or label.startswith("own-")
         if label=="cut" and name in CLEAN:
             consumes=False
         require(x["used"]==(plans[scope][1] if consumes else None))
@@ -148,10 +151,14 @@ def direct(name,rows,links):
             files[k+".JPG"]=MEDIA[k]
             if "m" in events:
                 files["asset.JPG.mov"]=MOVIE
-        if label=="hold":
+        if label=="own-asset" and name==CLEAN[2]:
+            held.update(EXISTING)
+        if label=="hold" and name==CLEAN[0]:
+            del files["asset.JPG"],files["asset.JPG.mov"]
+        elif label=="hold":
             held.update(k for k in files if k.startswith("asset."))
         if label=="undo":
-            held.clear()
+            held.discard("asset.JPG")
         if label in ("partial","commit","resume"):
             writes.extend(list(keys)[:events.count("w")])
             trash[:]=["p"+k for k in writes]
@@ -175,7 +182,13 @@ def direct(name,rows,links):
             resource=k[0]+("m" if name==CLEAN[0] and k=="asset" else "")
             if listed or name==CLEAN[2]:
                 for action,stage in (("inspect-","planned"),("own-","adopted")):
-                    step(action+k,stage,prefix+"zzll"+resource+"lzz",[k],flags(CLEAN[2]))
+                    extra="l" if name==CLEAN[2] and k=="asset" else ""
+                    route=prefix+"zzll"+extra+resource+"lzz"+extra
+                    if extra and action=="own-":
+                        files["extra.JPG.xmp"]=b"changed"
+                        step("change-sidecar","approval",route,[k],flags(CLEAN[2]),1)
+                        files.update(EXISTING)
+                    step(action+k,stage,route,[k],flags(CLEAN[2]))
             else:
                 step("download-"+k,"download",prefix+"l"+resource,[k])
                 if name in CLEAN:
@@ -206,9 +219,16 @@ def direct(name,rows,links):
                 step("stale","approval","vzz",one,opts,1)
             step("cut","changes/zone",prefix+"zC",one,opts,1)
             scan=prefix+"zz"+("" if shared else "laml")
+            if not shared:
+                step("reversible","planned",scan,one,opts+["--show-quarantine"])
+                step("cross-mode","approval","vzz",one,opts,1)
             step("preview","planned",scan,one,opts)
-            step("hold","quarantined",scan+"zz",one,opts)
-            step("undo","restored-local",prefix,one,opts+["--restore"])
+            if shared:
+                step("hold","quarantined",scan+"zz",one,opts)
+                step("undo","restored-local",prefix,one,opts+["--restore"])
+            else:
+                step("hold","deleted-local",scan+"zz",one,opts)
+                step("repeat","quarantine","v",one,opts,1)
         else:
             a,b=["vzzl"+"l"*listed+k+"l" for k in "as"]
             step("preview","planned",a+b,MEDIA,opts,0,0)
@@ -220,10 +240,10 @@ def direct(name,rows,links):
                 step("alias","preflight","vzz",MEDIA,opts,1,0)
                 step("cut","preflight","vzC",MEDIA,opts,1,0)
                 step("wrong-proof","approval",a+b,MEDIA,opts,1,0)
-                step("partial","inspect",apply+"X",MEDIA,opts,1,1)
+                step("partial","conflict",apply+"X",MEDIA,opts,0,1)
             else:
                 step("commit","retained",apply+"wzzlsl",MEDIA,opts,0,2)
-            step("repeat","preflight","vzz",MEDIA,opts,1,0)
+            step("repeat","preflight","vlzzlalvlzzlsl" if name in ("delete-after-download","partial") else "vzz",MEDIA,opts,1,0)
             if name=="partial":
                 step("replan","planned","vzzllsl",["second"],flags("delete-list"))
                 step("resume","retained","vzzllslwzzlsl",["second"],flags("delete-list"))
@@ -250,7 +270,13 @@ def audit(reports,native,witness):
         clocks[name]=dates
     seen=set()
     for report,program,test in zip(reports,(SOURCE[OPTIONS],native["launcher"]),(upstream,direct),strict=True):
-        require(report==dict(cases=report["cases"],program=program,**{k:native[k] for k in ("revision","run","attempt")}))
+        import e750
+        e750.edges(report.get("edges",[]),test is direct)
+        e750.public(report["public"],test is direct,seen)
+        if test is upstream:
+            require(report["edges"]==[{k:v for k,v in row.items() if k not in ("id","trace","source","argv")}
+                                     for row in report["public"] if row["step"]!="off"])
+        require(report==dict(public=report["public"],edges=report["edges"],cases=report["cases"],program=program,**{k:native[k] for k in ("revision","run","attempt")}))
         require(set(report["cases"])==set(CASES))
         for name,rows in report["cases"].items():
             for x in rows:

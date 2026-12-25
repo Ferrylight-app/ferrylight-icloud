@@ -21,7 +21,7 @@ def scan(data, markers):
 
 def failure_site(stderr):
     # Extract only line numbers in known scripts, never exception or source text.
-    known = ("direct", "delivery", "installed", "mobile_contract", "network",
+    known = ("retention_race", "review_controls", "review_backup", "direct", "delivery", "installed", "mobile_contract", "network",
              "batch", "mirror", "unsupported", "cloud", "vault_pair", "option_runs", "option_fresh", "option_installed", "policy_pairs", "policy_direct", "stop_matrix", "adp_observer", "option_reference", "automation_study", "automation_auth", "sdk", "mcp")
     scripts = "|".join(known)
     sites = re.findall(r'^  File "[^"\n]*/tests/(' + scripts + r')\.py", line ([1-9][0-9]{0,3}), in ',
@@ -49,6 +49,33 @@ def reference_site(stderr):
     return "reference line "+line+" "+" ".join(detail[-2:] + (["frames "+frames] if frames else []))
 
 
+def review_proof(stdout):
+    """Only numeric filesystem observations may cross the capture boundary."""
+    stamp = rb"b'(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{9} \+0000)'"
+    pair = rb"\(([0-9]{1,20}), ([0-9]{1,20})\)"
+    found = re.findall(rb"^inode matched ([1-9][0-9]{0,2}) "+pair+b" "+pair+b" birth "+stamp+b" "+stamp+b"$",
+                       stdout, re.MULTILINE)
+    lines = stdout.splitlines()
+    if (len(found)!=1 or stdout.count(b"inode matched ")!=1 or b"inode miss:" in stdout
+            or lines.count(b"review isolated physical")!=1 or lines.count(b"review controls complete")!=1):
+        raise ValueError("missing or ambiguous directory evidence")
+    attempt,dev,ino,next_dev,next_ino,old,new = found[0]
+    if int(attempt)>512 or (dev,ino)!=(next_dev,next_ino) or old==new:
+        raise ValueError("invalid physical reuse")
+    return "physical reuse " + " ".join(field.decode("ascii") for field in found[0])
+
+
+def retention_proof(stdout):
+    rows = [line for line in stdout.splitlines() if line.startswith(b"retention-race ")]
+    expected = []
+    for case in (b"profiles", b"moved", b"owners", b"single", b"single-independent"):
+        counts = (b"before 2 total 2 applied 2 http 200,200" if case == b"owners"
+                  else b"before 1 total 1 applied 1 http 200")
+        expected.append(b"retention-race " + case + b" " + counts)
+    if rows != expected:
+        raise ValueError("missing or inconsistent retention contention evidence")
+
+
 def capture(stage):
     table = {"reference":REFERENCE, "package":PACKAGE}[stage]
     markers = {key:secrets.token_hex(16) for key in ("FL_FIRST", "FL_SECOND", "FL_VAULT")}
@@ -59,6 +86,8 @@ def capture(stage):
     if result.returncode:
         # Never pass arbitrary diagnostics or command escapes through to the runner.
         if stage == "package":
+            if b"inode miss: no match in 512 allocations" in result.stdout:
+                print("No physical reuse in 512 allocations",file=sys.stderr)
             print(failure_site(result.stderr), file=sys.stderr)
         else:
             print(reference_site(result.stderr),file=sys.stderr)
@@ -76,6 +105,9 @@ def capture(stage):
                         scan(member.name.encode(), values)
                         if member.isfile():
                             scan(tar.extractfile(member).read(), values)
+    if stage=="package":
+        retention_proof(result.stdout)
+        print(review_proof(result.stdout),file=sys.stderr)
     lines = [line for line in result.stdout.decode().splitlines() if line.startswith("PASS ")]
     if sorted(lines) != sorted("PASS "+msg for msg in table.values()):
         sys.exit("Unexpected test transcript")

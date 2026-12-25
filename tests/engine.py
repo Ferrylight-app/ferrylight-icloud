@@ -12,6 +12,10 @@ from pinned_engine import oracle,JPEG_INPUT
 
 
 def execute(cmd,fixture=JPEG_INPUT):
+    # pinned_engine.oracle explicitly requests error-only logging.
+    # Record that exact verbosity on both sides. Default-level comparisons
+    # run separately in gateway_pairs with no added or removed flags.
+    cmd=[*gateway,"--log-level","error",*cmd[len(gateway):]]
     run=invocation(cmd,fixture)
     p=subprocess.run(cmd,input=net.probes(),text=True,capture_output=True,timeout=10)
     assert p.args==cmd

@@ -117,8 +117,8 @@ cannot tell synthetic secrets from real ones.
   **read-only preflights**. They require a protected download receipt,
   explicit live state, matching versions and a complete local digest check,
   including the movie for a Live Photo. They repeat lookup to detect changes.
-  Receipts use a hash of the zone binding, master and output name. Up to 32
-  are kept per profile before rotating the set. A changed or missing file,
+  Receipts use a hash of the zone binding, master and output name. Up to 100
+  are kept per profile subject to vault capacity. Held and attempted receipts cannot rotate out. A changed or missing file,
   stale receipt or incomplete response fails closed. Neither command
   authorizes removal or establishes a complete library baseline.
 * Linux policy operations require a fresh download receipt, an exclusively
@@ -280,8 +280,10 @@ both --local-ca and --port. Omitting both selects provider routing.
 
 Run `ferrylight-download direct --local-ca CA --port PORT -u PROFILE --auth-only
 --watch-with-interval 60 --webui-api --webui-host 127.0.0.1` with a disposable
-session. The first stdout line gives a loopback URL. Subsequent lines contain
-JSON per profile. Use the form to resume or stop. Requests require the
+session. On a terminal the first line gives the loopback URL. A pipe receives
+only the profile results. Use `--print-webui-url` to explicitly request a URL
+before the JSON when scripting a browser. This flag conflicts with error-only
+logging. Use the form to resume or stop. Requests require the
 original Host, matching Origin and the per-process token. No account data
 or credentials are collected by the UI. Quiet error logging uses port 8080.
 The UI can also approve or cancel console reauthentication with
@@ -301,7 +303,14 @@ For SMTP authentication set --smtp-username user@example.invalid and
 --smtp-password - with a single synthetic ASCII password line on a pipe.
 The --smtp-no-tls switch requires the isolated local peer and forbids SMTP
 credentials. The CLI reports notified separately from the profile failure.
-A successful notice still exits 1. This does not demonstrate external mail
+A successful notice still exits 1. The default makes one delivery attempt per
+invocation. After an explicit SMTP 451, rerun the same command to deliver
+if the session is still expired. A permanent 550 requires attention. If the
+connection is lost after DATA, check the receiver before running again.
+Each invocation is independent, so a manual repeat can duplicate a delivered
+message. For the previous Direct behavior, add `--smtp-retry` to allow one
+retry after one second only on an explicit 4xx rejection of DATA. Neither
+mode retries an ambiguous disconnect or a permanent rejection. This does not demonstrate external mail
 delivery, provider-specific login or account recovery.
 
 ### Isolated write diagnostic
@@ -384,9 +393,10 @@ delta polls and reports presence only. It never writes location data.
 ### Direct profile switches and comparison scope
 
 With `ferrylight-download direct --auth-only --username PROFILE`, use
-`--password -` only with a private input pipe containing the account,
-password and optional verification code on separate lines. Literal passwords
-in arguments are rejected. For terminal input use `--password-provider console`.
+`--password-stdin` with a private input pipe containing the account,
+password and optional verification code on separate lines. The only allowed
+value for `--password` is a literal dash. Its pipe supplies the account and
+optional code only. For terminal input use `--password-provider console`.
 Adding `--mfa-provider console` requests a verification push unless
 `--mfa-no-auto-push` is set. Acceptance of a code still requires the final
 account login. For one profile, `--cookie-directory PRIVATE` selects a
@@ -431,8 +441,7 @@ identity, file or cutoff changes.
   receipts require a new plan. Never append newly eligible rows to a plan.
 * --delete-list TSV checks the original filename, byte count and UTC timestamp
   (epoch seconds or ISO with timezone). --delete-list-allow-undated explicitly
-  permits missing dates. --delete-list-max defaults to 50. The explicit Direct batch bound is 32,
-  even when a higher TSV limit is specified. Exceeding either limit fails
+  permits missing dates. --delete-list-max defaults to 50. Direct accepts up to 100 targets with an explicit larger TSV limit. Exceeding either limit fails
   before network access. Repeat the three identity options in TSV order.
   Direct requires exact timestamps and unique names, assets and masters.
   The two time-based policies also support ordered batches. All items
@@ -453,16 +462,30 @@ identity, file or cutoff changes.
   verifies membership, a previously managed copy and complete nonempty
   zone feeds with identical remaining members at preview and confirmation.
   A partial feed, hidden target or changed owner blocks the move.
-  Only local reversible quarantine is supported. Add --restore with the
-  same confirmation to undo. No shared server writes are allowed.
-  Adoption never claims unrelated files or sidecars.
+  **Confirmed --auto-delete permanently unlinks the local files, including
+  both components of a Live Photo.** For reversible quarantine include
+  --show-quarantine at preview, application and restore. The two approvals
+  are distinct. Pruning always uses quarantine. No shared server writes are allowed.
+  Use adoption only on a dedicated shared mirror. Its first confirmed snapshot
+  also moves unmatched private media (the 32 extensions in icloudpd 1.36.2) and their .xmp sidecars to hidden
+  .hold-* files in that directory. The whole snapshot and move journal must fit the vault before any move.
+  Components are rechecked in groups of 32. Case variants with distinct inodes
+  are separate files. Managed originals, their XMP files and filesystem aliases are protected.
+  The initial inventory accepts up to 200 unique master IDs. Files added
+  later stay in place. To return the initial set, append --restore to the
+  original confirmed adoption command. Occupied names block restoration.
+  Repeat the same confirmed operation after an interruption. Keep the
+  same profile and directory. A journal records each irreversible unlink
+  before execution. An interrupted unlink requires the original approval,
+  unchanged remaining components and fresh trash verification. A failure
+  can leave hidden files. The unconfirmed count includes any unlink whose
+  directory sync has yet to be verified. Deleted bytes cannot be restored.
 
 The paired policy diagnostics compare installed Direct with icloudpd 1.36.2
 using disposable mirrors, a local HTTPS peer and the upstream test adapter.
-In these runs upstream auto-delete unlinks both Live components, adoption
-moves an unmatched JPG and XMP, and an interrupted batch can return zero.
-Direct retains recoverable copies, skips unmatched files and exits nonzero
-on partial completion. No unattended equivalence is inferred.
+The checks compare deletion of both Live components, quarantine of an
+unmatched JPG and XMP and the exit status after a second-row conflict.
+Paths, private confirmations and structured messages remain client specific.
 
 These operations require explicit identifiers and approval. The unattended
 gateway forms remain unsupported.
@@ -479,7 +502,7 @@ For a single Direct profile select ordered providers with
 `--auth-only --password-provider keyring --password-provider console --mfa-provider console`.
 A missing entry permits a prompt. A server rejection does not authorize a new login.
 For fresh enrollment use `--auth-only --password-provider webui --mfa-provider webui --webui-host 127.0.0.1`.
-Open the printed, temporary local URL on the same trusted machine. Submit the account and
+On a terminal or with `--print-webui-url`, open the printed, temporary local URL on the same trusted machine. Submit the account and
 password, follow Continue for the verification code, and check the final CLI result.
 The form expires after two minutes. Use only a trusted local browser and host. The form
 uses loopback HTTP and checks Host, Origin and a rotating nonce. The native process reads
@@ -499,8 +522,13 @@ retried safely. These observed differences remain separate from compatibility cr
 
 For cleanup, a 409 stops the batch with an explicit completed count. Recheck the
 remaining items before a fresh plan. Never replay a partially applied batch blindly.
-Absence from an index does not prove deletion. Auto-delete uses reversible quarantine.
-Adoption skips unowned files, including unrelated sidecars and files added later.
+For --delete-after-download an HTTP 409 with TRY_AGAIN_LATER or an exact empty JSON object allows
+continuation and status 0 with ok=false, stage=conflict, completed, total
+and unconfirmed. Other codes and incomplete responses stop at that row
+with status 1. A zero-byte response, JSON null and truncated transfer require review even when upstream continues. Repeat --dry-run with the original list. Previously attempted
+receipts are verified and skipped even after a lost response. Approve
+only the new pending subset, and inspect any conflicts separately.
+Inspect the JSON even on exit 0. Absence from an index does not prove deletion.
 A primary-zone observation cannot establish shared-zone completeness.
 
 ### Explicit login and notice options
@@ -519,9 +547,9 @@ addresses 127.0.0.1 and 127.0.0.2. The profile monitor remains on 127.0.0.1.
 An omitted SMTP endpoint, missing recipient or incomplete authentication pair
 fails before processing any profile. Anonymous delivery requires omitting both
 credentials. The CLI never treats a supplied password as permission to fall
-back to anonymous delivery. Supply synthetic passwords on stdin using the
-dash marker. The pinned upstream interprets that marker literally for account
-login. Do not pass real passwords on the command line.
+back to anonymous delivery. For SMTP only, the dash marker reads stdin. For account login
+--password - means a literal dash. Use --password-stdin with a pipe for
+other values. Do not pass real passwords on the command line.
 
 ### Migrating an icloudpd job
 
@@ -542,13 +570,13 @@ ferrylight-download direct -u home --auth-only --password-provider keyring
 For unattended enrollment, have a trusted supervisor supply a private pipe
 on descriptor 3 with account, password and code on separate lines. Create
 the namespace directory once. Do not copy upstream session files or put
-credentials into arguments. Upstream interprets a dash as a literal
-password. Direct interprets it as the pipe selector. To submit a literal
-dash, the second line of the pipe must itself be a dash.
+credentials into arguments. Migrate scripts that piped passwords through
+`--password -` to `--password-stdin` before upgrading. Both clients now
+interpret a dash as the literal password.
 
 ```sh
 mkdir -m 700 private
-ferrylight-download direct --auth-only -u home --cookie-directory private --password-provider parameter --password - --mfa-provider console <&3
+ferrylight-download direct --auth-only -u home --cookie-directory private --password-provider parameter --password-stdin --mfa-provider console <&3
 ferrylight-download direct --auth-only -u home --cookie-directory private --password-provider keyring
 ```
 
@@ -559,15 +587,15 @@ its confirmation for the move and any subsequent local undo.
 
 ```bash
 item=(direct -u home -d /private/mirror --asset-id ASSET --master-id MASTER --downloaded-name asset.JPG)
-ferrylight-download "${item[@]}" --auto-delete --dry-run
-ferrylight-download "${item[@]}" --auto-delete --confirm-write "$approval"
-ferrylight-download "${item[@]}" --auto-delete --confirm-write "$approval" --restore
+ferrylight-download "${item[@]}" --auto-delete --show-quarantine --dry-run
+ferrylight-download "${item[@]}" --auto-delete --show-quarantine --confirm-write "$approval"
+ferrylight-download "${item[@]}" --auto-delete --show-quarantine --confirm-write "$approval" --restore
 ```
 
 For a shared mirror, preview adoption of a particular matched file, then
 repeat with its own approval in place of `--dry-run` only if intended.
 Later preview a missing managed asset separately. Never reuse the adoption
-approval for that operation. Unmatched files and sidecars stay in place.
+approval for that operation. Unmatched JPEG files and sidecars move during initial shared adoption.
 
 ```bash
 zone=(--library SharedSync-ID --shared-owner OWNER --prune-orphans)
@@ -593,9 +621,8 @@ ferrylight-download direct -u home -d /private/mirror "${second[@]}" --delete-li
 For a fresh Direct profile use a private pipe on file descriptor 3. Supply
 account, password and optional verification code on separate lines. Empty
 input cancels the command. An empty password fails before the proof is sent.
-An existing profile is never replaced by this command. The existing
-`--password -` input convention remains available. Neither form interprets
-a password on the command line.
+An existing profile is never replaced by this command. The separate
+`--password -` option supplies a literal dash and consumes no password line.
 
 ```bash
 ferrylight-download direct --auth-only -u home --password-stdin --mfa-provider console <&3
@@ -632,3 +659,170 @@ writer concurrently. No automatic discovery or permanent deletion is added.
 For batch stage `inspect` the process exits 1. `completed` counts confirmed
 writes. `unconfirmed` includes the ambiguous or conflicting row and any
 unattempted suffix. Inspect remote state before planning outstanding work.
+
+
+### Discovering policy targets
+
+Use a private flat directory. For example, run
+`ferrylight-download direct -u PROFILE -d DIR --folder-structure none --delete-after-download`.
+This discovers assets, downloads missing copies and prints a plan. Repeat with
+`--confirm-write APPROVAL` only after review. Explicit `--dry-run` never downloads.
+Existing files require matching durable receipts. For a list use
+`--delete-list TSV` with that directory. The inventory must be complete and
+each listed name unique. A shared mirror still requires the explicit shared
+owner and zone. Cleanup resolves only one eligible target at a time and
+requires ownership history. Explicit IDs remain available for disambiguation.
+An interrupted apply must be reconciled before replanning.
+
+Direct approval never grants gateway rights. The [local gateway extension](network.md#preauthorized-local-backup-and-soft-trash) requires independent host authorization. SMTP requires complete local
+configuration and paired credentials. A temporary DATA refusal may trigger
+one automatic retry. An ambiguous delivery never does. Watch on Linux
+propagates SIGINT and SIGTERM after cleanup. The strict e750 comparison
+reports differences in streams, signals, filenames and per-command attempts
+separately from successful option effects. Stored stream digests allow
+byte comparisons without publishing raw session data.
+
+### Paired gateway evidence
+
+The 31 named-media cases run twice per executable (baseline and one flag).
+The installed launcher uses an isolated normalized gateway and the pinned
+icloudpd entry point uses a local CloudKit adapter. Both see the same synthetic
+records, UTC asset timestamps, payload digests and initial paths. For named
+media the Live policy trial selects original and exclusion matches *.HEIC.
+The separate fallback-name regression tests still use suffix and *.original.
+Movie and RAW routing use synthetic metadata with a common JPEG byte sentinel.
+These trials do not establish codec compatibility. They do not configure mail.
+
+Preview records raw stream digests separately from the result JSON. The audit
+checks both journals, run and package identities, each flag, both sides, page
+completion, status, signal, file hashes and zero unsolicited notifications.
+409 evidence also records the initial files for the first attempt and repeat.
+A different initial copy, an extra diagnostic or a different retry boundary
+blocks strict parity even if both commands have useful effects. Project
+confirmation and stale-plan safeguards remain mandatory. The equality control
+uses only private in-memory copies and supplies no release evidence.
+
+### Paired runs and safety checks
+
+The comparison records public argument shapes, statuses, independent hashes of both raw
+pipes, final files, and local recipient events. Profile selectors and ephemeral listener
+ports are represented by their roles. The transport adapters supply the isolated endpoint.
+The two library fixtures include the same JPEG names and shared zone. A pre-existing
+matching JPEG requires only the other object to be downloaded.
+
+For a fresh account both programs use the console password provider and a private pipe
+for valid and invalid samples. A literal dash remains a distinct parameter trial.
+Direct also checks its own stdin extension, refused replacements, wrong nonce and Host,
+and rejection of incomplete mail settings with an unprovisioned profile. The separate
+mail guards do not cancel differences on the public profile. A same-origin empty POST
+to a read-only status endpoint returns 405. A foreign Host or origin still returns 403.
+The raw browser URL line is included in the hash, even when the observer consumed it
+before reading the remainder. Reopening the stored session is compared separately.
+
+The test-only comparison control works on a disposable copy and models matching
+effects, including an equivalent cloud transaction sequence for unsupported policies.
+Its result never enters the preview. Only independently collected reports and journals
+bound by the external workflow outputs can qualify a release.
+
+The option adapter passes the literal SMTP dash to upstream. Direct reads a dash
+through its stdin channel. For this trial the local TLS recipient accepts only that
+value, with a different expected credential for the refusal trial. Neither adapter
+replaces a public argument. This compares the delivery effect on synthetic data.
+It does not establish interchangeable secret input channels or identical email text.
+
+Gateway indexing polls at four-second intervals for up to fifteen checks, including
+when incomplete listings are explicitly allowed. Interruption while waiting stops the
+command before listing. Missing or malformed state fails closed. Existing sidecars
+are preserved on conflict. A writer label alone cannot authorize an overwrite.
+
+### Public notification labels
+
+The default Direct monitor identifies a profile by ordinal and emits a JSON result.
+An operator who wants the icloudpd expiry message can explicitly supply
+`--notification-label PUBLIC_ALIAS` with a single restored `--auth-only`
+profile and loopback TLS email. This opts into human-readable notification logs.
+Use a non-sensitive public alias distinct from the profile key. The alias appears
+in argv and in the letter. Neither the account login nor the vault key is derived
+or disclosed for this purpose. Labels must begin with an ASCII letter followed
+by up to 47 ASCII letters, digits, underscores or hyphens.
+There is one send per invocation. A failed authentication still exits with
+status 1, including when the mail succeeds. The command does not prompt for
+a second factor on a failed restore. Never assume a lost SMTP acknowledgement
+means that delivery failed. Verify the recipient before any manual retry.
+
+The gateway's conditional soft trash remains limited to an explicitly authorized
+loopback host and a verified single JPEG original. Its logs describe observed
+download and trash outcomes without printing owner names, paths, response bodies
+or authenticated URLs. An unconfirmed write is never reported as a successful
+trash operation. A transfer completion line refers only to the local copies.
+
+### Terminal review of a fresh backup
+
+In a dedicated private directory run
+`ferrylight-download direct -u PROFILE -d DIR --folder-structure none --delete-after-download --confirm-write -`.
+Use a terminal for input and diagnostics. Inspect the new copies before typing
+the displayed confirmation. Keep that terminal private. Without interactive
+confirmation the usual preview and explicit plan workflow remain available.
+Existing files are excluded from the fresh set. If review is cancelled, inspect
+the copies and use the explicit plan workflow for existing files.
+
+Direct uses the authenticated session and conditional soft-trash operation.
+It revalidates the plan after review and verifies local and remote originals,
+including the motion component, and the changed record in trash. These checks
+are not a distributed transaction. Before sending a change it persists an
+attempt marker. A subsequent invocation checks a pending item first and
+returns after reconciliation. An active item, ambiguous result or changed
+copy blocks automatic replay. Inspect the account and copies before further
+action. This interactive operation differs from unattended icloudpd and
+does not authorize writes through a third-party gateway.
+
+Terminal review requires Linux directory birth times and user extended
+attributes. Keep the directory's user.ferrylight.review attribute intact.
+Renaming preserves the directory's identity. Copying that attribute does
+not transfer its private vault receipt. A missing, foreign or damaged marker
+requires inspection, including after an interrupted initial binding.
+No unattended re-enrolment is attempted for a known directory.
+
+Before submission Direct records the authenticated library, asset, master,
+version and copy binding in the vault. Changing directories or seeing a new
+version does not authorise a second attempt. Only the original directory
+can reconcile an uncertain result through verified trash and copy readback.
+Older pending reviews lack a generation receipt. They continue to block
+their asset and master and require manual inspection. Never discard the
+vault or remove markers to retry an uncertain operation.
+
+### Inspecting an interrupted directory binding
+
+Stop scheduled writers. Leave the directory and its extended attributes
+untouched, retain the original private vault and keep a separate read-only
+backup of all originals and motion components. Do not copy, remove, log or
+approve a marker to clear an error. A directory may carry a marker after a
+failed receipt save even when no library change was requested.
+
+Using trusted private records, check the profile, owner, zone, filesystem
+identity, creation time, original directory and prior receipts. Compare
+local component sizes and digests against verified originals. Independently
+check each affected asset, master, version and explicit trash state in a
+read-only view. Absence, matching filenames or a different directory cannot
+establish success. Retain the block and seek private operator review if the
+vault receipt, marker, ownership or remote result is uncertain. There is no
+automatic adoption or reset operation. A new empty private destination may
+be used for download-only work without authorizing another write.
+
+The synthetic Linux suite separates deterministic directory checks
+(`cargo test --lib review_tests` and the disposable Direct runner's
+`--backup-review`) from `--backup-inode`. The latter requires GNU stat
+with birth time, real matching device and inode numbers, distinct birth
+times and different authenticated generations. After 512 misses it fails
+without sending requests for a substitute candidate. REQUIRE_INODE_REUSE=1
+also requests this additional probe in the regular disposable suite.
+
+For list and age policies Direct saves an intent in the profile vault before
+each soft-trash request. A lost response or failed readback keeps that asset
+and master blocked in the same authenticated library, even if a different
+policy or destination is selected. An explicit HTTP 403 or a 409 with
+TRY_AGAIN_LATER permits a new user invocation, subject to all existing checks.
+A successful update needs a changed version, verified trash state and remote
+copy verification before the intent is cleared. If an intent remains, stop
+and inspect the account and local copies. There is no automatic resubmission
+or automatic clearing of an uncertain intent. Preserve the vault during review.

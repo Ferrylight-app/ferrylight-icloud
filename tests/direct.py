@@ -6,7 +6,7 @@ import contextlib
 import re
 import time
 import shutil
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
@@ -48,6 +48,9 @@ tokens=[rnd() for _ in range(9)]
 def revision():
     return sum(row[0] in flag_cases for row in writes)
 flag_cases=set()
+ref_subjects={kind:(rnd(),rnd(),rnd()) for kind in ("missing","changed")}
+ref_applied=set()
+ref_alias=rnd()
 folder,memory,person_label,album_cursor=rnd(),rnd(),rnd(),rnd()
 memory_asset=str(uuid.uuid4())
 memory_person=str(uuid.uuid4())
@@ -128,6 +131,134 @@ used = secrets.randbelow(10000)
 
 mobile_model = None
 
+# Disposable private zones leave the shared PrimarySync cursor sequence intact.
+initial_traces=[]
+modify_log=[]
+cursor_markers=set()
+
+def check_changes(reply):
+    # Catalog checkpoints carry reset without an asset map. A failed
+    # verification can reach the delta stage before publishing either field.
+    if "reset" in reply:
+        assert type(reply["reset"]) is bool
+    if reply.get("ok") is True:
+        if reply.get("stage") in ("delta","live-check"):
+            assert "changes" in reply
+        elif reply.get("stage") in ("catalog","catalog-changes","albums","people"):
+            assert "reset" in reply and "changes" not in reply
+    if "changes" not in reply:
+        return
+    assert "reset" in reply and type(reply["changes"]) is dict
+    for change in reply["changes"].values():
+        if change is not None:  # removed asset
+            assert type(change) is dict and set(change)=={"tag","favorite","hidden","trash"}
+            assert type(change["tag"]) is str and change["tag"]
+            assert all(type(change[k]) is bool for k in ("favorite","hidden","trash"))
+
+
+def check_cursors(raw):
+    assert not any(marker in raw for marker in cursor_markers), "cursor exposure"
+
+
+def mobile_output(raw):
+    check_cursors(raw)
+    confidential(raw)
+
+
+def check_controls():
+    change=dict(tag="sample",favorite=False,hidden=False,trash=True)
+    for field in ("favorite","hidden","trash"):
+        for n in (0,1):
+            try:
+                check_changes(dict(changes={"sample":{**change,field:n}},reset=False))
+            except AssertionError:
+                continue
+            raise RuntimeError("numeric change flag accepted")
+    check_changes(dict(ok=True,stage="plan"))
+    check_changes(dict(ok=False,stage="delta"))
+    bad=[dict(changes={}),dict(changes=None,reset=False)]
+    for stage in ("catalog","catalog-changes","albums","people"):
+        check_changes(dict(ok=True,stage=stage,reset=False))
+        bad.extend([dict(ok=True,stage=stage),dict(ok=True,stage=stage,reset=False,changes={})])
+    for stage in ("delta","live-check"):
+        check_changes(dict(ok=True,stage=stage,reset=False,changes={}))
+        check_changes(dict(ok=True,stage=stage,reset=True,changes={"removed":None,"kept":change}))
+        bad.extend([dict(ok=True,stage=stage),dict(ok=True,stage=stage,reset=False)])
+    for value in (0,1,0.0,1.0,None,"false",[],{}):
+        bad.extend([dict(reset=value),dict(changes={},reset=value)])
+    for reply in bad:
+        try:
+            check_changes(reply)
+        except AssertionError:
+            continue
+        raise RuntimeError("invalid change envelope accepted")
+    # Use the same callback as the separate mobile observer. Never log a token.
+    assert len(cursor_markers)==18
+    for marker in cursor_markers:
+        try:
+            mobile_output(b"prefix"+marker+b"suffix")
+        except AssertionError as error:
+            assert error.args==("cursor exposure",)
+            continue
+        raise RuntimeError("mobile cursor exposure missed")
+
+
+initial_state={}
+
+def initial_peer(peer,path,data):
+    name=mode.removeprefix("initial-trash-")
+    z=initial_state["zone"]
+    applied=initial_state["applied"]
+    def photo(link):
+        applied=initial_state["applied"]
+        r=entry(subject,"CPLAsset",isHidden=0,isDeleted=int(applied),isExpunged=0)
+        r.update(zoneID=z,recordChangeTag=tag+"x" if applied else tag)
+        if link!="missing":
+            r["fields"]["masterRef"]=dict(value=dict(recordName=master if link=="changed" else record))
+        return r
+    if path.endswith("/changes/zone"):
+        req,=data["zones"]
+        assert req["zoneID"]==z and req["reverse"] is False and req["desiredRecordTypes"]==["CPLAsset"]
+        keys=req["desiredKeys"]
+        if not applied:
+            assert "syncToken" not in req and keys==["isExpunged","masterRef"]
+            links={"missing":["missing"],"changed":["changed"],"first":["changed","same"],
+                   "last":["same","changed"],"duplicate":["same","same"],"absent":[]}.get(name,["same"])
+            rows=[photo(link) for link in links]
+            for row in rows:
+                row["fields"]={k:v for k,v in row["fields"].items() if k in keys}
+            initial_state["read"]=True
+            token=initial_state["start"]
+        else:
+            assert keys==["isExpunged"]
+            token=initial_state["end"]
+            replay=name=="reopen"
+            assert req["syncToken"]==(token if replay else initial_state["start"])
+            rows=[] if replay else [photo("same")]
+            for row in rows:
+                row["fields"]={"isExpunged":dict(value=0)}
+        shape=[]
+        for row in rows:
+            assert row["recordName"]==subject and row["recordChangeTag"]==(tag+"x" if applied else tag)
+            link=row["fields"].get("masterRef",{}).get("value",{}).get("recordName")
+            shape.append({None:"missing",record:"same",master:"changed"}[link])
+        initial_traces.append([case,keys,shape])
+        return peer.send(200,dict(zones=[dict(zoneID=z,records=rows,syncToken=token,moreComing=False)]))
+    assert data["zoneID"]==z
+    if path.endswith("/records/modify"):
+        assert not applied and initial_state["read"] and name in ("same","duplicate","absent")
+        op,=data["operations"]
+        assert data["atomic"] is True and op==dict(operationType="update",record=dict(recordName=subject,
+            recordType="CPLAsset",recordChangeTag=tag,fields={"isDeleted":{"value":1}}))
+        initial_state["applied"]=True
+        writes.append([case,"CPLAsset","isDeleted",1])
+        peer.ticket[2]+=1
+    else:
+        assert path.endswith("/records/lookup") and data["records"]==[dict(recordName=subject)]
+    link=name[7:] if initial_state["read"] and name.startswith("lookup-") else "same"
+    return peer.send(200,dict(records=[photo(link)]))
+
+
 class Peer(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -139,6 +270,8 @@ class Peer(BaseHTTPRequestHandler):
         for key, val in headers.items():
             self.send_header(key, val)
         cut=(mode=="probe-cut" or mobile_model is not None and mobile_model["case"]=="cut") and self.path.split("?")[0].endswith("/query")
+        cut=cut or (status==409 and mode=="policy-pair-partial" and getattr(self.server.pair,"conflict_cut",False))
+        cut=cut or (mode in ("policy-pair-lost","policy-pair-lost-active") and self.path.split("?")[0].endswith("/modify"))
         self.send_header("Content-Length", str(len(raw)+int(cut)))
         if cut:
             self.close_connection=True
@@ -150,6 +283,8 @@ class Peer(BaseHTTPRequestHandler):
         self.end_headers()
         try:
             self.wfile.write(raw)
+            if self.ticket is not None and not cut and status != 500:
+                self.ticket[3]+=1  # Server write finished, not proof of receipt.
         except (BrokenPipeError,ConnectionResetError,ssl.SSLEOFError):
             if not reject_body:
                 raise
@@ -203,6 +338,13 @@ class Peer(BaseHTTPRequestHandler):
         confidential(body+bytes(self.headers))
         assert password.encode() not in body
         data = json.loads(body or b"null") if host!=cdn else None
+        if host==cloud and path.endswith("/records/modify") and mobile_model is None and not mode.startswith("policy-pair"):
+            for op in data["operations"]:
+                for key,field in op["record"]["fields"].items():
+                    if key in ("isDeleted","isHidden","isFavorite"):
+                        assert type(field["value"]) is int
+        if mode == "policy-pair-race":
+            return self.server.pair.route(self, host, path, data, entry, setup, cdn, photos)
         if mobile_model is not None and host!=auth and not path.endswith(("/accountLogin","/validate")):
             from mobile_dataset import respond
             if host == cdn:
@@ -227,7 +369,7 @@ class Peer(BaseHTTPRequestHandler):
                 if mode=="trusted-again":
                     trust=old_trust
                 salt = secrets.token_bytes(16)
-                digest = hashlib.sha256(password.encode())
+                digest = hashlib.sha256(b"-" if mode=="literal" else password.encode())
                 selected = protocol if mode=="vector" else ("s2k_fo" if mode=="sms" else "s2k")
                 rounds = count if mode=="vector" else 12000
                 material = digest.hexdigest().encode() if selected == "s2k_fo" else digest.digest()
@@ -269,7 +411,7 @@ class Peer(BaseHTTPRequestHandler):
             if mode.startswith("policy-pair"):
                 from policy_pairs import MEDIA,MOVIE
                 assert self.path==path+"?sig="+flow and self.command=="GET"
-                return self.send(200,MOVIE if path=="/motion" else MEDIA[path[1:]])
+                return self.send(200,MOVIE if path=="/motion" else self.server.pair.media[path[1:]])
             if self.command=="POST" and mode.startswith("dual-"):
                 slot=slot_ids[len(slots)]
                 assert self.path=="/upload?sig="+slot and body==(jpeg if not slots else video)
@@ -414,6 +556,8 @@ class Peer(BaseHTTPRequestHandler):
             return self.send(status,[dict(cplMaster=master,cplAsset=asset,response={"status":status})])
         if host == cloud:
             assert good and self.path.endswith("?dsid="+owner)
+            if mode.startswith("initial-trash-"):
+                return initial_peer(self,path,data)
             if mode.startswith("policy-pair"):
                 return self.server.pair.cloud(self,path,data,entry,mode,cdn,flow)
             if path.endswith("/zones/list"):
@@ -479,6 +623,7 @@ class Peer(BaseHTTPRequestHandler):
                     assert data["atomic"] and op["operationType"]=="update" and not kept["trash"]
                     assert op["record"]==dict(recordName=subject,recordType="CPLAsset",recordChangeTag=tag,fields={"isDeleted":{"value":1}})
                     kept.update(trash=True,writes=kept["writes"]+1)
+                    self.ticket[2]+=1
                     photo["recordChangeTag"]=tag+"x"
                     return self.send(200,dict(records=[dict(recordName=subject,recordType="CPLAsset",recordChangeTag=tag+"x",fields={})]))
                 assert path.endswith("/lookup") and [x["recordName"] for x in data["records"]]==[record,subject]
@@ -535,6 +680,7 @@ class Peer(BaseHTTPRequestHandler):
                 assert name not in links
                 links[name]=entry(name,item["recordType"],**fields)
                 edits.append([case,item["recordType"]])
+                self.ticket[2]+=1
                 return self.send(200,dict(records=[links[name]]))
             if path.endswith("/records/query"):
                 assert data["zoneID"]==scope and data["resultsLimit"]==200
@@ -654,6 +800,7 @@ class Peer(BaseHTTPRequestHandler):
                     next_id=4
                     rows=[entry(record,"CPLAsset",isExpunged=0)]
                 elif mode=="flag" and cursor==tokens[4+revision()]:
+                    assert req["desiredKeys"]==["isExpunged"]
                     next_id=5+revision()
                     rows=[entry(subject,"CPLAsset",isExpunged=0)]
                 elif cursor==tokens[4] and restored:
@@ -664,6 +811,34 @@ class Peer(BaseHTTPRequestHandler):
                     rows=[]
                 return self.send(200,{"zones":[dict(zoneID=scope,records=rows,syncToken=tokens[next_id],moreComing=next_id==1)]})
             assert data["zoneID"] == scope
+            if mode=="ref-alias":
+                assert path.endswith("/lookup") and data["records"]==[dict(recordName=ref_alias)]
+                row=entry(ref_alias,"CPLAsset",isHidden=0,isExpunged=0,isDeleted=0,masterRef=dict(recordName=ref_subjects["changed"][2]))
+                return self.send(200,dict(records=[row]))
+            if mode.startswith("ref-after-"):
+                kind=mode.removeprefix("ref-after-")
+                item,original,replacement=ref_subjects[kind]
+                if path.endswith("/modify"):
+                    assert kind not in ref_applied
+                    assert data["atomic"] is True
+                    op,=data["operations"]
+                    assert op==dict(operationType="update",record=dict(recordName=item,recordType="CPLAsset",
+                                    recordChangeTag=tag,fields={"isDeleted":{"value":1}}))
+                    ref_applied.add(kind)
+                    writes.append([case,"CPLAsset","isDeleted",1])
+                    self.ticket[2]+=1
+                else:
+                    assert path.endswith("/lookup") and data["records"]==[dict(recordName=item)]
+                applied=kind in ref_applied
+                row=entry(item,"CPLAsset",isHidden=0,isExpunged=0,isDeleted=int(applied),masterRef=dict(recordName=original))
+                if applied:
+                    row["recordChangeTag"]=tag+"x"
+                    if path.endswith("/lookup"):
+                        if kind=="missing":
+                            del row["fields"]["masterRef"]
+                        else:
+                            row["fields"]["masterRef"]["value"]["recordName"]=replacement
+                return self.send(200,dict(records=[row]))
             if mode.startswith("face-"):
                 assert data["records"]==[dict(recordName=face)]
                 hostpart="127.0.0.1" if mode=="face-private" else cdn
@@ -689,6 +864,7 @@ class Peer(BaseHTTPRequestHandler):
                     assert base64.b64decode(item["record"]["fields"]["albumNameEnc"]["value"]).decode()==label
                     album_state.update(name=label,tag=rnd())
                     writes.append([case,"CPLAlbum","albumNameEnc"])
+                    self.ticket[2]+=1
                 else:
                     assert data["records"]==[{"recordName":album}]
                 row=entry(album,"CPLAlbum",albumType=0,albumNameEnc=base64.b64encode(album_state["name"].encode()).decode())
@@ -726,6 +902,7 @@ class Peer(BaseHTTPRequestHandler):
                 if name==gap:
                     assert mode=="gap" and change["fields"]=={"isDeleted":{"value":0}}
                     writes.append([case,"CPLAsset","isDeleted",0])
+                    self.ticket[2]+=1
                     return self.send(200,dict(records=[dict(recordName=gap,recordType="CPLAsset",recordChangeTag=tag+"x",fields={})]))
                 if name==subject:
                     k,n=[("isHidden",1),("isHidden",0),("isDeleted",1)][revision()]
@@ -733,6 +910,7 @@ class Peer(BaseHTTPRequestHandler):
                     flags[k]=n
                     flag_cases.add(case)
                     writes.append([case,"CPLAsset",k,n])
+                    self.ticket[2]+=1
                 elif name==trash:
                     if mode=="restore-conflict":
                         return self.send(409)
@@ -743,12 +921,14 @@ class Peer(BaseHTTPRequestHandler):
                         return self.send(200,dict(records=[reply]))
                     assert change["fields"]=={"isDeleted":{"value":0}} and not restored
                     writes.append([case,"CPLAsset","isDeleted",0])
+                    self.ticket[2]+=1
                     restored=True
                 else:
                     assert name==record and change["fields"]=={"isFavorite":{"value":1}} and not favorite
                     if mode=="conflict" or android and not any(e[3].endswith("/modify") for e in events):
                         return self.send(409)
                     writes.append([case,"CPLAsset","isFavorite",1])
+                    self.ticket[2]+=1
                     favorite=True
             else:
                 assert path.endswith("/lookup")
@@ -760,8 +940,12 @@ class Peer(BaseHTTPRequestHandler):
                     del row["fields"]["isDeleted"]
                     row["recordChangeTag"]=tag+"x"
             elif name==subject:
-                row=entry(subject,"CPLAsset",isExpunged=0,**flags)
+                row=entry(subject,"CPLAsset",masterRef=dict(recordName=record),isExpunged=0,**flags)
                 row["recordChangeTag"]=versions[revision()]
+                if mode=="ref-missing":
+                    del row["fields"]["masterRef"]
+                elif mode=="ref-changed":
+                    row["fields"]["masterRef"]["value"]["recordName"]=master
             elif android and name==master:
                 row=entry(master,"CPLMaster",resOriginalRes=dict(size=len(payload),downloadURL="https://"+cdn+"/media?sig="+flow))
             elif mode in ("media","cut","bad-range","resume","restart-video"):
@@ -877,6 +1061,12 @@ class Peer(BaseHTTPRequestHandler):
             webservices={"photosupload":{"url":"https://"+photos},"ckdatabasews":{"url":"https://"+cloud+(".cn" if china else "")}}), **headers)
 
     def do_GET(self):
+        # Record ingress before reading or validating the request body.
+        # Each ticket stays bound to its original case even after disconnect.
+        self.ticket=None
+        if self.path.partition("?")[0].endswith("/modify"):
+            self.ticket=[case,1,0,0]
+            modify_log.append(self.ticket)
         try:
             self.serve()
         except Exception:
@@ -894,7 +1084,9 @@ with tempfile.TemporaryDirectory() as tmp:
     ca, key = root/"local.pem", root/"key"
     subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","1","-subj","/CN=localhost",
                     "-addext","basicConstraints=critical,CA:FALSE","-addext","subjectAltName=IP:127.0.0.1,IP:127.0.0.2","-keyout",key,"-out",ca], check=True, capture_output=True)
-    server = HTTPServer(("127.0.0.1",0),Peer)
+    race = len(sys.argv) == 4 and sys.argv[2] == "--retention-race"
+    server_type = ThreadingHTTPServer if race else HTTPServer
+    server = server_type(("127.0.0.1",0),Peer)
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.minimum_version = ssl.TLSVersion.TLSv1_3
     tls.load_cert_chain(ca,key)
@@ -1034,7 +1226,7 @@ with tempfile.TemporaryDirectory() as tmp:
         commands.append([case,syntax,p.returncode,shape,sha(p.stderr)])
         streams.append([case,sha(p.stdout),sha(p.stderr)])
 
-    def run(name, args, expected, stage, stdin="", behavior="", accepted=False, account=profile):
+    def run(name, args, expected, stage, stdin="", behavior="", accepted=False, account=profile, *, expected_ok=None, expected_authenticated=None):
         global case, mode
         case, mode = rnd(), behavior
         env = os.environ.copy()
@@ -1059,7 +1251,7 @@ with tempfile.TemporaryDirectory() as tmp:
             assert p.returncode==2 and not p.stdout and p.stderr.startswith(b"Usage:") and not errors
             confidential(p.stderr)
             command_evidence(p,None)
-            cases.append([case,name,p.returncode,None,None,None])
+            cases.append([case,name,p.returncode,None,None,None,None])
             files.append([case, sorted(file_sha(x) for x in root.rglob("*") if x not in (ca,key) and not x.is_dir())])
             return
         if name=="cancel-stream":
@@ -1074,7 +1266,7 @@ with tempfile.TemporaryDirectory() as tmp:
                     if p.poll() is None:
                         p.kill()
             assert not committed and not received
-            cases.append([case,name,p.returncode,None,None,None])
+            cases.append([case,name,p.returncode,None,None,None,None])
             files.append([case, sorted(file_sha(x) for x in root.rglob("*") if x not in (ca,key) and not x.is_dir())])
             return
         if name=="closed-output":
@@ -1084,7 +1276,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 p=subprocess.run([exe,"direct","--local-ca",ca,"--port",str(server.server_port),account,*args],
                     env=env,cwd=root,stdin=subprocess.DEVNULL,stdout=stream,stderr=subprocess.PIPE,timeout=20)
             assert not errors and not p.stderr and p.returncode==1
-            cases.append([case,name,p.returncode,None,None,None])
+            cases.append([case,name,p.returncode,None,None,None,None])
             files.append([case, sorted(file_sha(x) for x in root.rglob("*") if x not in (ca,key) and not x.is_dir())])
             return
         if name=="mobile-login":
@@ -1113,10 +1305,12 @@ with tempfile.TemporaryDirectory() as tmp:
         else:
             p = subprocess.run(command,env=env,cwd=root, input=stdin.encode(), capture_output=True, timeout=360 if mode=="big" else 20)
         assert not errors,(name,"peer")
+        check_cursors(p.stdout+p.stderr)
         assert not p.stderr,(name,"unexpected stderr")
         assert all(s.encode() not in p.stdout for s in (user,password,code,flow,trust,label,album_cursor,*tokens,token or "-",cookie or "-") if s != "-"),(name,"confidentiality")
         confidential(p.stdout+p.stderr)
         reply = json.loads(p.stdout)
+        check_changes(reply)
         if name.startswith("mobile-"):
             command_evidence(p,reply)
         if args[0]=="contract-check":
@@ -1132,6 +1326,7 @@ with tempfile.TemporaryDirectory() as tmp:
             assert [int(r.split(" HTTP ")[1]) for r in shape]==steps
             contracts.append([case,reply["status"],reply["exitCode"],reply["step"],reply["reason"],shape,sha(p.stderr),reply.get("schema")])
         if "localCleared" in reply:
+            assert type(reply["localCleared"]) is bool
             outcomes.append([case,reply["localCleared"],reply["remote"]])
         if args[0]=="login" and not expected:
             stored=subprocess.run(["secret-tool","lookup","application","ferrylight-direct",
@@ -1139,14 +1334,50 @@ with tempfile.TemporaryDirectory() as tmp:
                 capture_output=True,check=True,timeout=10)
             confidential(stored.stdout+stored.stderr)
             assert json.loads(stored.stdout)["owner"]==owner and json.dumps(code).encode() not in stored.stdout
-        assert (p.returncode,reply["stage"],reply["codeAccepted"],reply["ok"]) == (expected,stage,accepted,not expected), (name,p.returncode,reply["stage"])
-        assert reply["authenticated"] == (not expected and stage not in ("logout","local-logout") or stage in ("add-member","indexing","thumbnail","seek","audit","selection","approval","local-copy","verify-original","face","records/query","copy","reserve","commit","commit-uncertain","write-uncertain","source","download","records/lookup","quota","participants","changes/zone","records/modify") and bool(expected))
-        cases.append([case,name,p.returncode,reply["stage"],reply["codeAccepted"],reply["authenticated"]])
+        # Delivery precedes the final cursor save. A late failure needs a
+        # separate explicit expectation in both the driver and the audit.
+        if expected_ok is None:
+            expected_ok = expected == 0
+        assert type(expected_ok) is bool and reply["ok"] is expected_ok, name
+        assert type(accepted) is bool and reply["codeAccepted"] is accepted, name
+        assert (p.returncode,reply["stage"]) == (expected,stage), (name,p.returncode,reply["stage"])
+        if expected_authenticated is None:
+            expected_authenticated = (not expected and stage not in ("logout","local-logout") or stage in ("add-member","indexing","thumbnail","seek","audit","selection","approval","local-copy","verify-original","face","records/query","copy","reserve","commit","commit-uncertain","write-uncertain","pending-review","source","download","records/lookup","quota","participants","changes/zone","records/modify") and bool(expected))
+        assert type(expected_authenticated) is bool and reply["authenticated"] is expected_authenticated, name
+        cases.append([case,name,p.returncode,reply["stage"],reply["codeAccepted"],reply["authenticated"],reply["ok"]])
         files.append([case, sorted(file_sha(x) for x in root.rglob("*") if x not in (ca,key) and not x.is_dir())])
         return reply
 
     run("mobile-login",["session","login"],0,"login",accepted=True)
-    if len(sys.argv)==3 and sys.argv[2]=="--options":
+    if race:
+        import retention_race
+
+        def session():
+            assert trusted
+            return owner, cookie, flow, cloud
+
+        def second_login(distinct, moved):
+            global owner, cloud
+            if distinct:
+                owner = other
+            if moved:
+                cloud = "p98-ckdatabasews.icloud.com"
+            second = rnd()
+            run("mobile-second", ["session","login"], 0, "login", credentials, "trusted", account=second)
+            return second, session()
+
+        def begin_race():
+            global mode
+            mode = "policy-pair-race"
+
+        try:
+            retention_race.check(sys.argv[3], exe, ca, server, profile, root, session(), second_login, begin_race, confidential, errors)
+        finally:
+            server.shutdown()
+            server.server_close()
+        sys.exit(0)
+
+    if len(sys.argv)==3 and sys.argv[2] in ("--options","--backup-review","--backup-inode","--backup-controls"):
         from option_installed import collect
         def start(behavior):
             global case,mode
@@ -1166,9 +1397,27 @@ with tempfile.TemporaryDirectory() as tmp:
             start("never")
             bad=subprocess.run([*cmd,*wrong],cwd=root,input=b"",capture_output=True,timeout=10)
             assert bad.returncode==2 and not bad.stdout and bad.stderr==b"Invalid direct options\n" and not trace()
+        import review_backup
+        review_args=(exe,ca,server,profile,root,start,trace,confidential,other)
+        if sys.argv[2]=="--backup-controls":
+            import review_controls
+            review_controls.check(*review_args)
+            review_backup.check(*review_args,migrate=review_controls.legacy)
+            import retention_pending
+            def move_service():
+                global cloud
+                cloud = ("p98" if cloud.startswith("p99-") else "p99") + "-ckdatabasews.icloud.com"
+            retention_pending.check(*review_args, move_service)
+            print("review controls complete",flush=True)
+        elif sys.argv[2]!="--backup-inode":
+            review_backup.check(*review_args)
+        if sys.argv[2]=="--backup-inode" or os.getenv("REQUIRE_INODE_REUSE")=="1":
+            review_backup.check(*review_args,recycle=True)
+        if sys.argv[2]!="--options":
+            server.shutdown()
+            sys.exit(0)
         import policy_direct
         matched=policy_direct.collect(exe,ca,server.server_port,profile,root,start,trace,confidential,server,other)
-        Path(os.environ["FL_INSTALLED_OPTIONS"]).with_name("policy-installed.json").write_text(json.dumps(matched))
         import policy_runs,network
         policies=True
         payload=network.JPEG
@@ -1177,12 +1426,24 @@ with tempfile.TemporaryDirectory() as tmp:
                                confidential,subject,record,payload,video,kept)
         Path(os.environ["FL_INSTALLED_OPTIONS"]).with_name("policies.json").write_text(json.dumps(report))
         policies=False
+        import policy_edges
+        def edge_login():
+            global edge_profile
+            edge_profile=rnd()
+            run("mobile-login",["session","login"],0,"login",accepted=True,account=edge_profile)
+            return edge_profile
+        import public_backup
+        public_backup.verify_messages(exe)
+        matched["public"]=public_backup.installed(exe)
+        matched["edges"]=policy_edges.installed(exe,ca,server.server_port,edge_login(),root,start,trace,confidential,server,other,edge_login)
+        Path(os.environ["FL_INSTALLED_OPTIONS"]).with_name("policy-installed.json").write_text(json.dumps(matched))
         def fresh(report,binary):
             global user,password,code
             import option_fresh
             user,password,code=option_fresh.sample()
             return option_fresh.collect(report,ca,key,(binary,server.server_port,start,trace,confidential))
-        collect(exe,ca,key,server.server_port,profile,start,trace,login,confidential,fresh)
+        # The single-account peer rotates its cookie at each login.
+        collect(exe,ca,key,server.server_port,edge_profile,start,trace,login,confidential,fresh)
         server.shutdown()
         sys.exit(0)
     run("mobile-status",["session","status"],0,"restore")
@@ -1276,13 +1537,15 @@ with tempfile.TemporaryDirectory() as tmp:
     def profiles(name,flags,expected,rows,stderr=b"",behavior="",watch=False,notice=None,secret=None):
         global case,mode
         case,mode=rnd(),behavior
+        if watch in ("approve","cancel","ui"):
+            flags=[*flags,"--print-webui-url"]
         status,out,err=invocation(["direct","--local-ca",ca,"--port",str(server.server_port),*flags],watch,secret)
         actual=[json.loads(line) for line in out.splitlines()]
         assert (status,actual,err)==(expected,rows,stderr),name
         count=notice.read_bytes().count(b"event\n") if notice and notice.exists() else 0
         assert count==int(name=="notify")
         profile_runs.append([case,name,status,sha(out),sha(err),count])
-        cases.append([case,name,status,"profiles",False,False])
+        cases.append([case,name,status,"profiles",False,False,None])
         files.append([case,sorted(file_sha(x) for x in root.iterdir() if x not in (ca,key))])
 
     start_events=len(events)
@@ -1377,7 +1640,7 @@ with tempfile.TemporaryDirectory() as tmp:
                     expected.extend([["auth",True],["refused",True,True,status]])
                 if scenario=="retry":
                     expected.extend([["auth",True],["message",True,True]])
-                mail("mail-"+scenario,flags+auth_flags,1,[dict(index=1,ok=False,notified=scenario=="retry")],
+                mail("mail-"+scenario,flags+auth_flags+["--smtp-retry"],1,[dict(index=1,ok=False,notified=scenario=="retry")],
                      expected,"profile-expired",secret)
                 assert not reject and len(times)==len(expected)//2
                 if len(times)==2:
@@ -1812,15 +2075,104 @@ with tempfile.TemporaryDirectory() as tmp:
     gap_args=["restore-asset",zone,gap,gap_plan["confirmation"]]
     run("gap-apply",gap_args,1,"write-uncertain",behavior="gap")
     run("gap-retry",gap_args,1,"write-uncertain")
+    def check_trash_links(confirm,valid):
+        def digest(parts):
+            return sha(json.dumps(parts,sort_keys=True,separators=(",",":")).encode())
+        binding=sha(f"{sha(ca.read_bytes())}-{server.server_port}:{profile}".encode())
+        library=digest([binding,owner,cloud,scope])
+        identity=["trash",library,subject,versions[revision()]]
+        assert confirm["confirmation"]==digest([*identity,record])
+        run("ref-legacy",[*valid[:-1],digest(identity)],1,"records/lookup",behavior="flag")
+        assert master!=record
+        for kind in ("missing","changed"):
+            before=(revision(),list(writes),dict(flags),len(events))
+            plan=run("ref-plan-"+kind,["plan-trash",zone,subject],int(kind=="missing"),
+                     "records/lookup" if kind=="missing" else "plan",behavior="ref-"+kind)
+            if kind=="missing":
+                assert "confirmation" not in plan
+            denied=run("ref-apply-"+kind,valid,1,"records/lookup",behavior="ref-"+kind)
+            assert "confirmation" not in denied
+            if kind=="changed":
+                assert plan["confirmation"]==digest([*identity,master])!=confirm["confirmation"]
+            assert (revision(),writes,flags)==before[:3]
+            assert not any(e[3].endswith("/modify") for e in events[before[3]:])
+            # Separate subject, matching ACK and changed or absent reference only on readback.
+            item,original,replacement=ref_subjects[kind]
+            assert len({item,original,replacement,subject,record})==5
+            mode_name="ref-after-"+kind
+            planned=run(mode_name+"-plan",["plan-trash",zone,item],0,"plan",behavior=mode_name)
+            apply=["trash-asset",zone,item,planned["confirmation"]]
+            uncertain=run(mode_name+"-apply",apply,1,"pending-review",behavior=mode_name)
+            assert type(uncertain["unconfirmed"]) is int and uncertain["unconfirmed"]==1 and "changes" not in uncertain
+            run(mode_name+"-retry",apply,1,"write-uncertain",behavior=mode_name)
+            if kind=="changed":
+                assert ref_alias not in (item,subject)
+                for suffix,target,behavior in (("subject",item,mode_name),("alias",ref_alias,"ref-alias")):
+                    blocked=run("ref-replan-"+suffix,["plan-trash",zone,target],1,"pending-review",behavior=behavior)
+                    assert type(blocked["unconfirmed"]) is int and blocked["unconfirmed"]==1 and "confirmation" not in blocked
+            assert kind in ref_applied and len(writes)==len(before[1])+1
+            assert sum(e[3].endswith("/modify") for e in events[before[3]:])==1
+            assert (revision(),flags)==(before[0],before[2])
+        # Both unresolved objects must leave the untouched approval usable.
+        assert ref_applied=={"missing","changed"}
+
     for action in ("hide","unhide","trash"):
         confirm=run("plan-"+action,["plan-"+action,zone,subject],0,"plan",behavior="flag")
         call=[action+"-asset",zone,subject]
         run(action+"-wrong",call+[gap_plan["confirmation"]],1,"records/lookup",behavior="flag")
         valid=call+[confirm["confirmation"]]
+        if action=="trash":
+            check_trash_links(confirm,valid)
         change=run(action,valid,0,"delta",behavior="flag")["changes"][subject]
         assert change["trash"] is (action=="trash") and change["hidden"] is (action=="hide")
         run(action+"-stale",valid,1,"records/lookup",behavior="flag")
     assert revision()==3
+    def initial_trash():
+        # Inspect only the denial and cursor fields of this disposable fixture.
+        def protected():
+            assert os.environ["FERRYLIGHT_TEST_VAULT"]=="disposable" and not android
+            saved=subprocess.run(["secret-tool","lookup","application","ferrylight-direct",
+                "scope",sha(ca.read_bytes())+"-"+str(server.server_port),"profile",profile],
+                capture_output=True,timeout=10)
+            assert saved.returncode==0 and not saved.stderr
+            state=json.loads(saved.stdout)
+            assert state["owner"]==owner
+            return {k:state.get(k) for k in ("trashPending","retentionPending","unverified","cursors")}
+        for success in ("same","duplicate","absent"):
+            initial_state.clear()
+            initial_state.update(zone=dict(scope,zoneName=rnd()),read=False,applied=False,start=rnd(),end=rnd())
+            # Tokens are legitimate HTTP inputs. Guard only output and reports.
+            for field in ("start","end"):
+                raw=initial_state[field].encode()
+                cursor_markers.update((raw,raw.hex().encode(),base64.b64encode(raw)))
+            library=initial_state["zone"]["zoneName"]
+            name="initial-trash-"+success
+            plan=["plan-trash",library,subject]
+            proof=run(name+"-plan",plan,0,"plan",behavior=name)["confirmation"]
+            cmd=["trash-asset",library,subject,proof]
+            if success=="same":
+                for conflict in ("missing","changed","first","last","lookup-missing","lookup-changed"):
+                    initial_state["read"]=False
+                    trial="initial-trash-"+conflict
+                    before=protected()
+                    offset=len(events)
+                    stage="records/lookup" if conflict.startswith("lookup-") else "changes/zone"
+                    reply=run(trial,cmd,1,stage,behavior=trial)
+                    assert not {"changes","reset","confirmation"} & reply.keys()
+                    assert initial_state["read"] and not initial_state["applied"] and protected()==before
+                    assert not any(r[0]==case for r in modify_log)
+                    assert not any(e[3].endswith("/modify") for e in events[offset:])
+                assert run(name+"-replan",plan,0,"plan",behavior=name)["confirmation"]==proof
+            initial_state["read"]=False
+            offset=len(events)
+            reply=run(name,cmd,0,"delta",behavior=name)
+            assert reply["changes"]=={subject:dict(tag=tag+"x",favorite=False,hidden=False,trash=True)}
+            assert reply["reset"] is False and initial_state["applied"]
+            assert [r for r in modify_log if r[0]==case]==[[case,1,1,1]]
+            assert sum(e[3].endswith("/modify") for e in events[offset:])==1
+            reopened=run(name+"-reopen",["delta",library],0,"delta",behavior="initial-trash-reopen")
+            assert reopened["changes"]=={} and reopened["reset"] is False
+    initial_trash()
     run("logout",["logout"],0,"logout")
     assert cookie is None and token is None
     run("removed",["restore"],1,"vault")
@@ -1861,9 +2213,12 @@ with tempfile.TemporaryDirectory() as tmp:
         mobile_model,mobile_state,mode,case,first_event=model,state,"trusted",rnd(),len(events)
     def observe():
         assert not errors
+        assert all(type(r[4]) is int for r in events[first_event:])
         return [r[1:] for r in events[first_event:]]
     prior=len(events)
-    common_cases=mobile_probe(exe,ca,server.server_port,user,password,begin,observe,confidential)
+    prior_modify=len(modify_log)
+    check_controls()
+    common_cases=mobile_probe(exe,ca,server.server_port,user,password,begin,observe,mobile_output)
     assert not errors
     # The independent paired run is persisted separately from the randomized suite.
     events=events[:prior]
@@ -1871,10 +2226,14 @@ with tempfile.TemporaryDirectory() as tmp:
     if "FL_DIRECT" in os.environ:
         report = dict(revision=os.environ["EXPECTED_SHA"],run=os.environ["GITHUB_RUN_ID"],
             attempt=os.environ["GITHUB_RUN_ATTEMPT"], archive=sha(Path(os.environ["FL_ARCHIVE"]).read_bytes()),
-            audit=audit_events,registrations=registrations,readbacks=readbacks,indexChecks=index_checks,program=sha(exe.read_bytes()),launcher=sha(launcher.read_bytes()),notices=notices,mail_times=mail_times,local=local,prompts=prompts,streams=streams,commands=commands,controls=controls,interval=interval,contracts=contracts,options=options,profiles=profile_runs, cases=cases, server=events, files=files, source=sha(payload), uploaded=probe_received+first_upload+received, original=original, movie=movie, clip=clip,clipPrefix=clip_prefix,interrupted=interrupted,
+            audit=audit_events,registrations=registrations,readbacks=readbacks,indexChecks=index_checks,program=sha(exe.read_bytes()),launcher=sha(launcher.read_bytes()),notices=notices,mail_times=mail_times,local=local,prompts=prompts,streams=streams,commands=commands,controls=controls,interval=interval,contracts=contracts,options=options,profiles=profile_runs, cases=cases, initialTrash=initial_traces, modifyLog=modify_log[:prior_modify], server=events, files=files, source=sha(payload), uploaded=probe_received+first_upload+received, original=original, movie=movie, clip=clip,clipPrefix=clip_prefix,interrupted=interrupted,
             safety=safety,paired=live_events,collections=collections,edits=edits,streamed=streamed,big=big_hash,outcomes=outcomes,vectors=vectors,writes=writes,ranges=ranges,motion=sha(video),edited=sha(video[::-1]),prefix=sha(video[:65536]),cursors=observed,chain=[sha(x.encode()) for x in tokens])
-        Path(os.environ["FL_DIRECT"]).write_text(json.dumps(report))
+        encoded=json.dumps(report)
+        check_cursors(encoded.encode())
         paired={k: report[k] for k in ("revision","run","attempt","archive","program")}
         paired["cases"]=common_cases
-        Path(os.environ["FL_DIRECT"]).with_name("mobile-installed.json").write_text(json.dumps(paired))
+        mobile_json=json.dumps(paired)
+        check_cursors(mobile_json.encode())
+        Path(os.environ["FL_DIRECT"]).write_text(encoded)
+        Path(os.environ["FL_DIRECT"]).with_name("mobile-installed.json").write_text(mobile_json)
 print("PASS installed direct SRP, device and SMS challenges, session rotation, download and conditional favorite")

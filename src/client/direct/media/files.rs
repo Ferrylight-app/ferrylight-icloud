@@ -963,6 +963,45 @@ impl Library<'_, '_> {
         self.session.result["paired"] = json!(!motion.is_null());
         Ok(())
     }
+    fn reserve_receipt(&mut self, key: &str) -> Result<()> {
+        // Never evict ownership evidence for a held file or interrupted pair.
+        let protected = self.session.state["heldCopies"].clone();
+        let attempted = self.session.state["attemptedDownloads"].clone();
+        // A batch can cross the receipt limit. Evict one oldest unheld
+        // entry, never the entire preceding portion of the batch.
+        let mut order = self.session.state["copyOrder"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        if let Some(receipts) = self.session.state["copies"].as_object_mut() {
+            order.retain(|v| {
+                v.as_str()
+                    .is_some_and(|k| k != key && receipts.contains_key(k))
+            });
+            if receipts.len() >= 100 && !receipts.contains_key(key) {
+                let victim = receipts
+                    .keys()
+                    .filter(|k| protected[*k] != true && attempted[*k].is_null())
+                    .min_by_key(|k| {
+                        order
+                            .iter()
+                            .position(|v| v == *k)
+                            .map(|p| p + 1)
+                            .unwrap_or(0)
+                    })
+                    .cloned()
+                    .ok_or(Failure)?;
+                receipts.remove(&victim);
+                order.retain(|v| v != &victim);
+                check(receipts.len() < 100)?;
+            }
+        }
+
+        order.push(json!(key));
+        self.session.state["copyOrder"] = V::Array(order);
+        Ok(())
+    }
+
     pub(super) fn download(
         &mut self,
         record: &str,
@@ -1111,14 +1150,7 @@ impl Library<'_, '_> {
             fs::remove_file(tmp)?
         }
         dir.sync_all()?;
-        // Never evict ownership evidence for a held file or interrupted pair.
-        let protected = self.session.state["heldCopies"].clone();
-        if let Some(receipts) = self.session.state["copies"].as_object_mut() {
-            if receipts.len() >= 32 {
-                receipts.retain(|k, _| protected[k] == true);
-                check(receipts.len() < 32)?;
-            }
-        }
+        self.reserve_receipt(&key)?;
         self.session.state["copies"][key] =
             json!({"tag":tag(row)?,"still":expected,"motion":motion,"ownership":ownership});
         self.session.pending = true;

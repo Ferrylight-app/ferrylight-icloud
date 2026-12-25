@@ -32,6 +32,7 @@ OPERATIONS = {
 }
 MIRROR = "flat mirror adoption, Unicode, receipt pruning, stale edits and repeat"
 PACKAGE = {
+    "installed_retention_race": "installed Direct retention contention and owner isolation",
     "installed_direct":"installed direct SRP, device and SMS challenges, session rotation, download and conditional favorite",
     "installed_gateway":"installed gateway MFA, recovery, cancellation, upload reconciliation and conditional albums",
     "installed_host":"isolated installed Rust host, Kotlin consumer and filtered HTTPS resume",
@@ -121,5 +122,5 @@ REQUIRE = {
     "security": "android_vault jvm_scan security_reports guards tls package_scan reference_scan",
     "platform": "device_aar device_direct device_ffi jvm_ffi offline_apk chromium android webview replay_device",
     "performance": "paired four_runtimes stable_cross device_budget",
-    "package": "archive installed installed_host installed_direct installed_gateway network guards tls sdk mcp sync",
+    "package": "archive installed installed_host installed_direct installed_retention_race installed_gateway network guards tls sdk mcp sync",
 }

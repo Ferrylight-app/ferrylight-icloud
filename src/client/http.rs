@@ -217,7 +217,7 @@ impl<S: Store> Client<S> {
         let write = if let Some((body,_))=post {
             // JSON escapes control characters. Quote the resulting bytes for curl config syntax.
             let escaped=body.replace('\\',"\\\\").replace('"',"\\\"");
-            if path.starts_with("/session/") || path.starts_with("/uploads/") || matches!(path,"/albums/modify" | "/assets/modify") {
+            if path.starts_with("/session/") || path.starts_with("/uploads/") || matches!(path,"/albums/modify" | "/assets/modify" | "/assets/trash") {
                 if auth {
                     writeln!(input,"header = \"Authorization: Bearer {}\"",session.token)
                 } else {Ok(())}.and_then(|_|writeln!(input,"header = \"Content-Type: application/json\"\ndata-binary = \"{}\"",escaped))
@@ -270,6 +270,13 @@ impl<S: Store> Client<S> {
             let result = status?;
             if raw.len() > cap || result.code() == Some(63) {
                 return Err(Error::Limit);
+            }
+            if path == "/assets/trash" && result.code() == Some(18) {
+                return Err(if parse(raw, limit)?.code == 409 {
+                    Error::Conflict
+                } else {
+                    Error::Retry
+                });
             }
             if !result.success() {
                 return Err(match result.code() {

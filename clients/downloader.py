@@ -42,8 +42,10 @@ def compatibility_help():
     return "\n\n".join(parts)
 
 
-def validate(args):
-    options={}
+def validate(args, options=None):
+    gateway=options is not None
+    if options is None:
+        options={}
     cursor=iter(args)
     for arg in cursor:
         flag,sep,value=arg.partition("=")
@@ -64,6 +66,9 @@ def validate(args):
                 raise ValueError()
         else:
             raise ValueError()
+        if gateway and flag in options and ("--delete-list" in options or "--keep-icloud-recent-days" in options or
+                                any(a.partition("=")[0] in ("--delete-list","--keep-icloud-recent-days") for a in args)):
+            raise ValueError()
         options[flag]=value
     interval=options.get("--watch-with-interval","0")
     if "--delete-list" in options and interval.isdigit() and int(interval):
@@ -76,6 +81,89 @@ def validate(args):
                 "original photo/video sizes, live photos enabled, --align-raw as-is, "
                 "--file-match-policy name-size-dedup-with-suffix and --live-photo-mov-filename-policy suffix")
     return None
+
+
+def gateway_policy(options):
+    # No gateway operation grants arbitrary list or age-based changes.
+    # Perform bounded local validation before reporting that refusal.
+    import stat
+    import math
+    from datetime import datetime
+    common={"--username","--allow-loopback","--session","--library"}
+    if not options.get("--username") or not options.get("--session") or "--allow-loopback" not in options:
+        raise ValueError()
+    if "--keep-icloud-recent-days" in options:
+        days=options["--keep-icloud-recent-days"]
+        if (options.keys()-common-{"--keep-icloud-recent-days","--directory","--folder-structure"}
+                or not options.get("--directory") or not days.isascii() or not days.isdecimal() or len(days)>9):
+            raise ValueError()
+    else:
+        if options.keys()-common-{"--delete-list","--delete-list-max","--delete-list-allow-undated"}:
+            raise ValueError()
+        limit=options.get("--delete-list-max","50")
+        if not limit.isascii() or not limit.isdecimal() or not 1<=int(limit)<=100000:
+            raise ValueError()
+        path=options["--delete-list"]
+        if not path or path in (".","..","-") or Path(path).name!=path:
+            raise ValueError()
+        with os.fdopen(os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),"rb") as stream:
+            meta=os.fstat(stream.fileno())
+            if not stat.S_ISREG(meta.st_mode) or meta.st_uid!=os.geteuid() or meta.st_nlink!=1 or meta.st_mode&0o022:
+                raise ValueError()
+            data=stream.read(65537)
+        if len(data)>65536:
+            raise ValueError()
+        count=0
+        for line,row in enumerate(data.decode("utf-8-sig").splitlines(),1):
+            if not row.strip() or row.lstrip().startswith("#"):
+                continue
+            fields=row.split("\t")
+            if len(fields) not in (2,3) or not fields[0].strip() or not fields[1].strip().isdecimal():
+                raise ValueError()
+            date=fields[2].strip() if len(fields)==3 else ""
+            if date:
+                try:
+                    seconds=float(date)
+                except ValueError:
+                    if datetime.fromisoformat(date.replace("Z","+00:00")).tzinfo is None:
+                        raise ValueError() from None
+                else:
+                    if not math.isfinite(seconds):
+                        raise ValueError()
+            elif "--delete-list-allow-undated" not in options:
+                print(f"Cannot use --delete-list: <redacted>:{line}: no DATE (a line without it can match another "
+                      "photo with the same name and size; add the date or use --delete-list-allow-undated)")
+                return 2
+            count+=1
+        if not count:
+            raise ValueError()
+        if count>int(limit):
+            print(f"Delete list has {count} entries, more than --delete-list-max {int(limit)}")
+            return 2
+    print("Denied",file=sys.stderr)
+    return 1
+
+
+def missing_action(flags):
+    # A complete owner selector by itself has no operation to execute.
+    seen=set()
+    cursor=iter(flags)
+    for token in cursor:
+        flag,sep,value=token.partition("=")
+        if flag=="-u":
+            flag="--username"
+        if flag in seen:
+            return False
+        seen.add(flag)
+        if token=="--allow-loopback":
+            continue
+        if flag not in ("--session","--username"):
+            return False
+        if not sep:
+            value=next(cursor,"")
+        if not value or value.startswith("-"):
+            return False
+    return "--username" in seen
 
 
 def download_defaults(flags):
@@ -123,12 +211,12 @@ def main(args):
         flags=flags[:1]
     if flags in (["--help"],["-h"]):
         if mode=="direct":
-            print("direct -u PROFILE -d DIR --asset-id ID --master-id ID --downloaded-name FILE "
+            print("direct -u PROFILE -d DIR [--folder-structure none] [--asset-id ID --master-id ID --downloaded-name FILE] "
                   "(--delete-after-download | --keep-icloud-recent-days DAYS [--as-of EPOCH_SECONDS] | --delete-list TSV "
                   "[--delete-list-allow-undated] [--delete-list-max N] | --auto-delete | --prune-orphans "
                   "[--prune-orphans-adopt-existing | --mirror-file NAME ...]) [--show-quarantine] (--dry-run | --confirm-write HASH) [--restore] "
-                  "[--library SharedSync-ID --shared-owner OWNER]\nRepeat all three item arguments for a retention batch (up to 32).")
-            print("direct -u PROFILE [-u PROFILE ...] (--auth-only | --list-albums | --list-libraries) [--password-provider keyring|console|parameter|webui [--password - | --password-stdin] [--mfa-provider console|webui [--mfa-no-auto-push]] [--cookie-directory PRIVATE_DIRECTORY] [--adp-web-access] [--webui-api]] [--watch-with-interval SECONDS [--webui-api [--webui-host 127.0.0.1]]] [--notification-script ABSOLUTE_PATH] [--smtp-host 127.0.0.1 --smtp-port PORT --notification-email ADDRESS [--notification-email-from ADDRESS] [--smtp-username ADDRESS --smtp-password - | --smtp-no-tls]] [--no-progress-bar] [--log-level LEVEL] [--library PrimarySync] [--domain com|cn]")
+                  "[--library SharedSync-ID --shared-owner OWNER]\nRepeat all three item arguments for a retention batch (up to 100).\nUse --confirm-write - for terminal review of newly downloaded originals with --folder-structure none --delete-after-download.")
+            print("direct -u PROFILE [-u PROFILE ...] (--auth-only | --list-albums | --list-libraries) [--password-provider keyring|console|parameter|webui [--password - | --password-stdin] [--mfa-provider console|webui [--mfa-no-auto-push]] [--cookie-directory PRIVATE_DIRECTORY] [--adp-web-access] [--webui-api]] [--watch-with-interval SECONDS [--webui-api [--webui-host 127.0.0.1]]] [--print-webui-url] [--notification-script ABSOLUTE_PATH] [--smtp-host 127.0.0.1 --smtp-port PORT --notification-email ADDRESS [--smtp-retry | --notification-label PUBLIC_ALIAS] [--notification-email-from ADDRESS] [--smtp-username ADDRESS --smtp-password - | --smtp-no-tls]] [--no-progress-bar] [--log-level LEVEL] [--library PrimarySync] [--domain com|cn]")
             return 0
         if mode=="sync":
             print("sync -u PROFILE -d PRIVATE_CACHE [-u PROFILE -d PRIVATE_CACHE ...] [--watch-with-interval SECONDS] [--no-progress-bar]")
@@ -153,15 +241,27 @@ def main(args):
                                              "--keep-icloud-recent-days","--prune-orphans") for x in flags)
     if direct:
         mode="retention" if policy else "automation"
-    reason=None if direct else validate(flags)
+    opts={}
+    reason=None if direct else validate(flags,opts if mode=="gateway" else None)
     if reason:
         print(reason)
         return 2
     cloud=str(root/"ferrylight-cloud")
     if mode=="gateway":
+        if "--delete-list" in opts or "--keep-icloud-recent-days" in opts:
+            return gateway_policy(opts)
+        if missing_action(flags):
+            print("--auth-only, --directory, --list-libraries, or --list-albums are required for each configuration")
+            return 2
         if download_defaults(flags):
             return 0
         cmd=[str(root/"ferrylight-fetch")]
+        if any(f in ("--xmp-sidecar","--xmp-sidecar-only") for f in flags):
+            cmd.append("--keep-existing-xmp")
+        # Keep the low-level binary quiet by default. The public launcher
+        # selects the same global logging option as the reference CLI.
+        if not any(k.partition("=")[0]=="--log-level" for k in flags):
+            cmd+=["--log-level","error" if "--no-progress-bar" in flags else "debug"]
         if "--use-os-locale" in flags:
             import locale
             flags.remove("--use-os-locale")

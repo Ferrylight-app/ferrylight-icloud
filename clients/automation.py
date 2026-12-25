@@ -242,7 +242,7 @@ def approval(a,feed=None):
         server.handle_error=lambda *_: None
         server.decision=None
         host=f"{a.webui_host}:{server.server_port}"
-        if not quiet:
+        if not quiet and getattr(a,"print_webui_url",True):
             print("http://"+host,flush=True)
         if feed:
             server.timeout=.2
@@ -316,7 +316,7 @@ def notify(a,mail_secret):
                     try:
                         client.sendmail(sender,a.notification_email,msg)
                     except smtplib.SMTPDataError as failure:
-                        if not (getattr(a,"direct_notice",False) and attempt==0 and 400<=failure.smtp_code<500):
+                        if not (getattr(a,"smtp_retry",False) and attempt==0 and 400<=failure.smtp_code<500):
                             raise
                     else:
                         break
@@ -515,7 +515,7 @@ def sync_catalog(args):
     return watch(a,jobs,None)
 
 
-def browser_login(command,address,api,web_code):
+def browser_login(command,address,api,web_code,announce):
     """One loopback form per native prompt. No credentials in URLs, argv, logs or files."""
     import pty
     import select
@@ -561,6 +561,11 @@ def browser_login(command,address,api,web_code):
 
         def do_POST(self):
             size=self.headers.get_all("Content-Length") or []
+            # Reject untrusted origins first, including on read-only routes.
+            if (self.path in ("/api/status","/api/activity")
+                and self.headers.get_all("Host")==[host] and self.headers.get_all("Origin")==["http://"+host]
+                and "Transfer-Encoding" not in self.headers and size==["0"]):
+                return self.reply(405)
             if (self.path!="/"+stage or self.headers.get_all("Host")!=[host]
                 or self.headers.get_all("Origin")!=["http://"+host] or "Transfer-Encoding" in self.headers
                 or self.headers.get_all("Content-Type")!=["application/x-www-form-urlencoded"]
@@ -615,7 +620,7 @@ def browser_login(command,address,api,web_code):
                             if not index:
                                 server.values=None
                                 nonce=secrets.token_urlsafe(32)
-                                if stage=="password":
+                                if stage=="password" and announce:
                                     print("http://"+host,flush=True)
                                 if stage=="code" and not web_code:
                                     if sys.stdin.isatty():
@@ -662,6 +667,9 @@ def direct_profiles(args):
         def error(self, message):
             self.exit(2, "Invalid direct options\n")
     parser=DirectArgs(allow_abbrev=False,add_help=False)
+    parser.add_argument("--print-webui-url",action="store_true")
+    parser.add_argument("--smtp-retry",action="store_true")
+    parser.add_argument("--notification-label")
     parser.add_argument("--webui-api",action="store_true")
     parser.add_argument("--webui-host",choices=["127.0.0.1","127.0.0.2"])
     parser.add_argument("--client",required=True)
@@ -714,6 +722,20 @@ def direct_profiles(args):
                 all(getattr(a,k)==v for k,v in vars(defaults).items() if k not in allowed)):
             return 0
         parser.error("")
+    # A vault key is never a public account name. Require a separate,
+    # explicit display label for a single TLS email destination.
+    if a.notification_label is not None and (
+            not a.auth_only or len(a.username)!=1 or not a.notification_email or a.notification_script
+            or a.smtp_no_tls or a.watch_with_interval or a.cookie_directory or a.password_provider
+            or a.smtp_retry or a.adp_web_access or a.password or a.webui_api
+            or not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_-]{0,47}",a.notification_label)
+            or a.notification_label.casefold()==a.username[0].casefold()):
+        parser.error("")
+    if a.smtp_retry and not a.notification_email:
+        parser.error("")
+    if a.print_webui_url and (a.log_level=="error" or not (a.webui_api or a.password_provider=="webui")):
+        parser.error("")
+    a.print_webui_url=a.print_webui_url or (sys.stdout.isatty() and a.log_level!="error")
     if a.password_provider=="webui" or a.mfa_provider=="webui":
         if (a.password_provider!="webui" or not a.auth_only or len(a.username)!=1
             or a.watch_with_interval or a.cookie_directory or a.adp_web_access or a.password or a.mfa_no_auto_push
@@ -721,7 +743,7 @@ def direct_profiles(args):
             or a.smtp_host or a.smtp_port is not None or a.smtp_username or a.smtp_password or a.smtp_no_tls):
             parser.error("")
         peer=[] if a.port is None else ["--local-ca",a.local_ca,"--port",str(a.port)]
-        return browser_login([a.client,"direct",*peer,a.username[0],"login","--resend"],a.webui_host or "127.0.0.1",a.webui_api,a.mfa_provider=="webui")
+        return browser_login([a.client,"direct",*peer,a.username[0],"login","--resend"],a.webui_host or "127.0.0.1",a.webui_api,a.mfa_provider=="webui",a.print_webui_url)
     if a.webui_host=="127.0.0.2":
         parser.error("")
     if a.fallback and (a.cookie_directory or a.domain=="cn" or a.webui_api):
@@ -738,6 +760,9 @@ def direct_profiles(args):
         # Owner, password and optional code stay on the child's private input.
         a.password_provider="console"
     elif a.password_provider=="parameter":
+        if a.auth_only and len(a.username)==1 and not a.watch_with_interval:
+            print('{"index":1,"ok":false}')
+            return 1
         parser.error("")
     if (a.mfa_provider or a.mfa_no_auto_push) and a.password_provider!="console":
         parser.error("")
@@ -805,7 +830,8 @@ def profile_loop(a,feed,mail_secret):
         peer.append("--cn")
     if (a.password_stdin or a.cookie_directory or a.domain=="cn") and a.password_provider=="console":
         op=["login"] # the library refuses to overwrite an existing profile
-    if a.fallback:
+    literal = a.password and not a.password_stdin
+    if a.fallback or (literal and not a.cookie_directory):
         # Never change an existing owner or retry after a network or authentication failure.
         result=subprocess.run([a.client,"direct",*peer,a.username[0],"restore"],stdin=subprocess.DEVNULL,
                               capture_output=True,timeout=60)
@@ -813,8 +839,12 @@ def profile_loop(a,feed,mail_secret):
         if state.get("stage")!="vault":
             ok=result.returncode==0 and state["stage"]=="restore" and state["authenticated"] and state["ok"]
             print(json.dumps(dict(index=1,ok=bool(ok)),separators=(",",":")))
+            if literal and not a.no_progress_bar and a.log_level!="error":
+                print("1/1 profiles checked",file=sys.stderr)
             return int(not ok)
         op=["login"] # the native library also refuses an unreadable or existing profile
+    if literal:
+        op.append("--literal-dash")
     if a.adp_web_access:
         op=["web-access"]
     elif (a.mfa_provider=="console" or a.fallback) and not a.mfa_no_auto_push:
@@ -859,8 +889,16 @@ def profile_loop(a,feed,mail_secret):
             if not ok:
                 failed=True
                 if result.get("reauthRequired") is True and (a.notification_script or a.notification_email):
-                    channel=argparse.Namespace(**dict(vars(a),username=f"Profile {index}",direct_notice=True))
+                    label=a.notification_label
+                    channel=argparse.Namespace(**dict(vars(a),username=label or f"Profile {index}",direct_notice=not label))
+                    if label and not a.no_progress_bar and a.log_level!="error":
+                        print(time.strftime("%Y-%m-%d %H:%M:%S")+" INFO     Sending 'two-step expired' notification via email...",flush=True)
                     line["notified"]=notify(channel,mail_secret)
+                    if label:
+                        # Keep explicit failures visible without SMTP response text.
+                        if not line["notified"]:
+                            print(time.strftime("%Y-%m-%d %H:%M:%S")+" ERROR    Notification of the required MFA failed",flush=True)
+                        return 1
             publish(index-1,"idle" if ok else "failed")
             print(json.dumps(line,separators=(",",":")),flush=True)
             if not a.no_progress_bar and a.log_level!="error":

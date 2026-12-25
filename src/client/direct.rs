@@ -88,6 +88,8 @@ pub fn scope(local: Option<(u16, &[u8])>) -> String {
 }
 type Response = ureq::http::Response<ureq::Body>;
 pub struct Direct<'a> {
+    #[cfg(all(test, target_os = "linux"))]
+    peer: Option<&'a restart::Peer>,
     host: &'a dyn Host,
     agent: ureq::Agent,
     port: Option<u16>,
@@ -132,6 +134,8 @@ impl<'a> Direct<'a> {
         let mut nonce = [0; 16];
         getrandom::getrandom(&mut nonce).map_err(|_| Failure)?;
         Ok(Self {
+            #[cfg(all(test, target_os = "linux"))]
+            peer: None,
             host,
             agent,
             port: local.map(|v| v.0),
@@ -225,7 +229,10 @@ impl<'a> Direct<'a> {
         }
         Ok(())
     }
-    fn parse(&mut self, mut r: Response) -> Result<V> {
+    fn parse(&mut self, r: Response) -> Result<V> {
+        self.parse_body(r, true)
+    }
+    fn parse_body(&mut self, mut r: Response, allow_empty: bool) -> Result<V> {
         let mut bytes = Zeroizing::new(Vec::new());
         let declared = r
             .headers()
@@ -253,6 +260,7 @@ impl<'a> Direct<'a> {
             return Err(Failure);
         }
         if bytes.is_empty() {
+            check(allow_empty)?;
             Ok(json!({}))
         } else {
             serde_json::from_slice(&bytes).map_err(|_| Failure)
@@ -268,6 +276,10 @@ impl<'a> Direct<'a> {
         allowed: &[u16],
     ) -> Result<(u16, V)> {
         self.stage(stage);
+        #[cfg(all(test, target_os = "linux"))]
+        if let Some(peer) = self.peer {
+            return peer.reply(stage, data);
+        }
         let home = if self.china {
             "https://www.icloud.com.cn"
         } else {
@@ -323,6 +335,23 @@ impl<'a> Direct<'a> {
         let status = r.status().as_u16();
         if host == SETUP && stage == "validate" && status == 401 {
             self.result["reauthRequired"] = json!(true);
+        }
+        if status == 409
+            && stage == "records/modify"
+            && data["operations"][0]["record"]["fields"]["isDeleted"]["value"] == 1
+        {
+            self.result["deleteFailure"] = match self.parse_body(r, false) {
+                Ok(V::Object(fields)) if fields.is_empty() => json!("unconfirmed"),
+                Ok(V::Null) => json!("null"),
+                Ok(value) => match value["serverErrorCode"].as_str() {
+                    Some("TRY_AGAIN_LATER") => json!("retry"),
+                    Some(code) if !code.is_empty() => json!("rejected"),
+                    _ => json!("unknown"),
+                },
+                Err(_) if self.truncated => json!("truncated"),
+                Err(_) => json!("invalid"),
+            };
+            return Err(Failure);
         }
         check(allowed.contains(&status))?;
         if matches!(host, AUTH | SETUP) {
@@ -630,10 +659,20 @@ impl<'a> Direct<'a> {
                     "audits",
                     "unverified",
                     "copies",
+                    "copyOrder",
                     "heldCopies",
                     "baselines",
+                    "mirrorAnchors",
                     "holds",
                     "holdManifest",
+                    "adoptedMirrors",
+                    "unlinks",
+                    "attemptedDownloads",
+                    "backupReview",
+                    "backupAttempts",
+                    "backupDirectories",
+                    "retentionPending",
+                    "trashPending",
                     "cursors",
                     "albumCursors",
                     "creates",
@@ -643,6 +682,8 @@ impl<'a> Direct<'a> {
                     }
                 }
             }
+            let literal = opts.first().is_some_and(|s| s == "--literal-dash");
+            let opts = &opts[usize::from(literal)..];
             check(
                 (op == "relogin" || saved.is_none())
                     && (opts.is_empty()
@@ -651,7 +692,13 @@ impl<'a> Direct<'a> {
                             && opts[0] == "--sms"
                             && opts[1].parse::<u16>().is_ok_and(|n| (1..1000).contains(&n))),
             )?;
-            let pending = self.signin(ask)?;
+            let pending = self.signin(&mut |prompt| {
+                if literal && prompt == "Password" {
+                    Some("-".into())
+                } else {
+                    ask(prompt)
+                }
+            })?;
             let trusted = self.account(true, false)?;
             if pending || !trusted {
                 self.challenge(opts, ask)?;
@@ -851,6 +898,433 @@ mod tests {
             assert_eq!(host.clears.get(), u8::from(!cancel));
             assert_eq!(outcome["ok"], false);
             assert!(outcome.get("localCleared").is_none());
+        }
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod restart {
+    use super::*;
+    use std::cell::{Cell, RefCell};
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Fault {
+        Clean,
+        AuthLoad,
+        IntentLoad,
+        LostBefore,
+        LostAfter,
+        AckStore,
+        AckLoadOld,
+        AckLoadNew,
+        Reject,
+        Store,
+        LoadOld,
+        LoadNew,
+    }
+
+    pub(super) struct Peer {
+        owner: &'static str,
+        durable: RefCell<String>,
+        fault: Cell<Fault>,
+        stores: Cell<usize>,
+        loads: Cell<usize>,
+        attempts: RefCell<Vec<String>>,
+        applied: RefCell<Vec<String>>,
+        relink: Cell<bool>,
+        restored: Cell<bool>,
+        want_preflight: Cell<bool>,
+        tokens: RefCell<Vec<V>>,
+    }
+
+    impl Host for Peer {
+        fn clear(&self) -> Result<()> {
+            panic!("unexpected clear")
+        }
+        fn load(&self) -> Result<Option<String>> {
+            self.loads.set(self.loads.get() + 1);
+            match (self.fault.get(), self.stores.get()) {
+                (Fault::AuthLoad, 1)
+                | (Fault::IntentLoad, 2)
+                | (Fault::AckLoadOld | Fault::AckLoadNew, 3)
+                | (Fault::LoadOld | Fault::LoadNew, 4) => Err(Failure),
+                _ => Ok(Some(self.durable.borrow().clone())),
+            }
+        }
+        fn store(&self, data: &str) -> Result<()> {
+            let num = self.stores.get() + 1;
+            if num == 3
+                && matches!(
+                    self.fault.get(),
+                    Fault::AckStore | Fault::AckLoadOld | Fault::AckLoadNew
+                )
+            {
+                assert_eq!(self.applied.borrow().as_slice(), &["a"]);
+                let next: V = serde_json::from_str(data).unwrap();
+                let previous = self.state();
+                assert_eq!(next["cursors"], previous["cursors"]);
+                assert_eq!(next["trashPending"], previous["trashPending"]);
+                assert!(next["unverified"]
+                    .as_object()
+                    .unwrap()
+                    .values()
+                    .any(|v| v.as_bool() == Some(true)));
+            }
+            self.stores.set(num);
+            match (self.fault.get(), num) {
+                (Fault::AckStore, 3) | (Fault::Store, 4) => return Err(Failure),
+                (Fault::AckLoadOld, 3) | (Fault::LoadOld, 4) => (), // accepted, but prior image survives
+                _ => *self.durable.borrow_mut() = data.to_owned(),
+            }
+            Ok(())
+        }
+    }
+
+    impl Peer {
+        fn state(&self) -> V {
+            serde_json::from_str(&self.durable.borrow()).unwrap()
+        }
+
+        fn row(&self, name: &str) -> V {
+            let changed = self.applied.borrow().iter().any(|a| a == name);
+            let master = match name {
+                "b" => "n",
+                "a" if self.relink.get() => "third",
+                "a" | "alias" => "m",
+                _ => panic!("unexpected asset"),
+            };
+            json!({"recordName":name,"recordType":"CPLAsset","zoneID":zone(),
+                "recordChangeTag":if changed {"new"} else {"old"},
+                "fields":{"isDeleted":{"value":i32::from(changed && !self.restored.get())},
+                    "masterRef":{"value":{"recordName":master}},
+                    "isExpunged":{"value":0},"isHidden":{"value":0}}})
+        }
+
+        pub(super) fn reply(&self, stage: &str, data: V) -> Result<(u16, V)> {
+            if matches!(
+                self.fault.get(),
+                Fault::AckStore | Fault::AckLoadOld | Fault::AckLoadNew
+            ) {
+                assert!(
+                    self.applied.borrow().is_empty(),
+                    "unexpected read after failed save"
+                );
+            }
+            let value = match stage {
+                "validate" => json!({"dsInfo":{"dsid":self.owner},"hsaTrustedBrowser":true,
+                    "webservices":{"ckdatabasews":{"url":"https://ckdatabasews.icloud.com"}}}),
+                "records/lookup" => {
+                    assert_eq!(data["zoneID"], zone());
+                    let rows: Vec<_> = data["records"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|r| self.row(r["recordName"].as_str().unwrap()))
+                        .collect();
+                    json!({"records":rows})
+                }
+                "records/modify" => {
+                    let r = &data["operations"][0]["record"];
+                    let name = r["recordName"].as_str().unwrap();
+                    self.attempts.borrow_mut().push(name.to_owned());
+                    assert_eq!(
+                        data,
+                        json!({"zoneID":zone(),"atomic":true,"operations":[{"operationType":"update",
+                        "record":{"recordName":name,"recordType":"CPLAsset","recordChangeTag":"old",
+                        "fields":{"isDeleted":{"value":1}}}}]})
+                    );
+                    let state = self.state();
+                    assert!(state["trashPending"]
+                        .as_object()
+                        .unwrap()
+                        .values()
+                        .any(|p| p[1] == name));
+                    if self.fault.get() == Fault::LostBefore {
+                        return Err(Failure);
+                    }
+                    assert_eq!(self.row(name)["recordChangeTag"], "old");
+                    self.applied.borrow_mut().push(name.to_owned());
+                    if self.fault.get() == Fault::LostAfter {
+                        return Err(Failure);
+                    }
+                    json!({"records":[self.row(name)]})
+                }
+                "changes/zone" => {
+                    let q = &data["zones"][0];
+                    assert_eq!(q["zoneID"], zone());
+                    let token = &q["syncToken"];
+                    self.tokens.borrow_mut().push(token.clone());
+                    let mut rows = Vec::new();
+                    let next = if token.is_null() {
+                        if self.want_preflight.get() {
+                            assert_eq!(q["desiredKeys"], json!(["isExpunged", "masterRef"]));
+                            rows.push(self.row("a"));
+                            "start"
+                        } else {
+                            assert_eq!(q["desiredKeys"], json!(["isExpunged"]));
+                            "prior"
+                        }
+                    } else {
+                        assert_eq!(q["desiredKeys"], json!(["isExpunged"]));
+                        assert!(token == "start" || token == "prior" || token == "end");
+                        let skip = usize::from(token == "end");
+                        for name in self.applied.borrow().iter().skip(skip) {
+                            rows.push(self.row(name));
+                        }
+                        if self.applied.borrow().iter().any(|a| a == "b") {
+                            "rest"
+                        } else {
+                            "end"
+                        }
+                    };
+                    json!({"zones":[{"zoneID":zone(),"records":rows,"syncToken":next,"moreComing":false}]})
+                }
+                _ => panic!("unexpected stage {stage}"),
+            };
+            Ok((200, value))
+        }
+
+        fn run(
+            &self,
+            args: &[&str],
+            fault: Fault,
+            status: u8,
+            ok: bool,
+            authenticated: bool,
+            stage: &str,
+        ) -> V {
+            self.fault.set(fault);
+            self.want_preflight.set(args[0] == "trash-asset");
+            self.stores.set(0);
+            self.loads.set(0);
+            let mut client = Direct::new(self, "fixture", None).unwrap();
+            client.peer = Some(self);
+            let mut result = None;
+            let cmd: Vec<_> = args.iter().copied().map(String::from).collect();
+            let rc = client.execute(&cmd, &mut |_| panic!("unexpected prompt"), &mut |raw| {
+                assert!(result.is_none());
+                if args[0] == "trash-asset" && stage == "delta" {
+                    assert_eq!(self.stores.get(), 3);
+                    let snapshot = self.state();
+                    assert!(snapshot["trashPending"]
+                        .as_object()
+                        .unwrap()
+                        .values()
+                        .any(|r| r[1] == args[2]));
+                    assert!(snapshot["unverified"]
+                        .as_object()
+                        .unwrap()
+                        .values()
+                        .any(|v| v.as_bool() == Some(true)));
+                    assert_eq!(
+                        snapshot["cursors"]
+                            .as_object()
+                            .unwrap()
+                            .values()
+                            .next()
+                            .unwrap(),
+                        self.tokens.borrow().last().unwrap()
+                    );
+                }
+                result = Some(serde_json::from_str::<V>(raw).unwrap());
+                fault != Fault::Reject
+            });
+            let reply = result.unwrap();
+            assert_eq!(rc, status, "{fault:?}");
+            assert_eq!(reply["ok"], ok);
+            assert_eq!(reply["authenticated"], authenticated);
+            assert_eq!(reply["codeAccepted"], false);
+            assert_eq!(reply["stage"], stage);
+            reply
+        }
+    }
+
+    fn zone() -> V {
+        json!({"zoneName":"RestartFixture","zoneType":"REGULAR_CUSTOM_ZONE"})
+    }
+
+    #[test]
+    fn execute_trash_reopens_after_delivery_and_storage_faults() {
+        use Fault::*;
+        exercise(
+            "713",
+            &[
+                (IntentLoad, 1, false, "save", 2, 3, 0, 0, false),
+                (LostBefore, 1, false, "records/modify", 2, 3, 1, 0, false),
+                (LostAfter, 1, false, "records/modify", 2, 3, 1, 1, false),
+                (Reject, 1, true, "delta", 3, 4, 1, 1, false),
+                (Store, 1, true, "delta", 4, 4, 1, 1, false),
+                (LoadOld, 1, true, "delta", 4, 5, 1, 1, false),
+                (LoadNew, 1, true, "delta", 4, 5, 1, 1, true),
+                (Clean, 0, true, "delta", 4, 5, 1, 1, true),
+            ],
+        );
+    }
+
+    #[test]
+    fn execute_trash_reopens_after_post_apply_save_faults() {
+        use Fault::*;
+        // A separate synthetic owner keeps the real Linux guards independent.
+        exercise(
+            "714",
+            &[
+                (AckStore, 1, false, "save", 3, 3, 1, 1, false),
+                (AckLoadOld, 1, false, "save", 3, 4, 1, 1, false),
+                (AckLoadNew, 1, false, "save", 3, 4, 1, 1, false),
+            ],
+        );
+    }
+
+    // Fault, exit, ok, stage, stores, loads, attempts, applications, cursor advanced.
+    type Scenario = (
+        Fault,
+        u8,
+        bool,
+        &'static str,
+        usize,
+        usize,
+        usize,
+        usize,
+        bool,
+    );
+
+    fn exercise(owner: &'static str, scenarios: &[Scenario]) {
+        use Fault::*;
+        for prior in [false, true] {
+            for &(fault, rc, ok, stage, stores, loads, sent, written, advanced) in scenarios {
+                let peer = Peer {
+                    owner,
+                    durable: RefCell::new(
+                        json!({"binding":hash("icloud:fixture"),"owner":owner,"cookie":"fixture"})
+                            .to_string(),
+                    ),
+                    fault: Cell::new(Clean),
+                    stores: Cell::new(0),
+                    loads: Cell::new(0),
+                    attempts: RefCell::default(),
+                    applied: RefCell::default(),
+                    tokens: RefCell::default(),
+                    relink: Cell::new(false),
+                    restored: Cell::new(false),
+                    want_preflight: Cell::new(false),
+                };
+                let z = "RestartFixture";
+                let start = if prior { "prior" } else { "start" };
+                peer.run(&["plan-trash", z, "a"], AuthLoad, 1, false, false, "save");
+                if prior {
+                    peer.run(&["delta", z], Clean, 0, true, true, "delta");
+                }
+                peer.tokens.borrow_mut().clear();
+                let plan = peer.run(&["plan-trash", z, "a"], Clean, 0, true, true, "plan");
+                let cmd = [
+                    "trash-asset",
+                    z,
+                    "a",
+                    plan["confirmation"].as_str().unwrap(),
+                ];
+                let out = peer.run(&cmd, fault, rc, ok, true, stage);
+                assert_eq!((peer.stores.get(), peer.loads.get()), (stores, loads));
+                assert_eq!(peer.attempts.borrow().len(), sent);
+                assert_eq!(peer.applied.borrow().len(), written);
+                let mut expected = Vec::new();
+                if !prior {
+                    expected.push(V::Null);
+                }
+                if ok {
+                    expected.push(json!(start));
+                    assert_eq!(out["changes"]["a"]["trash"], true);
+                    assert_eq!(out["reset"], false);
+                } else {
+                    assert!(out.get("changes").is_none() && out.get("reset").is_none());
+                }
+                assert_eq!(*peer.tokens.borrow(), expected);
+                let state = peer.state();
+                let cursors = state["cursors"].as_object().unwrap();
+                assert_eq!(cursors.len(), 1);
+                assert_eq!(
+                    cursors.values().next().unwrap(),
+                    if advanced { "end" } else { start }
+                );
+                let pending = &state["trashPending"];
+                assert_eq!(pending.as_object().unwrap().len(), usize::from(!advanced));
+                if !advanced {
+                    assert_eq!(
+                        pending.as_object().unwrap().values().next().unwrap(),
+                        &json!([hash(zone().to_string()), "a", "m", "old"])
+                    );
+                }
+                // Only a persisted third write adds the proof-specific marker.
+                // The independent asset/master intent survives all three faults.
+                let uncertain = matches!(fault, AckLoadNew | Reject | Store | LoadOld);
+                assert_eq!(
+                    state["unverified"].as_object().map_or(0, |m| m.len()),
+                    usize::from(uncertain)
+                );
+                let stale = if advanced {
+                    "records/lookup"
+                } else if uncertain {
+                    "write-uncertain"
+                } else {
+                    "pending-review"
+                };
+                peer.run(&cmd, Clean, 1, false, true, stale);
+                // Even an active target with the same link must reject the old proof.
+                peer.restored.set(true);
+                if advanced {
+                    peer.run(&cmd, Clean, 1, false, true, "records/lookup");
+                }
+                peer.relink.set(true);
+                for name in ["alias", "a"] {
+                    let result = peer.run(
+                        &["plan-trash", z, name],
+                        Clean,
+                        u8::from(!advanced),
+                        advanced,
+                        true,
+                        if advanced { "plan" } else { "pending-review" },
+                    );
+                    assert_eq!(result.get("confirmation").is_some(), advanced);
+                }
+                peer.relink.set(false);
+                peer.restored.set(false);
+                assert_eq!(peer.state(), state);
+                let rest = peer.run(&["plan-trash", z, "b"], Clean, 0, true, true, "plan");
+                let delta = peer.run(
+                    &[
+                        "trash-asset",
+                        z,
+                        "b",
+                        rest["confirmation"].as_str().unwrap(),
+                    ],
+                    Clean,
+                    0,
+                    true,
+                    true,
+                    "delta",
+                );
+                assert_eq!(delta["changes"]["b"]["trash"], true);
+                assert_eq!(
+                    delta["changes"].get("a").is_some(),
+                    written == 1 && !advanced
+                );
+                assert_eq!(
+                    peer.tokens.borrow().last().unwrap(),
+                    if advanced { "end" } else { start }
+                );
+                assert_eq!(peer.state()["trashPending"], *pending);
+                let after = peer.state();
+                let markers = after["unverified"].as_object().unwrap();
+                assert_eq!(markers.len(), usize::from(uncertain));
+                if uncertain {
+                    assert_eq!(after["unverified"], state["unverified"]);
+                }
+                assert_eq!(
+                    after["cursors"][cursors.keys().next().unwrap().as_str()],
+                    "rest"
+                );
+                assert_eq!(peer.attempts.borrow().as_slice(), &["a", "b"][1 - sent..]);
+                assert_eq!(peer.applied.borrow().as_slice(), &["a", "b"][1 - written..]);
+            }
         }
     }
 }

@@ -95,7 +95,7 @@ def exercise(binary, parser=None):
             assert [p for p,_,_ in net.calls[6:] if p.startswith("/pages?")]==[
                 "/pages?zone=PrimarySync&base=t1","/pages?zone=PrimarySync&base=t1&cursor=second"]*2
             watch.terminate()
-            assert watch.communicate(timeout=5) == (b"", b"") and watch.returncode == 130
+            assert watch.communicate(timeout=5) == (b"", b"") and watch.returncode == -15
         finally:
             if watch.poll() is None:
                 watch.kill()
@@ -118,14 +118,14 @@ def exercise(binary, parser=None):
                 time.sleep(.025)
             assert min(requests(one), requests(two)) >= 3
             workers[0].terminate()
-            assert workers[0].communicate(timeout=5) == (b"", b"") and workers[0].returncode == 130
+            assert workers[0].communicate(timeout=5) == (b"", b"") and workers[0].returncode == -15
             frozen, alive = requests(one), requests(two)
             end = time.monotonic() + 10
             while requests(two) < alive + 3 and time.monotonic() < end:
                 time.sleep(.025)
             assert requests(two) >= alive + 3 and requests(one) == frozen
             workers[1].terminate()
-            assert workers[1].communicate(timeout=5) == (b"", b"") and workers[1].returncode == 130
+            assert workers[1].communicate(timeout=5) == (b"", b"") and workers[1].returncode == -15
         finally:
             for worker in workers:
                 if worker.poll() is None:

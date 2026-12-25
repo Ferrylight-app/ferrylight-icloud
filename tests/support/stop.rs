@@ -53,3 +53,35 @@ pub unsafe extern "C" fn renameat2(
         rc
     }
 }
+
+/// # Safety
+/// Same nul-terminated basename and ABI as libc unlink. Only used on
+/// isolated synthetic .hold- files by the Linux package tests.
+#[no_mangle]
+pub unsafe extern "C" fn unlink(src: *const c_char) -> c_int {
+    unsafe {
+        let next = dlsym((-1isize) as *mut c_void, c"unlink".as_ptr());
+        if next.is_null() {
+            _exit(125);
+        }
+        let call: unsafe extern "C" fn(*const c_char) -> c_int = core::mem::transmute(next);
+        let mode = getenv(c"FL_STOP_UNLINK".as_ptr());
+        if mode.is_null() || !CStr::from_ptr(src).to_bytes().starts_with(b".hold-") {
+            return call(src);
+        }
+        let step = b'1' + MOVES.fetch_add(1, Ordering::Relaxed);
+        let when = CStr::from_ptr(mode).to_bytes();
+        if when == [b'b', step] {
+            _exit(247);
+        }
+        if when == [b'c', step] {
+            raise(2);
+            _exit(130);
+        }
+        let rc = call(src);
+        if rc == 0 && when == [b'a', step] {
+            _exit(247);
+        }
+        rc
+    }
+}

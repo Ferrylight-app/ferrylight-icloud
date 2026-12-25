@@ -26,6 +26,8 @@ struct Fixture {
     owner: String,
     origin: String,
     expires: u64,
+    #[serde(default)]
+    trash: Vec<String>,
 }
 
 type Probes = BTreeMap<String, (String, String)>;
@@ -34,6 +36,7 @@ struct FileStore {
     probe: (String, String),
     path: PathBuf,
     lease: Option<File>,
+    approval: std::sync::Arc<std::sync::OnceLock<Vec<String>>>,
 }
 #[cfg(unix)]
 impl Store for FileStore {
@@ -53,6 +56,10 @@ impl Store for FileStore {
         if owner != s.owner || self.probe.0 != s.origin {
             return Err(Error::Scope);
         }
+        if !s.trash.is_empty() && current.uid() != unsafe { libc::geteuid() } {
+            return Err(Error::Denied);
+        }
+        self.approval.set(s.trash).map_err(|_| Error::Denied)?;
         self.lease = Some(f);
         Ok(Session {
             owner: s.owner,
@@ -102,7 +109,7 @@ Choose --auth-only, --logout, --list-libraries, -l/--list-albums or -d/--directo
 [--exclude-filename GLOB]... [--skip-created-before ISO] [--skip-created-after ISO]
 [--file-match-policy name-id7|name-size-dedup-with-suffix]
 [--folder-structure none] [--align-raw as-is] [--live-photo-mov-filename-policy suffix]
-[--set-exif-datetime] [--skip-screenshots] [--xmp-sidecar] [--xmp-sidecar-only] [--temp-suffix .part]
+[--set-exif-datetime] [--skip-screenshots] [--xmp-sidecar] [--xmp-sidecar-only] [--keep-existing-xmp] [--temp-suffix .part]
 [--skip-videos] [--skip-photos] [--skip-live-photos] [--live-photo-size VERSION]
 [--ignore-indexing-state] [--threads-num 1] [--watch-with-interval SECONDS] [--resume] [--force-size] [--dry-run [--probe-media]] [--only-print-filenames] [--no-progress-bar]
 Repeat -u OWNER with distinct directories for a serial batch. Options before -u are defaults.
@@ -124,6 +131,40 @@ impl Options {
     }
     fn has(&self, key: &str) -> bool {
         self.get(key).is_some()
+    }
+    // Only fixed messages cross the presentation boundary. Owner aliases,
+    // paths, server responses and session values stay private.
+    fn event(&self, level: &'static str, text: &'static str) {
+        let Some(filter) = self.get("--log-level") else {
+            return;
+        };
+        if self.has("--only-print-filenames")
+            || !matches!(
+                (filter, level),
+                ("debug", _)
+                    | ("info", "INFO" | "WARNING" | "ERROR")
+                    | ("warning", "WARNING" | "ERROR")
+                    | ("error", "ERROR")
+            )
+        {
+            return;
+        }
+        let now = unsafe { libc::time(std::ptr::null_mut()) };
+        let mut stamp = std::mem::MaybeUninit::uninit();
+        // SAFETY: localtime_r writes one tm and does not retain either pointer.
+        if unsafe { libc::localtime_r(&now, stamp.as_mut_ptr()) }.is_null() {
+            return;
+        }
+        let tm = unsafe { stamp.assume_init() };
+        println!(
+            "{:04}-{:02}-{:02} {:02}:{:02}:{:02} {level:<8} {text}",
+            tm.tm_year + 1900,
+            tm.tm_mon + 1,
+            tm.tm_mday,
+            tm.tm_hour,
+            tm.tm_min,
+            tm.tm_sec
+        );
     }
     fn parse(args: Vec<String>) -> Result<Vec<Self>, Option<String>> {
         let mut defaults = Self::default();
@@ -165,6 +206,7 @@ impl Options {
                 | "--until-found"
                 | "--threads-num"
                 | "--watch-with-interval"
+                | "--log-level"
                 | "--timeout-ms" => inline
                     .or_else(|| args.next())
                     .filter(|v| {
@@ -175,6 +217,10 @@ impl Options {
                     })
                     .ok_or(None)?,
                 "--logout"
+                | "--auto-delete"
+                | "--prune-orphans"
+                | "--prune-orphans-adopt-existing"
+                | "--delete-after-download"
                 | "--auth-only"
                 | "--allow-loopback"
                 | "--list-libraries"
@@ -184,6 +230,7 @@ impl Options {
                 | "--skip-screenshots"
                 | "--set-exif-datetime"
                 | "--xmp-sidecar"
+                | "--keep-existing-xmp"
                 | "--xmp-sidecar-only"
                 | "--skip-videos"
                 | "--skip-live-photos"
@@ -216,9 +263,16 @@ impl Options {
             {
                 return Err(None);
             }
+            if key == "--log-level"
+                && !matches!(value.as_str(), "debug" | "info" | "warning" | "error")
+            {
+                return Err(None);
+            }
             if matches!(
                 key,
                 "--allow-loopback"
+                    | "--log-level"
+                    | "--keep-existing-xmp"
                     | "--timeout-ms"
                     | "--threads-num"
                     | "--watch-with-interval"
@@ -295,6 +349,9 @@ impl Options {
             if !repeated_probe && !owners.insert(o.get("--username").ok_or(None)?.to_owned()) {
                 return Err(None);
             }
+            if multiple && o.gallery() {
+                return Err(None);
+            }
             if multiple && !repeated_probe {
                 if o.has("--logout") {
                     return Err(None);
@@ -362,6 +419,11 @@ impl Options {
         None
     }
 
+    fn gallery(&self) -> bool {
+        self.has("--auto-delete")
+            || self.has("--prune-orphans")
+            || self.has("--prune-orphans-adopt-existing")
+    }
     fn validate(&mut self) -> Result<(), ()> {
         let o = self;
         if o.excludes.len() > 32
@@ -401,6 +463,62 @@ impl Options {
                 return Err(());
             }
         }
+        if o.gallery() {
+            let prune = o.has("--prune-orphans");
+            if o.has("--auto-delete") == prune
+                || o.has("--prune-orphans-adopt-existing") && !prune
+                || !o.has("--allow-loopback")
+                || !o.has("--session")
+                || !o.has("--directory")
+                || o.get("--folder-structure") != Some("none")
+                || !o.sizes.is_empty()
+                || !o.albums.is_empty()
+                || !o.excludes.is_empty()
+                || o.values.keys().any(|key| {
+                    !matches!(
+                        key.as_str(),
+                        "--username"
+                            | "--session"
+                            | "--allow-loopback"
+                            | "--library"
+                            | "--directory"
+                            | "--folder-structure"
+                            | "--auto-delete"
+                            | "--prune-orphans"
+                            | "--prune-orphans-adopt-existing"
+                            | "--log-level"
+                            | "--no-progress-bar"
+                            | "--timeout-ms"
+                    )
+                })
+            {
+                return Err(());
+            }
+        }
+        if o.has("--delete-after-download")
+            && (!o.has("--allow-loopback")
+                || !o.has("--directory")
+                || o.get("--folder-structure") != Some("none")
+                || !o.sizes.is_empty()
+                || !o.albums.is_empty()
+                || !o.excludes.is_empty()
+                || o.values.keys().any(|k| {
+                    !matches!(
+                        k.as_str(),
+                        "--username"
+                            | "--directory"
+                            | "--session"
+                            | "--allow-loopback"
+                            | "--delete-after-download"
+                            | "--folder-structure"
+                            | "--log-level"
+                            | "--no-progress-bar"
+                            | "--timeout-ms"
+                    )
+                }))
+        {
+            return Err(());
+        }
         let modes = [
             "--directory",
             "--list-libraries",
@@ -425,6 +543,7 @@ impl Options {
                             | "--username"
                             | "--allow-loopback"
                             | "--watch-with-interval"
+                            | "--log-level"
                             | "--timeout-ms"
                             | "--library"
                             | "--list-albums"
@@ -476,6 +595,56 @@ impl Options {
     }
 }
 
+// A visible gateway snapshot cannot authorize removing an absent asset.
+// Only handle the provably empty cleanup set. Unknown media, sidecars,
+// folders and missing/incomplete originals require a Direct review.
+fn covered(
+    catalog: &Catalog,
+    dir: &Directory,
+    lock: &File,
+    prune: bool,
+    complete: bool,
+) -> Result<BTreeMap<String, (String, usize, String)>, Error> {
+    let entries = dir.gallery_entries(prune, lock)?;
+    let mut names = HashSet::new();
+    let mut rows = BTreeMap::new();
+    if catalog.token().is_none_or(str::is_empty) {
+        return Err(Error::Denied);
+    }
+    for id in catalog.ids() {
+        let name = catalog.original_basename(id)?.ok_or(Error::Denied)?;
+        let ext = name
+            .rsplit_once('.')
+            .ok_or(Error::Denied)?
+            .1
+            .to_ascii_lowercase();
+        if !safe(name)
+            || !names.insert(name.to_ascii_lowercase())
+            || !matches!(
+                (catalog.kind(id), ext.as_str()),
+                (Some("image"), "jpg" | "jpeg" | "png" | "heic") | (Some("video"), "mp4" | "mov")
+            )
+            || !matches!(catalog.resource(id, "live-original"), Err(Error::Missing))
+        {
+            return Err(Error::Denied);
+        }
+        let r = catalog.resource(id, "original")?;
+        if r.size == 0 || !existing(dir, name, &r)? && complete {
+            return Err(Error::Conflict);
+        }
+        rows.insert(name.to_owned(), (id.to_owned(), r.size, r.sha256));
+    }
+    if rows.is_empty() {
+        return Err(Error::Denied);
+    }
+    for name in entries {
+        if name.contains('.') && !rows.contains_key(&name) {
+            return Err(Error::Denied);
+        }
+    }
+    Ok(rows)
+}
+
 fn existing(dir: &Directory, name: &str, expected: &Resource) -> Result<bool, Error> {
     match dir.read(name, expected.size)? {
         None => Ok(false),
@@ -490,7 +659,7 @@ fn existing(dir: &Directory, name: &str, expected: &Resource) -> Result<bool, Er
 }
 
 // Only insert a fresh APP1 before the first image scan. Never edit a verified original.
-fn dated_jpeg(bytes: &[u8], exif: &[u8]) -> Result<Vec<u8>, Error> {
+fn dated_jpeg(bytes: &[u8], exif: &[u8], inline: bool) -> Result<Vec<u8>, Error> {
     let bad = Error::Invalid;
     if !bytes.starts_with(&[255, 216]) || !bytes.ends_with(&[255, 217]) {
         return Err(bad);
@@ -524,12 +693,71 @@ fn dated_jpeg(bytes: &[u8], exif: &[u8]) -> Result<Vec<u8>, Error> {
         return Err(Error::Limit);
     }
     let mut out = Vec::with_capacity(bytes.len() + exif.len() + 4);
-    out.extend_from_slice(&bytes[..insert]);
+    // Only discard redundant, reversible JFIF headers without density
+    // or thumbnails. Preserve any nonstandard APP0 payload verbatim.
+    let replace = inline && (0..=2).any(|minor| bytes[2..insert] == jfif(minor));
+    out.extend_from_slice(&bytes[..if replace { 2 } else { insert }]);
     out.extend_from_slice(&[255, 225]);
     out.extend_from_slice(&len.to_be_bytes());
     out.extend_from_slice(exif);
     out.extend_from_slice(&bytes[insert..]);
     Ok(out)
+}
+
+fn jfif(minor: u8) -> [u8; 18] {
+    let mut header = *b"\xff\xe0\x00\x10JFIF\x00\x01\x00\x00\x00\x01\x00\x01\x00\x00";
+    header[10] = minor;
+    header
+}
+
+// Verify a previous export against the original digest. Never trust a date
+// alone, edit an existing path, or accept an arbitrary extra JPEG segment.
+fn dated_existing(
+    dir: &Directory,
+    name: &str,
+    resource: &Resource,
+    exif: &[u8],
+) -> Result<bool, Error> {
+    let max = resource
+        .size
+        .saturating_add(exif.len() + 4)
+        .min(16 * 1024 * 1024);
+    let Some(bytes) = dir.read(name, max)? else {
+        return Ok(false);
+    };
+    let same = |raw: &[u8]| {
+        raw.len() == resource.size
+            && ferrylight_icloud::hex(&Sha256::digest(raw)) == resource.sha256
+    };
+    if same(&bytes) {
+        return Ok(true);
+    }
+    let start = if bytes.get(2..4) == Some(&[255, 224]) {
+        4 + u16::from_be_bytes(
+            bytes
+                .get(4..6)
+                .ok_or(Error::Conflict)?
+                .try_into()
+                .map_err(|_| Error::Conflict)?,
+        ) as usize
+    } else {
+        2
+    };
+    let end = start + 4 + exif.len();
+    if bytes.get(start + 4..end) != Some(exif) {
+        return Err(Error::Conflict);
+    }
+    for minor in [None, Some(0), Some(1), Some(2)] {
+        let mut original = bytes[..start].to_vec();
+        if let Some(m) = minor {
+            original.extend_from_slice(&jfif(m));
+        }
+        original.extend_from_slice(&bytes[end..]);
+        if same(&original) && dated_jpeg(&original, exif, true)? == bytes {
+            return Ok(true);
+        }
+    }
+    Err(Error::Conflict)
 }
 
 fn partial(dir: &Directory, name: &str, size: usize) -> Result<Vec<u8>, Error> {
@@ -554,13 +782,17 @@ fn save(root: &Directory, name: &str, bytes: &[u8]) -> Result<(), Error> {
 }
 
 static STOP: AtomicBool = AtomicBool::new(false);
+static INTERRUPTED_INDEX: AtomicBool = AtomicBool::new(false);
 
 #[cfg(target_os = "linux")]
-extern "C" fn stop(_: libc::c_int) {
+static INTERRUPT: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+#[cfg(target_os = "linux")]
+extern "C" fn stop(sig: libc::c_int) {
+    INTERRUPT.store(sig, Ordering::Release);
     STOP.store(true, Ordering::Release);
 }
 
-fn run(users: Vec<Options>) -> Result<(), Error> {
+fn run(users: &[Options]) -> Result<(), Error> {
     let seconds = users[0].interval;
     let mut probes = Probes::new();
     if users[0].has("--allow-loopback") {
@@ -660,11 +892,13 @@ fn run(users: Vec<Options>) -> Result<(), Error> {
 
 fn pass(o: &Options, probes: &Probes, cache: &mut Option<(Vec<u8>, Catalog)>) -> Result<(), Error> {
     let owner = o.get("--username").ok_or(Error::Invalid)?;
+    let approval = std::sync::Arc::new(std::sync::OnceLock::new());
     let store: Box<dyn Store> = match o.get("--session") {
         Some(path) if o.has("--allow-loopback") => Box::new(FileStore {
             probe: probes.get(owner).ok_or(Error::Scope)?.clone(),
             path: path.into(),
             lease: None,
+            approval: approval.clone(),
         }),
         None => Box::new(Vault::gateway()),
         _ => return Err(Error::Denied),
@@ -676,23 +910,103 @@ fn pass(o: &Options, probes: &Probes, cache: &mut Option<(Vec<u8>, Catalog)>) ->
         Duration::from_millis(o.timeout),
         Cancellation::observing(&STOP),
     )?;
+    if o.has("--delete-after-download") && approval.get().is_none_or(Vec::is_empty) {
+        return Err(Error::Denied);
+    }
     if o.has("--logout") {
         return client.logout();
     }
+    // Start the authenticated pass only after the host has authorized it.
+    // Recheck local expiry and cancellation before accessing destinations;
+    // the authenticated library request below also checks server acceptance.
+    o.event("DEBUG", "Authenticating...");
+    o.event("DEBUG", "Checking session token validity");
+    client.check()?;
     for directory in ROOTS.iter().filter_map(|k| o.get(k)) {
         client.check_output(directory)?;
     }
-    let zones = client.libraries()?;
-    if o.has("--auth-only") {
-        return Ok(());
-    }
-    if o.has("--list-libraries") {
-        println!("{}", zones.keys().cloned().collect::<Vec<_>>().join("\n"));
+    o.event("DEBUG", "Checking session token validity");
+    if o.has("--auth-only") || o.has("--list-libraries") {
+        let zones = client.libraries()?;
+        o.event("DEBUG", "Session token is still valid");
+        if o.has("--auth-only") {
+            o.event("INFO", "Authentication completed successfully");
+        } else {
+            println!("{}", zones.keys().cloned().collect::<Vec<_>>().join("\n"));
+        }
         return Ok(());
     }
     let zone = o.get("--library").unwrap_or("PrimarySync");
-    if !*zones.get(zone).ok_or(Error::Missing)? && !o.has("--ignore-indexing-state") {
-        return Err(Error::Indexing);
+    let zones = client.index_states()?;
+    o.event("DEBUG", "Session token is still valid");
+    let mut state = *zones.get(zone).ok_or(Error::Missing)?;
+    // Only an unbroken run of explicit RUNNING answers permits an incomplete
+    // listing. A later FINISHED is independently authoritative.
+    let mut unknown = state.is_none();
+    let ignore = o.has("--ignore-indexing-state");
+    // Announce the first blocking wait. Explicitly tolerated RUNNING
+    // responses instead use the bounded partial-listing notice below.
+    match state {
+        None => o.event(
+            "DEBUG",
+            "Library indexing state is None (attempt 1/15), retrying in 4s",
+        ),
+        Some(false) if !ignore => o.event(
+            "DEBUG",
+            "Library indexing state is RUNNING (attempt 1/15), retrying in 4s",
+        ),
+        _ => (),
+    }
+    for _ in 1..15 {
+        if state == Some(true) {
+            break;
+        }
+        let since = std::time::Instant::now();
+        let pause = Duration::from_secs(4);
+        while since.elapsed() < pause {
+            if STOP.load(Ordering::Acquire) {
+                INTERRUPTED_INDEX.store(true, Ordering::Release);
+                return Err(Error::Cancelled);
+            }
+            std::thread::sleep(
+                pause
+                    .saturating_sub(since.elapsed())
+                    .min(Duration::from_millis(50)),
+            );
+        }
+        client.check()?;
+        state = *client.index_states()?.get(zone).ok_or(Error::Missing)?;
+        unknown |= state.is_none();
+    }
+    let incomplete = state != Some(true);
+    if incomplete {
+        if unknown {
+            // A valid but inconclusive response is not a malformed payload.
+            // Keep the native and filename-only error channels unchanged.
+            if !o.has("--log-level") || o.has("--only-print-filenames") {
+                return Err(Error::Invalid);
+            }
+            o.event(
+                "ERROR",
+                "Library indexing state unavailable after 15 checks",
+            );
+            return Err(Error::Indexing);
+        }
+        if !ignore {
+            if !o.has("--only-print-filenames") {
+                println!("Library has not finished indexing yet");
+            }
+            return Err(Error::Indexing);
+        }
+        let notice = "Indexing (15 checks). List may be partial.";
+        if o.has("--only-print-filenames") {
+            eprintln!("{notice}");
+        } else {
+            println!("{notice}");
+        }
+    }
+    if !o.has("--list-albums") && o.albums.is_empty() {
+        o.event("DEBUG", "Looking up all photos and videos...");
     }
     let catalog = match cache.take() {
         Some((scope, mut prior)) => {
@@ -704,6 +1018,35 @@ fn pass(o: &Options, probes: &Probes, cache: &mut Option<(Vec<u8>, Catalog)>) ->
         }
         None => client.read(zone)?,
     };
+    if o.has("--delete-after-download") {
+        use ferrylight_icloud::client::backup::Outcome;
+        client.backup_local(
+            Path::new(o.get("--directory").ok_or(Error::Invalid)?),
+            catalog,
+            approval.get().ok_or(Error::Denied)?,
+            |result| match result {
+                Outcome::Downloading => o.event("DEBUG", "Downloading original..."),
+                Outcome::Published => o.event("INFO", "Downloaded original"),
+                Outcome::Existing => o.event("DEBUG", "Verified original already exists"),
+                Outcome::Submitting => o.event("DEBUG", "Requesting soft trash..."),
+                Outcome::Deferred => o.event(
+                    "ERROR",
+                    "Could not delete backed-up photo. Try again later.",
+                ),
+                Outcome::Unconfirmed => o.event(
+                    "WARNING",
+                    "Trash unconfirmed. Verify remote state before retrying.",
+                ),
+                Outcome::Confirmed => o.event("INFO", "Verified backup and soft trash"),
+            },
+        )?;
+        if incomplete {
+            o.event("WARNING", "Downloads done. Listing may be incomplete.");
+        } else {
+            o.event("INFO", "All photos and videos have been downloaded");
+        }
+        return Ok(());
+    }
     if o.has("--list-albums") {
         println!(
             "Albums:\n{}",
@@ -727,10 +1070,25 @@ fn pass(o: &Options, probes: &Probes, cache: &mut Option<(Vec<u8>, Catalog)>) ->
                 continue;
             }
             let dir = Directory::open(Path::new(root))?;
-            dir.bind_scope(&client.destination_scope(&catalog)?, dry)?;
+            dir.bind_scope(&client.destination_scope(&catalog)?, dry || o.gallery())?;
             outputs.insert(root, dir);
         }
     }
+    let prune = o.has("--prune-orphans");
+    let held = if o.gallery() {
+        if incomplete {
+            return Err(Error::Denied);
+        }
+        let dir = outputs
+            .get(o.get("--directory").ok_or(Error::Invalid)?)
+            .ok_or(Error::Invalid)?;
+        let lock = dir.hold_gallery(prune)?;
+        let before = covered(&catalog, dir, &lock, prune, false)?;
+        dir.bind_scope(&client.destination_scope(&catalog)?, false)?;
+        Some((lock, before))
+    } else {
+        None
+    };
     let mut ids = Vec::new();
     if o.albums.is_empty() {
         for id in catalog.ids() {
@@ -759,6 +1117,9 @@ fn pass(o: &Options, probes: &Probes, cache: &mut Option<(Vec<u8>, Catalog)>) ->
     let progress = std::io::stdout().is_terminal() && !o.has("--no-progress-bar");
     let mut published = 0usize;
     let mut found = 0;
+    let mut skipped = false;
+    let mut kept_xmp = false;
+    let mut targets = HashSet::new();
     let mut recent = 0;
     let bound = |flag| {
         o.get(flag)
@@ -769,7 +1130,7 @@ fn pass(o: &Options, probes: &Probes, cache: &mut Option<(Vec<u8>, Catalog)>) ->
     let before = bound("--skip-created-before")?;
     let after = bound("--skip-created-after")?;
     let mut budget = 8_000_000;
-    for (_, id) in ids {
+    'assets: for (_, id) in ids {
         client.check()?;
         if !catalog.in_collection(id, "visible")? {
             continue;
@@ -808,6 +1169,37 @@ fn pass(o: &Options, probes: &Probes, cache: &mut Option<(Vec<u8>, Catalog)>) ->
         })
         .or_else(|| o.get("--directory"))
         .ok_or(Error::Invalid)?;
+        // Filter a named asset once, before selecting either component.
+        // Generated fallback names still have their own exclusion check.
+        let keep = o.has("--keep-unicode-in-filenames");
+        let provider_name = if let Some(base) = catalog.original_basename(id)? {
+            if (!safe(base) && !ferrylight_icloud::transfer::unicode_leaf(base))
+                || !matches!(
+                    base.rsplit_once('.')
+                        .map(|(_, e)| e.to_ascii_lowercase())
+                        .as_deref(),
+                    Some("jpeg" | "jpg" | "heic" | "png" | "mov" | "mp4" | "dng")
+                )
+            {
+                return Err(Error::UnsafePath);
+            }
+            let name: String = if keep {
+                base.to_owned()
+            } else {
+                base.chars().filter(char::is_ascii).collect()
+            };
+            if !(safe(&name) || keep && ferrylight_icloud::transfer::unicode_leaf(&name)) {
+                return Err(Error::UnsafePath);
+            }
+            for pattern in &o.excludes {
+                if filter::matches_name(pattern, &name, &mut budget)? {
+                    continue 'assets;
+                }
+            }
+            Some(name)
+        } else {
+            None
+        };
         let mut sizes = Vec::new();
         let mut complete = true;
         for size in &o.sizes {
@@ -819,7 +1211,15 @@ fn pass(o: &Options, probes: &Probes, cache: &mut Option<(Vec<u8>, Catalog)>) ->
                         || matches!(catalog.resource(id, "original"), Err(Error::Missing))
                     {
                         complete = false;
-                        eprintln!("Missing");
+                        // A missing requested rendition is a normal exclusion
+                        // in filename-only mode when its original exists.
+                        if !print
+                            || provider_name.is_none()
+                            || catalog.resource(id, "original").is_err()
+                        {
+                            skipped = true;
+                            eprintln!("Missing");
+                        }
                         continue;
                     }
                     catalog.resource(id, "original")?;
@@ -855,22 +1255,31 @@ fn pass(o: &Options, probes: &Probes, cache: &mut Option<(Vec<u8>, Catalog)>) ->
                 }
                 _ => format!("{id}.{version}"),
             };
-            let keep = o.has("--keep-unicode-in-filenames");
-            let name = if let ("original", Some(base)) = (version, catalog.original_basename(id)?) {
-                if (!safe(base) && !ferrylight_icloud::transfer::unicode_leaf(base))
-                    || !matches!(
-                        base.rsplit_once('.')
-                            .map(|(_, e)| e.to_ascii_lowercase())
-                            .as_deref(),
-                        Some("jpeg" | "jpg" | "heic" | "png" | "mov" | "mp4" | "dng")
-                    )
-                {
-                    return Err(Error::UnsafePath);
-                }
-                if keep {
-                    base.to_owned()
-                } else {
-                    base.chars().filter(char::is_ascii).collect()
+            let name = if let Some(base) = &provider_name {
+                let (stem, ext) = base.rsplit_once('.').ok_or(Error::UnsafePath)?;
+                match version {
+                    "original" => base.clone(),
+                    "alternative"
+                        if catalog.alternative_type(id)? == Some("com.adobe.raw-image") =>
+                    {
+                        format!("{stem}.DNG")
+                    }
+                    live if live.starts_with("live-") => {
+                        let suffix = if ext.eq_ignore_ascii_case("heic")
+                            && o.get("--live-photo-mov-filename-policy") != Some("original")
+                        {
+                            "_HEVC"
+                        } else {
+                            ""
+                        };
+                        let size = match live {
+                            "live-medium" => "-medium",
+                            "live-thumb" => "-thumb",
+                            _ => "",
+                        };
+                        format!("{stem}{suffix}{size}.MOV")
+                    }
+                    _ => name,
                 }
             } else {
                 name
@@ -901,7 +1310,10 @@ fn pass(o: &Options, probes: &Probes, cache: &mut Option<(Vec<u8>, Catalog)>) ->
             };
             let mut path = Path::new(root).to_path_buf();
             let child;
-            if let Some(style) = o.get("--folder-structure").filter(|v| *v != "none") {
+            let layout = o
+                .get("--folder-structure")
+                .or_else(|| provider_name.as_ref().map(|_| "{:%Y/%m/%d}"));
+            if let Some(style) = layout.filter(|v| *v != "none") {
                 let date = catalog.calendar(id)?.replace('-', "/");
                 let localized;
                 let prefix = match style {
@@ -930,6 +1342,9 @@ fn pass(o: &Options, probes: &Probes, cache: &mut Option<(Vec<u8>, Catalog)>) ->
                 let Some(sub) = child.as_ref() else {
                     if probe {
                         client.probe_media(&catalog, id, version)?;
+                        if version == "original" {
+                            o.event("INFO", "[DRY RUN] Would download original");
+                        }
                     }
                     if print {
                         let file = path.join(&name);
@@ -943,11 +1358,18 @@ fn pass(o: &Options, probes: &Probes, cache: &mut Option<(Vec<u8>, Catalog)>) ->
                 dir = sub;
             }
             path.push(&name);
-            let companions = |client: &mut Client<Box<dyn Store>>| -> Result<(), Error> {
+            let inline = !video
+                && !companion
+                && !sidecar_only
+                && o.has("--set-exif-datetime")
+                && name.rsplit_once('.').is_some_and(|(_, ext)| {
+                    ext.eq_ignore_ascii_case("jpg") || ext.eq_ignore_ascii_case("jpeg")
+                });
+            let mut companions = |client: &mut Client<Box<dyn Store>>| -> Result<(), Error> {
                 if companion || dry {
                     return Ok(());
                 }
-                if !video && o.has("--set-exif-datetime") {
+                if !video && !inline && o.has("--set-exif-datetime") {
                     client.check()?;
                     let expected = catalog.resource(id, version)?;
                     let bytes = dir.read(&name, expected.size)?.ok_or(Error::Missing)?;
@@ -957,7 +1379,7 @@ fn pass(o: &Options, probes: &Probes, cache: &mut Option<(Vec<u8>, Catalog)>) ->
                         return Err(Error::Integrity);
                     }
                     if bytes.starts_with(&[255, 216]) {
-                        let data = dated_jpeg(&bytes, &catalog.sidecar(id, "exif")?)?;
+                        let data = dated_jpeg(&bytes, &catalog.sidecar(id, "exif")?, false)?;
                         let key = format!("{name}.dated.jpg");
                         let dated = Resource {
                             size: data.len(),
@@ -975,18 +1397,44 @@ fn pass(o: &Options, probes: &Probes, cache: &mut Option<(Vec<u8>, Catalog)>) ->
                 if STOP.load(Ordering::Acquire) {
                     return Err(Error::Cancelled);
                 }
-                let data = catalog.sidecar(id, "xmp")?;
+                let data = catalog.sidecar(id, "xmp-download")?;
                 let key = format!("{name}.xmp");
                 let expected = Resource {
                     size: data.len(),
                     sha256: ferrylight_icloud::hex(&Sha256::digest(&data)),
                 };
-                if !existing(dir, &key, &expected)? {
-                    dir.publish(&key, &expected, &data)?;
+                if !targets.insert(path.clone()) {
+                    return Err(Error::Conflict);
+                }
+                client.check()?;
+                match dir.sidecar_matches(&key, &data)? {
+                    Some(true) => (),
+                    Some(false) if o.has("--keep-existing-xmp") => {
+                        kept_xmp = true;
+                        o.event("WARNING", "Not overwriting XMP file");
+                    }
+                    Some(false) => return Err(Error::Conflict),
+                    None => {
+                        client.check()?;
+                        dir.publish_sidecar(&key, &expected, &data)?;
+                    }
                 }
                 Ok(())
             };
-            if sidecar_only || existing(dir, &name, &catalog.resource(id, version)?)? {
+            let stamp = inline
+                .then(|| catalog.sidecar(id, "jpeg-time"))
+                .transpose()?;
+            if sidecar_only
+                || match &stamp {
+                    Some(exif) => {
+                        dated_existing(dir, &name, &catalog.resource(id, version)?, exif)?
+                    }
+                    None => existing(dir, &name, &catalog.resource(id, version)?)?,
+                }
+            {
+                if !sidecar_only && !dry && version == "original" {
+                    o.event("DEBUG", "Verified original already exists");
+                }
                 companions(&mut client)?;
                 continue;
             }
@@ -999,6 +1447,9 @@ fn pass(o: &Options, probes: &Probes, cache: &mut Option<(Vec<u8>, Catalog)>) ->
             if dry {
                 if probe {
                     client.probe_media(&catalog, id, version)?;
+                    if version == "original" {
+                        o.event("INFO", "[DRY RUN] Would download original");
+                    }
                 }
                 continue;
             }
@@ -1013,6 +1464,9 @@ fn pass(o: &Options, probes: &Probes, cache: &mut Option<(Vec<u8>, Catalog)>) ->
                 vec![]
             };
             let loaded = !bytes.is_empty();
+            if version == "original" {
+                o.event("DEBUG", "Downloading original...");
+            }
             let resource = match client.resume(&catalog, id, version, &mut bytes) {
                 Err(Error::Retry)
                     if !bytes.is_empty()
@@ -1026,7 +1480,26 @@ fn pass(o: &Options, probes: &Probes, cache: &mut Option<(Vec<u8>, Catalog)>) ->
                 r => r?,
             };
             client.check()?;
-            dir.publish(&name, &resource, &bytes)?;
+            if let Some(exif) = stamp {
+                if bytes.len() != resource.size
+                    || ferrylight_icloud::hex(&Sha256::digest(&bytes)) != resource.sha256
+                {
+                    return Err(Error::Integrity);
+                }
+                o.event("DEBUG", "Setting EXIF timestamp");
+                let data = dated_jpeg(&bytes, &exif, true)?;
+                let target = Resource {
+                    size: data.len(),
+                    sha256: ferrylight_icloud::hex(&Sha256::digest(&data)),
+                };
+                client.check()?;
+                dir.publish(&name, &target, &data)?;
+            } else {
+                dir.publish(&name, &resource, &bytes)?;
+            }
+            if version == "original" {
+                o.event("INFO", "Downloaded original");
+            }
             if loaded {
                 dir.remove_checkpoint(&checkpoint)?
             }
@@ -1042,6 +1515,41 @@ fn pass(o: &Options, probes: &Probes, cache: &mut Option<(Vec<u8>, Catalog)>) ->
         } else {
             0
         };
+    }
+    if let Some((lock, before)) = held {
+        let dir = outputs
+            .get(o.get("--directory").ok_or(Error::Invalid)?)
+            .ok_or(Error::Invalid)?;
+        let fresh = client.read(zone)?;
+        if skipped
+            || fresh.token() != catalog.token()
+            || covered(&fresh, dir, &lock, prune, true)? != before
+        {
+            return Err(Error::Conflict);
+        }
+    }
+    if !skipped && !kept_xmp && o.albums.is_empty() {
+        if incomplete && !dry && !sidecar_only {
+            o.event("WARNING", "Downloads done. Listing may be incomplete.");
+        } else if dry {
+            o.event("INFO", "Dry run completed");
+        } else if sidecar_only {
+            o.event("INFO", "Sidecar download completed");
+        } else if o.recent.is_none()
+            && o.until.is_none()
+            && o.excludes.is_empty()
+            && before.is_none()
+            && after.is_none()
+            && !o.has("--skip-photos")
+            && !o.has("--skip-videos")
+            && !o.has("--skip-screenshots")
+            && !o.has("--skip-live-photos")
+            && !o.has("--force-size")
+        {
+            o.event("INFO", "All photos and videos have been downloaded");
+        } else {
+            o.event("INFO", "Selected downloads completed");
+        }
     }
     if o.interval != 0 {
         *cache = Some((client.destination_scope(&catalog)?, catalog));
@@ -1112,13 +1620,44 @@ fn main() -> ExitCode {
             }
             ExitCode::from(2)
         }
-        Ok(options) => match run(options) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(Error::Cancelled) => ExitCode::from(130),
-            Err(error) => {
-                eprintln!("{error:?}");
-                ExitCode::FAILURE
+        Ok(options) => {
+            let watch = options[0].interval != 0;
+            let filenames = options.iter().any(|o| o.has("--only-print-filenames"));
+            match run(&options) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(Error::Cancelled) => {
+                    // Release transfer and directory guards before restoring the
+                    // default disposition, so waitpid sees the original signal.
+                    #[cfg(target_os = "linux")]
+                    if watch || INTERRUPTED_INDEX.load(Ordering::Acquire) {
+                        let sig = INTERRUPT.load(Ordering::Acquire);
+                        if matches!(sig, libc::SIGINT | libc::SIGTERM) {
+                            // SAFETY: this standalone process owns both handlers.
+                            unsafe {
+                                if libc::signal(sig, libc::SIG_DFL) != libc::SIG_ERR {
+                                    libc::raise(sig);
+                                }
+                            }
+                        }
+                    }
+                    ExitCode::from(130)
+                }
+                Err(Error::Indexing) if !filenames => ExitCode::FAILURE,
+                Err(Error::Conflict)
+                    if options.len() == 1
+                        && options[0].has("--delete-after-download")
+                        && options[0].has("--log-level") =>
+                {
+                    // Route public conflicts to the CLI log. Never echo a remote
+                    // error body or imply that the requested change succeeded.
+                    options[0].event("ERROR", "Conflict");
+                    ExitCode::FAILURE
+                }
+                Err(error) => {
+                    eprintln!("{error:?}");
+                    ExitCode::FAILURE
+                }
             }
-        },
+        }
     }
 }

@@ -28,6 +28,85 @@ def timed_sample(row):
     return proof
 
 
+class DirectDeliveryModel(unittest.TestCase):
+    """Model only. Never emit installed-client evidence or infer a commit from stdout."""
+
+    @staticmethod
+    def run_case(start, fault):
+        # The intent reached storage. Failure of its readback prevents sending.
+        durable = dict(cursor=start, pending=[["a","m"]], unverified=False)
+        calls, writes = [], []
+        tags = {"a":"old", "b":"old"}
+
+        def modify(asset, proof, apply):
+            calls.append(asset)
+            if apply and tags[asset] == proof:
+                tags[asset] = "changed"
+                writes.append(asset)
+
+        stage = "save"
+        if fault != "intent-load":
+            modify("a","old",fault != "lost-before")
+            stage = "records/modify" if fault in ("lost-before","lost-after") else "delta"
+        confirmed = stage == "delta"
+        reply = dict(ok=confirmed, stage=stage, authenticated=True, codeAccepted=False)
+        if confirmed:
+            durable["unverified"] = True
+            reply["changes"] = {"a":{"trash":True}}
+        received = fault != "reject"
+        if confirmed and received and fault not in ("store","load-old"):
+            durable = dict(cursor="end", pending=[], unverified=False)
+        code = 0 if confirmed and received and fault == "success" else 1
+        reopened = json.loads(json.dumps(durable))
+
+        def allowed(asset, master):
+            return all(asset != a and master != m for a,m in reopened["pending"])
+
+        # Retry uses the old proof and fresh tag, never the simulator's write log.
+        if allowed("a","m") and tags["a"] == "old":
+            modify("a","old",True)
+        if allowed("b","n"):
+            modify("b","old",True)
+        return (code, reply, received, reopened,
+                [allowed("alias","m"), allowed("a","third")], calls, writes)
+
+    def test_delivery_and_restart(self):
+        import delivery
+        for start in ("previous","baseline"):
+            # fault, status, stage, receipt accepted, cursor committed, requests, applications
+            for fault,code,stage,accepted,committed,sent,applied in (
+                    ("intent-load",1,"save",True,False,0,0),
+                    ("lost-before",1,"records/modify",True,False,1,0),
+                    ("lost-after",1,"records/modify",True,False,1,1),
+                    ("reject",1,"delta",False,False,1,1),
+                    ("store",1,"delta",True,False,1,1),
+                    ("load-old",1,"delta",True,False,1,1),
+                    ("load-new",1,"delta",True,True,1,1),
+                    ("success",0,"delta",True,True,1,1)):
+                with self.subTest(start=start,fault=fault):
+                    status,reply,received,state,available,calls,writes = self.run_case(start,fault)
+                    confirmed = stage == "delta"
+                    delivery.check_direct_result(status,reply["ok"],code,confirmed)
+                    self.assertEqual(reply["stage"],stage)
+                    self.assertIs(reply["authenticated"],True)
+                    self.assertIs(reply["codeAccepted"],False)
+                    self.assertEqual(reply.get("changes"),{"a":{"trash":True}} if confirmed else None)
+                    self.assertIs(received,accepted)
+                    self.assertEqual(state,dict(cursor="end" if committed else start,
+                        pending=[] if committed else [["a","m"]], unverified=confirmed and not committed))
+                    self.assertEqual(available,[committed,committed])
+                    self.assertEqual(calls,["a"]*sent+["b"])
+                    self.assertEqual(writes,["a"]*applied+["b"])
+
+    def test_independent_status_and_reply(self):
+        import delivery
+        for status,ok in ((0,True),(1,False),(1,True),(1,None),(130,False)):
+            delivery.check_direct_result(status,ok,status,ok)
+            for rc,value in ((status+1,ok),(status,not ok),(status,int(bool(ok))),(False,ok)):
+                with self.assertRaises(ValueError):
+                    delivery.check_direct_result(rc,value,status,ok)
+
+
 class Evidence(unittest.TestCase):
     def test_before_adp_normalization(self):
         from adp_observer import observe
@@ -102,6 +181,170 @@ class Evidence(unittest.TestCase):
         with self.assertRaises(ValueError):
             mobile_reports.verify("argv.0", observation((0, usage.replace("--observe-location", "--ignored"), "", [])))
 
+
+    def test_xmp_observer_records_both_outcomes(self):
+        # Collector control only. No synthetic row may enter a delivery journal.
+        from unittest.mock import patch
+        import edge_trials
+        import stream_capture
+        new = b"<synthetic/>"
+        pipes = (b"trial output\n", b"")
+        for name in ("empty", "managed"):
+            for replace in (False, True):
+                with self.subTest(name=name, replace=replace), \
+                     patch.object(edge_trials.subprocess, "Popen") as launch, \
+                     patch.object(stream_capture, "write") as journal:
+                    child = launch.return_value.__enter__.return_value
+                    child.poll.return_value = child.returncode = 0
+
+                    def complete(*args, **kwargs):
+                        root = Path(launch.call_args.kwargs["cwd"])
+                        target = root/"out"/"asset.JPG.xmp"
+                        self.assertEqual(target.read_bytes(), edge_trials.OLD[name])
+                        if replace:
+                            target.write_bytes(new)
+                        return pipes
+
+                    child.communicate.side_effect = complete
+                    row = edge_trials.trial("synthetic-control", name, 1)
+                    data = new if replace else edge_trials.OLD[name]
+                    self.assertEqual(row["files"], {"asset.JPG.xmp": edge_trials.digest(data)})
+                    self.assertEqual((row["out"], row["err"]), tuple(map(edge_trials.digest, pipes)))
+                    self.assertEqual(journal.call_count, 2)
+                    self.assertEqual(journal.call_args_list[0].args[3:], (row["out"], row["err"]))
+                    self.assertEqual(journal.call_args_list[1].args[3], stream_capture.footprint(row))
+
+    def test_xmp_observer_rejects_leaks_before_recording(self):
+        from unittest.mock import patch
+        import edge_trials
+        import stream_capture
+        for channel in ("out", "err", "file"):
+            with self.subTest(channel=channel), patch.object(edge_trials.subprocess, "Popen") as launch, \
+                 patch.object(stream_capture, "write") as journal:
+                child = launch.return_value.__enter__.return_value
+                child.poll.return_value = child.returncode = 0
+
+                def leak(*args, **kwargs):
+                    marker = edge_trials.network.secret.encode()
+                    if channel == "file":
+                        root = Path(launch.call_args.kwargs["cwd"])
+                        (root/"out"/"asset.JPG.xmp").write_bytes(marker)
+                    return tuple(marker if channel == part else b"" for part in ("out", "err"))
+
+                child.communicate.side_effect = leak
+                with self.assertRaises(AssertionError):
+                    edge_trials.trial("synthetic-control", "empty", 1)
+                journal.assert_not_called()
+
+    def test_xmp_false_completion(self):
+        from xmp_existing import check_outcome
+        from delivery import gateway_log
+        complete = gateway_log(["2026-01-01 00:00:00"]*6, action="xmp").encode()
+        prefix = complete[:complete.rindex(b"2026-")]
+        warning = b"2026-01-01 00:00:00 WARNING  Not overwriting XMP file\n"
+        check_outcome(complete, False, False, "verified")
+        check_outcome(prefix + warning, False, False, "preserved")
+        check_outcome(prefix, False, False, "refused")
+        for bad in (complete, prefix, complete + warning, prefix + warning*2,
+                    prefix + warning + b"2026-01-01 00:00:00 INFO     Wrote XMP\n"):
+            with self.assertRaises(AssertionError):
+                check_outcome(bad, False, False, "preserved")
+        for outcome in ("verified", "refused"):
+            with self.assertRaises(AssertionError):
+                check_outcome(prefix + warning, False, False, outcome)
+
+    def test_watch_boundary(self):
+        from option_matrix import watch_boundary
+        t=b"2026-01-01 00:00:00 "
+        start=t+b"DEBUG    Authenticating...\n"
+        finish=t+b"INFO     All photos and videos have been downloaded\n"
+        wait=t+b"INFO     Waiting for 1 sec...\n"
+        for reference in (False,True):
+            cycle=start+finish+wait*reference
+            self.assertEqual(watch_boundary(cycle*2,reference),2)
+            for raw in (cycle,cycle*2+start,cycle*2+t,cycle*2+finish,cycle*2+wait,
+                        cycle*2+start+start+finish+wait*reference,(cycle*2)[:-1],(cycle*2).replace(t,b"x"*20)):
+                self.assertEqual(watch_boundary(raw,reference),0)
+        self.assertEqual(watch_boundary((start+finish)*2,True),0)
+
+    def test_watch_interrupt_window(self):
+        from unittest.mock import Mock, patch
+        from option_matrix import communicate
+        import signal
+        start=b"2026-01-01 00:00:00 DEBUG    Authenticating...\n"
+        finish=b"2026-01-01 00:00:00 INFO     All photos and videos have been downloaded\n"
+        partial=start+finish+start
+        complete=partial+finish
+        for outcome in ("complete","late","race"):
+            child=Mock(returncode=-signal.SIGINT)
+            child.poll.side_effect=[None,-signal.SIGINT]
+            child.communicate.side_effect=[
+                subprocess.TimeoutExpired("watch",5,output=partial),
+                subprocess.TimeoutExpired("watch",.01,output=complete),
+                (complete+(start if outcome=="race" else b""),b"")]
+            ticks=[0,5_000_000_000,6_000_000_000 if outcome=="late" else 5_010_000_000,5_030_000_000]
+            with patch("option_matrix.time.monotonic_ns",side_effect=ticks):
+                if outcome=="complete":
+                    self.assertEqual(communicate(child,b"input",True),(complete,b"",[2,5,5010,20,-2]))
+                else:
+                    with self.assertRaises(AssertionError):
+                        communicate(child,b"input",True)
+            if outcome=="late":
+                child.send_signal.assert_not_called()
+                child.kill.assert_called_once()
+            else:
+                child.send_signal.assert_called_once_with(signal.SIGINT)
+            self.assertEqual(child.communicate.call_args_list[1].args,(None,))
+
+    def test_blocking_index_wait(self):
+        from delivery import gateway_log
+        clock = ["2026-01-01 00:00:00"]*5
+        log = gateway_log(clock,action="pending")
+        self.assertTrue(log.endswith("DEBUG    Library indexing state is RUNNING (attempt 1/15), retrying in 4s\n"))
+        self.assertLess(len(log.encode()+b"Library has not finished indexing yet\n"),512)
+        with self.assertRaises(ValueError):
+            gateway_log(clock[:-1],action="pending")
+
+    def test_incomplete_listing_budget(self):
+        from delivery import gateway_log
+        log = gateway_log(["2026-01-01 00:00:00"]*8,indexing=True)
+        self.assertIn("Indexing (15 checks). List may be partial.",log.splitlines())
+        self.assertLess(len(log.encode()),512)
+        self.assertTrue(log.endswith("WARNING  Downloads done. Listing may be incomplete.\n"))
+        self.assertNotIn("All photos and videos have been downloaded", log)
+
+    def test_dry_run_never_claims_publication(self):
+        from delivery import gateway_log
+        log = gateway_log(["2026-01-01 00:00:00"]*7,action="dry")
+        self.assertIn("INFO     [DRY RUN] Would download original",log)
+        self.assertNotIn("Downloaded original",log)
+
+    def test_directory_evidence(self):
+        from capture import review_proof
+        proof = (b"review controls complete\ninode matched 512 (7, 11) (7, 11) birth "
+                 b"b'2026-01-01 00:00:00.000000001 +0000' b'2026-01-01 00:00:00.000000002 +0000'\n"
+                 b"review isolated physical\n")
+        self.assertNotIn("private",review_proof(b"private\n"+proof))
+        for bad in (proof*2, proof+b"inode miss:", proof.replace(b"512",b"513"),
+                    proof.replace(b"11",b"12",1), proof.replace(b"002",b"001"),
+                    proof.replace(b"complete",b"incomplete"), proof.replace(b"physical",b"distinct")):
+            with self.assertRaises(ValueError):
+                review_proof(bad)
+
+    def test_retention_contention_requires_each_result(self):
+        from capture import retention_proof
+        one = b" before 1 total 1 applied 1 http 200\n"
+        rows = [b"retention-race " + name + one for name in
+                (b"profiles", b"moved", b"single", b"single-independent")]
+        rows.insert(2, b"retention-race owners before 2 total 2 applied 2 http 200,200\n")
+        raw = b"".join(rows)
+        retention_proof(raw)
+        for bad in [raw + rows[0], raw.replace(rows[0], rows[1]),
+                    raw.replace(b"before 1", b"before 2", 1), raw.replace(b"total 1", b"total 2", 1),
+                    raw.replace(b"applied 2", b"applied 1"), raw.replace(b"200,200", b"200,409"),
+                    *(raw.replace(row, b"") for row in rows)]:
+            with self.assertRaises(ValueError):
+                retention_proof(bad)
 
     def test_reference_diagnostics_cannot_echo_untrusted_strings(self):
         message=(b"helper password\nHELPER_FETCH 2 mirrors.edge.kernel.org 35\n"
@@ -890,6 +1133,84 @@ for family in (socket.AF_INET, socket.AF_INET6, socket.AF_UNIX):
             change(bad)
             with self.assertRaises(ValueError):
                 tail.audit(bad)
+
+    def test_preview_requires_exact_restart_passes(self):
+        from unittest.mock import patch
+        names=("client::direct::restart::execute_trash_reopens_after_delivery_and_storage_faults",
+               "client::direct::restart::execute_trash_reopens_after_post_apply_save_faults")
+        fence=next(i for i,s in enumerate(Path("src/lib.rs").read_text().splitlines(),1) if s.startswith("/// ```"))
+        doc=f"src/lib.rs - read_page (line {fence})"
+        def section(*tests):
+            n=len(tests)
+            return (f"\nrunning {n} test"+("s" if n!=1 else "")+"\n"+
+                    "".join(f"test {name} ... ok\n" for name in tests)+
+                    f"\ntest result: ok. {n} passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n\n")
+        library=section(*names)
+        tail=section()+section(doc)
+        good=library+tail
+        self.assertEqual(list(map(len,gate.rust_sections(good))),[2,0,1])
+        for broken in (good.replace("2 passed; 0 failed; 0 ignored","0 passed; 0 failed; 2 ignored"),
+                       good.replace("running 0 tests","running 1 test"), good.replace("0 failed","2 failed"),
+                       good.replace("1 passed","0 passed"),good[:good.rindex("test result:")]):
+            with self.assertRaises(ValueError):
+                gate.rust_sections(broken)
+        with self.assertRaises(ValueError):
+            gate.rust_passes(good)  # all other targets missing
+        # Exercise the real inventory independently of the small parser cases.
+        targets=gate.rust_targets()
+        restart=names
+        self.assertTrue(set(restart)<=set(targets[0]))
+        self.assertIn("transfer::directory::linux::tests::pinned_root_survives_replacement",targets[0])
+        self.assertIn("client::direct::media::files::safety::review_tests::generation_identity",targets[0])
+        self.assertIn("tests::offset_boundaries",targets[1])
+        self.assertIn("refuse_out_of_bounds_offsets_and_mismatched_evidence",targets[-1])
+        full=[section(*group) for group in targets]+[section(doc)]
+        good_log="".join(full)
+        gate.rust_passes(good_log)
+        # Keep sizes, totals and leaf names intact. Change only the module
+        # path, then move one successful test across targets without changing section sizes.
+        with patch.object(gate,"rust_targets",return_value=targets):
+            for group in targets:
+                for name in group:
+                    wrong="foreign::"+name.split("::")[-1]
+                    with self.subTest(name=name), self.assertRaises(ValueError):
+                        gate.rust_passes(good_log.replace(f"test {name} ...",f"test {wrong} ...",1))
+            for i,group in enumerate(targets):
+                if not group:
+                    continue
+                j=next(k for k in range(len(targets)) if k!=i and targets[k])
+                moved=full.copy()
+                moved[i]=section(targets[j][0],*group[1:])
+                moved[j]=section(group[0],*targets[j][1:])
+                with self.subTest(target=i), self.assertRaises(ValueError):
+                    gate.rust_passes("".join(moved))
+        for i in range(len(full)):
+            with self.assertRaises(ValueError):
+                gate.rust_passes("".join(full[:i]+full[i+1:]))
+        with patch.object(gate,"rust_targets",return_value=[sorted(restart),["other"]]):
+            gate.rust_passes(library+section("other")+section(doc))
+            with self.assertRaises(ValueError):
+                gate.rust_passes(section(names[0],"other")+section(names[1])+section(doc))
+        with patch.object(gate,"rust_targets",return_value=[sorted(restart),[]]):
+            self.assertEqual(gate.rust_passes(good),[*names,doc])
+            for i,name in enumerate(names):
+                other=names[1-i]
+                for bad in (section(other),section(other,"other::"+name),section(other,name+"_extra"),
+                            section(other,name.split("::")[-1]),section(*names,name),section(other)+section(name),
+                            library.replace(name+" ... ok",name+" ... ignored").replace("2 passed","1 passed").replace("0 ignored","1 ignored")):
+                    with self.assertRaises(ValueError):
+                        gate.rust_passes(bad+tail)
+            for bad in ("",good.rstrip(),good+section("extra"),tail+library,good+library,
+                        library+section("x")+section("x")+section(doc),
+                        good.replace("2 passed; 0 failed; 0 ignored","0 passed; 0 failed; 2 ignored"),
+                        good.replace("running 2","running 3"),good.replace("running 0 tests","running 0 test"),
+                        good.replace("0 measured","1 measured"),good.replace("0 filtered","1 filtered"),
+                        good.replace("0 failed","1 failed"),good.replace("1 passed","0 passed"),
+                        good.replace("... ok","... ignored",1),good.replace("... ok","... FAILED",1),
+                        good.replace("running 2 tests",""),good.replace("running 0 tests","running 0 tests\nrunning 0 tests"),
+                        good[:good.rindex("test result:")],good+"running 0 tests\n",good+"test stray ... ok\n"):
+                with self.assertRaises(ValueError):
+                    gate.rust_passes(bad)
 
     def test_incomplete_or_duplicate(self):
         with self.assertRaises(ValueError):

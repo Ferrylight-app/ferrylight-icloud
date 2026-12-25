@@ -11,6 +11,13 @@ pub struct Directory {
 
 #[cfg(not(target_os = "linux"))]
 impl Directory {
+    pub fn hold_gallery(&self, _: bool) -> Result<std::fs::File, Error> {
+        Err(Error::Denied)
+    }
+    pub fn gallery_entries(&self, _: bool, _: &std::fs::File) -> Result<Vec<String>, Error> {
+        Err(Error::Denied)
+    }
+
     pub fn bind_scope(&self, _: &[u8], _: bool) -> Result<(), Error> {
         Err(Error::UnsafePath)
     }
@@ -39,6 +46,12 @@ impl Directory {
         Err(Error::UnsafePath)
     }
     pub fn open(_: &Path) -> Result<Self, Error> {
+        Err(Error::UnsafePath)
+    }
+    pub fn sidecar_matches(&self, _: &str, _: &[u8]) -> Result<Option<bool>, Error> {
+        Err(Error::UnsafePath)
+    }
+    pub fn publish_sidecar(&self, _: &str, _: &Resource, _: &[u8]) -> Result<(), Error> {
         Err(Error::UnsafePath)
     }
     pub fn publish(&self, _: &str, _: &Resource, _: &[u8]) -> Result<(), Error> {
@@ -139,6 +152,84 @@ mod linux {
         }
     }
     impl Directory {
+        fn gallery_lock(&self, prune: bool) -> PathBuf {
+            pinned(&self.dir).join(if prune {
+                ".icloudpd-prune.lock"
+            } else {
+                ".icloudpd-autodelete.lock"
+            })
+        }
+
+        /// Cooperate with the gallery writer while checking a flat inventory.
+        /// Never truncate, replace, unlink or treat the lock as an ownership grant.
+        pub fn hold_gallery(&self, prune: bool) -> Result<File, Error> {
+            let root = self.dir.metadata().map_err(io)?;
+            // SAFETY: geteuid has no arguments or failure path.
+            if root.uid() != unsafe { libc::geteuid() } || root.mode() & 0o077 != 0 {
+                return Err(Error::Denied);
+            }
+            self.dir.try_lock().map_err(|_| Error::Conflict)?;
+            let lock = self.gallery_lock(prune);
+            if let Ok(meta) = lock.symlink_metadata() {
+                if !meta.is_file()
+                    || meta.uid() != root.uid()
+                    || meta.nlink() != 1
+                    || meta.len() != 0
+                {
+                    return Err(Error::Conflict);
+                }
+            }
+            let file = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .mode(0o600)
+                .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+                .open(lock)
+                .map_err(io)?;
+            file.try_lock().map_err(|_| Error::Conflict)?;
+            Ok(file)
+        }
+
+        pub fn gallery_entries(&self, prune: bool, file: &File) -> Result<Vec<String>, Error> {
+            let lock = self.gallery_lock(prune);
+            let held = file.metadata().map_err(io)?;
+            let root = self.dir.metadata().map_err(io)?;
+            let mut found = false;
+            let mut entries = Vec::new();
+            for entry in fs::read_dir(pinned(&self.dir)).map_err(io)? {
+                let item = entry.map_err(io)?;
+                let meta = item.metadata().map_err(io)?;
+                if !meta.is_file()
+                    || meta.uid() != root.uid()
+                    || meta.nlink() != 1
+                    || meta.mode() & 0o022 != 0
+                {
+                    return Err(Error::Conflict);
+                }
+                if item.path() == lock {
+                    if meta.dev() != held.dev() || meta.ino() != held.ino() || meta.len() != 0 {
+                        return Err(Error::Conflict);
+                    }
+                    found = true;
+                } else {
+                    if entries.len() >= 100_000 {
+                        return Err(Error::Limit);
+                    }
+                    entries.push(
+                        item.file_name()
+                            .into_string()
+                            .map_err(|_| Error::UnsafePath)?,
+                    );
+                }
+            }
+            if !found {
+                return Err(Error::Conflict);
+            }
+            Ok(entries)
+        }
+
         /// Pin the destination identity without adding a non-media file to
         /// new gallery directories. Keep legacy markers authoritative too.
         pub fn bind_scope(&self, scope: &[u8], read_only: bool) -> Result<(), Error> {
@@ -526,14 +617,87 @@ mod linux {
             self.dir.sync_all().map_err(io)
         }
 
+        /// None means absent. Only an unclaimed, stable, bounded private leaf
+        /// can be skipped. No value returned here authorizes replacement.
+        pub fn sidecar_matches(&self, name: &str, expected: &[u8]) -> Result<Option<bool>, Error> {
+            checked(name)?;
+            if !name.ends_with(".xmp") || expected.len() > 16 * 1024 * 1024 {
+                return Err(Error::Invalid);
+            }
+            let path = pinned(&self.dir).join(name);
+            let mut file = match OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+                .open(&path)
+            {
+                Ok(f) => f,
+                Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+                Err(_) => return Err(Error::UnsafePath),
+            };
+            let m = file.metadata().map_err(io)?;
+            // SAFETY: geteuid has no preconditions.
+            if !m.is_file() || m.nlink() != 1 || m.uid() != unsafe { libc::geteuid() } {
+                return Err(Error::UnsafePath);
+            }
+            if m.len() > expected.len() as u64 {
+                return Err(Error::Conflict);
+            }
+            let mut content = Vec::new();
+            (&mut file)
+                .take(expected.len() as u64 + 1)
+                .read_to_end(&mut content)
+                .map_err(io)?;
+            let equal = content == expected;
+            if !equal {
+                // SAFETY: the live fd is pinned. Size zero queries presence only.
+                let marker = unsafe {
+                    libc::fgetxattr(
+                        file.as_raw_fd(),
+                        c"user.ferrylight.xmp".as_ptr(),
+                        std::ptr::null_mut(),
+                        0,
+                    )
+                };
+                if marker >= 0
+                    || std::io::Error::last_os_error().raw_os_error() != Some(libc::ENODATA)
+                {
+                    return Err(Error::Conflict);
+                }
+            }
+            let after = path.symlink_metadata().map_err(io)?;
+            if m.dev() != after.dev()
+                || m.ino() != after.ino()
+                || after.nlink() != 1
+                || m.ctime() != after.ctime()
+                || m.ctime_nsec() != after.ctime_nsec()
+                || m.len() != after.len()
+                || m.len() != content.len() as u64
+            {
+                return Err(Error::Conflict);
+            }
+            Ok(Some(equal))
+        }
+
+        pub fn publish_sidecar(
+            &self,
+            name: &str,
+            expected: &Resource,
+            data: &[u8],
+        ) -> Result<(), Error> {
+            if !name.ends_with(".xmp") {
+                return Err(Error::Invalid);
+            }
+            self.commit(name, expected, data, true, |_| {})
+        }
         pub fn publish(&self, name: &str, expected: &Resource, data: &[u8]) -> Result<(), Error> {
-            self.commit(name, expected, data, |_| {})
+            self.commit(name, expected, data, false, |_| {})
         }
         fn commit(
             &self,
             name: &str,
             expected: &Resource,
             data: &[u8],
+            sidecar: bool,
             mut boundary: impl FnMut(&str),
         ) -> Result<(), Error> {
             checked(name)?;
@@ -545,6 +709,22 @@ mod linux {
             boundary("partial");
             staging.file.write_all(right).map_err(io)?;
             boundary("complete");
+            if sidecar {
+                // SAFETY: mark the private stage, never a pre-existing path.
+                // The live file and static one-byte value span the call.
+                if unsafe {
+                    libc::fsetxattr(
+                        staging.file.as_raw_fd(),
+                        c"user.ferrylight.xmp".as_ptr(),
+                        b"1".as_ptr().cast(),
+                        1,
+                        libc::XATTR_CREATE,
+                    )
+                } != 0
+                {
+                    return Err(Error::Conflict);
+                }
+            }
             staging.file.sync_all().map_err(io)?;
             boundary("sync");
             let source = CString::new(pinned(&staging.file).as_os_str().as_encoded_bytes())
@@ -587,7 +767,7 @@ mod linux {
             fs::create_dir_all(root.join("inside")).unwrap();
             fs::create_dir(root.join("outside")).unwrap();
             let d = Directory::open(&root.join("inside")).unwrap();
-            d.commit("item", &spec(), b"abc", |stage| {
+            d.commit("item", &spec(), b"abc", false, |stage| {
                 if stage == "sync" {
                     fs::rename(root.join("inside"), root.join("old")).unwrap();
                     std::os::unix::fs::symlink(root.join("outside"), root.join("inside")).unwrap();
@@ -650,7 +830,7 @@ mod linux {
         fn crash_boundaries() {
             if let Ok(stage) = std::env::var("FL_TEST_STAGE") {
                 let dir = Directory::open(Path::new(".")).unwrap();
-                dir.commit("item", &spec(), b"abc", |s| {
+                dir.commit("item", &spec(), b"abc", false, |s| {
                     if s == stage {
                         std::process::exit(86)
                     }
@@ -686,5 +866,60 @@ mod linux {
                 fs::remove_dir_all(root).unwrap();
             }
         }
+    }
+}
+
+impl Directory {
+    #[cfg(target_os = "linux")]
+    pub(crate) fn backup_identity(&self) -> Result<(u64, u64), Error> {
+        use std::os::unix::fs::MetadataExt;
+        let m = self.dir.metadata().map_err(io)?;
+        Ok((m.dev(), m.ino()))
+    }
+    #[cfg(not(target_os = "linux"))]
+    pub(crate) fn backup_identity(&self) -> Result<(u64, u64), Error> {
+        Err(Error::Denied)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn backup_copy(
+        &self,
+        root: &Path,
+        name: &str,
+        r: &Resource,
+    ) -> Result<Vec<u8>, Error> {
+        use std::os::unix::fs::MetadataExt;
+        let identity = self.backup_identity()?;
+        let read_meta = || {
+            let d = Self::open(root)?;
+            if d.backup_identity()? != identity {
+                return Err(Error::Scope);
+            }
+            let m = std::fs::symlink_metadata(format!(
+                "/proc/self/fd/{}/{}",
+                std::os::fd::AsRawFd::as_raw_fd(&d.dir),
+                name
+            ))
+            .map_err(io)?;
+            if !m.is_file()
+                || m.nlink() != 1
+                || m.mode() & 0o077 != 0
+                || m.uid() != d.dir.metadata().map_err(io)?.uid()
+            {
+                return Err(Error::Denied);
+            }
+            Ok((m.dev(), m.ino(), m.ctime(), m.ctime_nsec()))
+        };
+        let before = read_meta()?;
+        let bytes = self.read(name, r.size)?.ok_or(Error::Missing)?;
+        verify(r, &bytes)?;
+        if before != read_meta()? {
+            return Err(Error::Conflict);
+        }
+        Ok(bytes)
+    }
+    #[cfg(not(target_os = "linux"))]
+    pub(crate) fn backup_copy(&self, _: &Path, _: &str, _: &Resource) -> Result<Vec<u8>, Error> {
+        Err(Error::Denied)
     }
 }

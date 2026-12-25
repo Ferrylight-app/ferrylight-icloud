@@ -64,6 +64,8 @@ class Handler(BaseHTTPRequestHandler):
         token = self.headers.get("Authorization")
         calls.append((self.path, token, self.headers.get("Range")))
         global blob
+        if hasattr(self.server,"paired") and not self.path.startswith("/media?"):
+            return self.server.paired(self)
         if mode=="study":
             from automation_study import OWNERS,picture
             idx=[secret,second,third].index(token.removeprefix("Bearer "))
@@ -108,17 +110,22 @@ class Handler(BaseHTTPRequestHandler):
         if mode=="secondary" and self.path.startswith("/pages?zone=SharedSync"):
             return self.send(200,dict(zone="SharedSync",status=200,changes=[],token="v1",
                                       albums=[dict(id="album",kind="album",name="Park",members=[])]))
+        zone="SharedSync-one" if mode=="matrix" and getattr(self.server,"matrix_shared",False) else "PrimarySync"
         if self.path == "/libraries":
-            return self.send(200, {"libraries": [{"zone": "PrimarySync", "indexed": mode != "indexing"}]})
-        if self.path.startswith("/pages?zone=PrimarySync"):
+            return self.send(200, {"libraries": [{"zone": zone, "indexed": mode != "indexing"}]})
+        if self.path.startswith("/pages?zone="+zone):
             more = self.path.endswith("&cursor=second")
             item = dict(id="asset", kind="image", asset={"assetDate": {"value": 500}},
                         master={"resOriginalRes": {"value": dict(size=len(blob), sha256=hashlib.sha256(blob).hexdigest())}})
             if mode in ("study","matrix"): item["asset"]["assetDate"]["value"]=1700000000000
+            if mode=="matrix":
+                item["master"]["filenameEnc"]={"type":"STRING","value":"asset.JPG"}
+            if mode=="named-jpeg":
+                item["master"]["filenameEnc"]={"type":"STRING","value":"Photo.JpEg"}
             if mode=="matrix-unicode":
                 item["asset"]["assetDate"]["value"]=1700000000000
                 item["master"]["filenameEnc"]={"type":"STRING","value":"café.JPG"}
-            page = dict(zone="PrimarySync", status=200, changes=[] if more else [item])
+            page = dict(zone=zone, status=200, changes=[] if more else [item])
             if mode=="study" and not more and not self.server.multi and (self.server.expanded or self.server.serial>=2):
                 new=dict(item,id="second",master={"resOriginalRes":{"value":dict(size=len(blob),sha256=hashlib.sha256(picture(3)).hexdigest())}})
                 page["changes"].append(new)
@@ -139,9 +146,9 @@ class Handler(BaseHTTPRequestHandler):
             if mode=="subset" and not more:
                 page["changes"].append(dict(item,id="second"))
                 page["albums"]=[dict(id="album",kind="album",name="Park",members=["second"])]
-            if mode=="matrix-unicode" and not more:
+            if mode in ("matrix-unicode","matrix") and not more:
                 page["changes"].append(dict(item,id="second",master=dict(item["master"],filenameEnc={"type":"STRING","value":"second.JPG"})))
-            if mode in ("two","matrix") and not more:
+            if mode=="two" and not more:
                 page["changes"].append(dict(item,id="second"))
             if mode == "video":
                 item["kind"]="video"
@@ -224,7 +231,7 @@ def run(exercise=False):
                 def cli(*args, user="alice", code=0):
                     calls.clear()
                     cmd = [sys.argv[1], "--session", str(session), "-u", user, "--allow-loopback", *args]
-                    result = subprocess.run(cmd, input=probes(), capture_output=True, text=True, timeout=6)
+                    result = subprocess.run(cmd, input=probes(), capture_output=True, text=True, timeout=90 if mode=="indexing" else 6)
                     assert all(s not in result.stderr + result.stdout for s in (secret,second))
                     assert all(secret not in p and second not in p for p, *_ in calls)
                     expected = second if user == "bob" else secret
@@ -233,7 +240,9 @@ def run(exercise=False):
                     if not code:
                         from option_runs import observed
                         assert result.stderr in ("","Missing\n"),args
-                        if not set(args).intersection({"--list-libraries","--list-albums","-l","--only-print-filenames"}):
+                        if mode=="indexing":
+                            assert result.stdout=="Indexing (15 checks). List may be partial.\n"
+                        elif not set(args).intersection({"--list-libraries","--list-albums","-l","--only-print-filenames"}):
                             assert not result.stdout
                         observed(cmd[1:])
                     return result.stdout
@@ -268,6 +277,31 @@ def run(exercise=False):
                     calls.clear()
                 from xml.etree import ElementTree
                 original=blob
+                blob=JPEG
+                mode="named-jpeg"
+                for i,raw in enumerate((JPEG,JPEG[:2]+JPEG[20:],JPEG[:14]+b"\x00\x48\x00\x48"+JPEG[18:])):
+                    blob=raw
+                    folder=root/f"named{i}"
+                    folder.mkdir(mode=0o700)
+                    options=["-d",str(folder),"--folder-structure","none","--set-exif-datetime"]
+                    photo=folder/"Photo.JpEg"
+                    cli(*options,"--dry-run")
+                    assert not list(folder.iterdir())
+                    cli(*options)
+                    content=photo.read_bytes()
+                    assert content.count(b"1970:01:01 00:00:00")==3
+                    assert not (folder/"Photo.JpEg.dated.jpg").exists()
+                    if i==2: assert content[:20]==raw[:20]  # preserve non-neutral JFIF
+                    cli(*options)
+                    assert not any(p.startswith("/media?") for p,*_ in calls) and photo.read_bytes()==content
+                    for changed in (content.replace(b"1970:",b"1971:",1),content[:-2]+b"xx",b"unrelated"):
+                        photo.write_bytes(changed)
+                        cli(*options,code=1)
+                        assert photo.read_bytes()==changed and not any(p.startswith("/media?") for p,*_ in calls)
+                    photo.write_bytes(raw)
+                    cli(*options)
+                    assert photo.read_bytes()==raw
+                mode="ok"
                 blob=JPEG
                 dates=root/"dated"
                 dates.mkdir()
@@ -401,7 +435,7 @@ def run(exercise=False):
                             assert len(calls)==expected
                             proc.terminate()
                             out,err=proc.communicate(timeout=2)
-                            assert proc.returncode==130 and not out and not err
+                            assert proc.returncode==-15 and not out and not err
                         finally:
                             if proc.poll() is None:
                                 proc.kill()

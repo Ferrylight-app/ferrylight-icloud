@@ -132,6 +132,15 @@ impl Catalog {
         Ok(ty["value"].as_str())
     }
 
+    /// Provider type of the optional alternate master, if declared.
+    pub fn alternative_type(&self, id: &str) -> Result<Option<&str>, Error> {
+        let row = self.items.get(id).ok_or(Error::Missing)?;
+        let ty = row["asset"]
+            .get("resOriginalAltFileType")
+            .unwrap_or(&row["master"]["resOriginalAltFileType"]);
+        Ok(ty["value"].as_str())
+    }
+
     /// Only HEIC or HEIF originals receive the optional HEVC movie suffix.
     pub fn heic(&self, id: &str) -> Result<bool, Error> {
         Ok(matches!(

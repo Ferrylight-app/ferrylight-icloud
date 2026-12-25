@@ -27,7 +27,7 @@ FILES = {
     "jvm-scan": {"jvm.json", "review.sarif", "reconciliation.json"},
     "cross": {"runtime.json","ffi-cost.json","diagnostics.json","rust-trace.json"},
     "security": {"security.json", "review.sarif", "reconciliation.json"},
-    "preview": {"policy-stops.json","adp-witness.json","automation-reference.json","automation-installed.json","policy-reference.json","policy-installed.json","policy-links.json","policies.json","option-reference.json","option-installed.json","mobile-installed.json","direct.json","cloud.bin","download.bin","fetch.bin","delivery.json","comparisons.jsonl","fuzz.log", "rust.log", "package.log", "reference.log", "COMMIT", "SHA256SUMS", CRATE+".crate"},
+    "preview": {"reference-streams.jsonl","installed-streams.jsonl","policy-stops.json","adp-witness.json","automation-reference.json","automation-installed.json","policy-reference.json","policy-installed.json","policy-links.json","policies.json","option-reference.json","option-installed.json","mobile-installed.json","direct.json","cloud.bin","download.bin","fetch.bin","delivery.json","comparisons.jsonl","fuzz.log", "rust.log", "package.log", "reference.log", "COMMIT", "SHA256SUMS", CRATE+".crate"},
     "performance": {"paired.json", "revisions.txt", "control-trace.json"},
     "platform": {"platform.log","device.json","android-cloud.json"},
 }
@@ -62,6 +62,100 @@ def verify(raw, anchor, identity, job):
     require(report["identity"] == identity and report["job"] == job)
     require(encode(report) == raw)
     return report
+
+
+RESTART_TESTS = (
+    "client::direct::restart::execute_trash_reopens_after_delivery_and_storage_faults",
+    "client::direct::restart::execute_trash_reopens_after_post_apply_save_faults",
+)
+
+
+def rust_sections(rust):
+    """Parse the unfiltered pretty output of the locked Linux test run."""
+    require(rust.endswith("\n") and "FAILED" not in rust)
+    sections,seen=[],set()
+    active=None
+    for line in rust.split("\n"):
+        if not line:
+            continue
+        if active is None:
+            header=re.fullmatch(r"running ([0-9]+) (tests?)",line)
+            require(header is not None)
+            size=int(header[1])
+            require(header[2]==("test" if size==1 else "tests"))
+            active=[]
+            continue
+        result=re.fullmatch(r"test ([\w:]+|[\w/.-]+\.rs - [\w:]* \(line [1-9][0-9]*\)) \.\.\. (ok|ignored(?:, .+)?)",line)
+        if result:
+            name=result[1]
+            require(len(active)<size and name not in seen)
+            seen.add(name)
+            active.append((name,result[2]=="ok"))
+            continue
+        summary=re.fullmatch(r"test result: ok\. ([0-9]+) passed; ([0-9]+) failed; ([0-9]+) ignored; "
+                             r"([0-9]+) measured; ([0-9]+) filtered out; finished in [0-9]+\.[0-9]+s",line)
+        require(summary is not None and len(active)==size)
+        passed=sum(ok for _,ok in active)
+        require(tuple(map(int,summary.groups()))==(passed,0,size-passed,0,0))
+        sections.append(active)
+        active=None
+    require(sections and active is None)
+    return sections
+
+
+def rust_passes(rust):
+    sections=rust_sections(rust)
+    check_rust_targets(sections)
+    # Both tests belong to the library target. No ignored rows in this suite.
+    require(all(ok for section in sections for _,ok in section))
+    require(set(RESTART_TESTS)<={name for name,_ in sections[0]})
+    for i,section in enumerate(sections):
+        require(all((" (line " in name)==(i==len(sections)-1) for name,_ in section))
+    return [name for section in sections for name,_ in section]
+
+
+def rust_targets():
+    # This package uses Cargo's automatic targets, simple #[test] functions
+    # and one lib.rs doctest. Detect missing whole sections, including empty bins.
+    def tests(path, library=False):
+        # rustfmt-aligned inline modules in this crate. Binary and integration
+        # files are crate roots; library paths supply the outer modules.
+        outer=path.relative_to("src").with_suffix("").parts if library else ()
+        if outer==("lib",) or outer[-1:]==("mod",):
+            outer=outer[:-1]
+        text=path.read_text()
+        if "#[test]" not in text:
+            return
+        lines=text.splitlines()
+        modules=[]
+        for i,line in enumerate(lines):
+            if modules and line=="    "*(len(modules)-1)+"}":
+                modules.pop()
+            module=re.fullmatch(r"( *)(?:pub(?:\([^)]*\))? )?mod (\w+) \{",line)
+            if module:
+                require(len(module[1])==4*len(modules))
+                modules.append(module[2])
+            if line.strip()=="#[test]":
+                pad="    "*len(modules)
+                require(line==pad+"#[test]" and i+1<len(lines))
+                test=re.match(pad+r"fn (\w+)\(",lines[i+1])
+                require(test is not None)
+                yield "::".join((*outer,*modules,test[1]))
+        require(not modules)
+    bins=sorted(Path("src/bin").glob("*.rs"))
+    integration=sorted(Path("tests").glob("*.rs"))
+    library=[p for p in Path("src").rglob("*.rs") if p not in bins]
+    return [sorted(name for p in library for name in tests(p,True))]+[sorted(tests(p)) for p in bins+integration]
+
+
+def check_rust_targets(sections):
+    expected=rust_targets()
+    require(len(sections)==len(expected)+1)
+    for section,want in zip(sections[:-1],expected,strict=True):
+        require(sorted(name for name,_ in section)==want)
+    fence=next((i for i,line in enumerate(Path("src/lib.rs").read_text().splitlines(),1)
+                if line.startswith("/// ```")),None)
+    require(fence is not None and sections[-1]==[(f"src/lib.rs - read_page (line {fence})",True)])
 
 
 def coverage(actual, required):
@@ -182,8 +276,7 @@ def cases(root, job, sha):
     option_audit.check(root,native,decode)
     delivery.gateway(decode((root/"delivery.json").read_bytes()),sha,root/(CRATE+".crate"))
     rust = (root/"rust.log").read_text()
-    names = re.findall(r"^test (\S+) \.\.\. ok$", rust, re.M)
-    require("FAILED" not in rust and "test result: ok." in rust)
+    names = rust_passes(rust)
     external = set(FUZZ) | set(PACKAGE) | set(REFERENCE) | {"parity_mobile_cli","parity_options","parity_automation","stable_cross", "device_budget", "jvm_scan", "four_runtimes", "security_reports", "device_aar","device_direct","device_ffi", "jvm_ffi", "archive", "offline_apk", "android_vault", "android", "chromium", "webview", "replay_device", "paired", "reference_scan", "package_scan"}
     required = set(" ".join(REQUIRE.values()).split()) - external
     require(coverage(names, required) and not external.intersection(names))

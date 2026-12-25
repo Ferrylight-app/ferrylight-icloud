@@ -8,7 +8,7 @@ import tomllib
 # Provider, HTTP, sandbox and sink probes run outside the process under test.
 SCENARIOS = {
     "adp-web-access": ("provider:adp-denied", "provider:adp-approved server:validated"),
-    "auto-delete": ("server:tombstone disk:retained", "server:tombstone disk:quarantined disk:restorable"),
+    "auto-delete": ("server:tombstone disk:retained", "server:tombstone disk:quarantined disk:restorable disk:unlinked"),
     "cookie-directory": ("provider:default-vault", "provider:private-vault provider:reopen provider:default-untouched"),
     "delete-after-download": ("disk:verified server:present", "disk:verified server:trash server:reread"),
     "delete-list": ("server:present", "disk:list-read server:trash server:reread server:other-retained"),
@@ -27,7 +27,7 @@ SCENARIOS = {
     "password": ("provider:missing", "provider:parameter provider:verified provider:reopen"),
     "password-provider": ("provider:keyring-miss", "provider:prompt provider:verified provider:reopen"),
     "prune-orphans": ("server:complete disk:orphan", "server:complete disk:quarantined disk:unmanaged-retained"),
-    "prune-orphans-adopt-existing": ("disk:unmanaged", "disk:matched disk:adopted disk:unmatched-retained"),
+    "prune-orphans-adopt-existing": ("disk:unmanaged", "disk:matched disk:adopted disk:unmatched-quarantined disk:later-retained"),
     "smtp-host": ("provider:expired sink:default-host", "provider:expired sink:custom-host sink:delivered"),
     "smtp-no-tls": ("provider:expired sink:tls sink:delivered", "provider:expired sink:plain sink:no-credentials sink:delivered"),
     "smtp-password": ("provider:expired sink:auth-denied", "provider:expired sink:tls sink:authenticated sink:delivered"),

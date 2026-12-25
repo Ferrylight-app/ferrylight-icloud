@@ -36,7 +36,7 @@ def transfers(name,rows,reference):
         if running:
             args+=["--watch-with-interval","1"]
         require(r["argv"]==args and r["before"]==current)
-        code=(-2 if reference else 130) if running else int(not watch and not i)
+        code=-2 if running else int(not watch and not i)
         require(r["status"]==code and r["signal"]==(2 if running else None))
         if reference:
             require(r["out"]!=EMPTY and (r["err"]!=EMPTY)==running)
@@ -85,28 +85,28 @@ def login(name,rows,reference):
     mail=name=="notification-retry"
     flags=WEB if web else CONSOLE
     if reference:
-        require(len(rows)==2)
+        require(len(rows)==(4 if mail else 2))
         for i,r in enumerate(rows):
             args=["-u","alice" if mail else "owner","--auth-only"]
             require(r["argv"]==args+(MAIL if mail else ["--password-provider","keyring"] if i else flags))
             require(r["out"]!=EMPTY and r["status"]==int(mail))
             if mail:
                 require(r["err"]!=EMPTY)
-                require(r["summary"]==(["sending"] if i else ["sending","failed"]))
+                require(r["summary"]==(["sending"] if i==1 else ["sending","failed"]))
             else:
                 require(r["provider"]==([] if i or web else ["miss","miss"]))
                 require(r["summary"]==["authenticated"])
             require(r["ui"]==([["/password",200],["/code",200]] if web and not i else []))
             if mail:
                 require(r["server"]==["validate/com","auth","PUT-code"])
-                require(r["mail"]==([["received",True,False,True]] if i else [["refused",True,False,451]]))
+                require(r["mail"]==([["received",True,False,True]] if i==1 else [["refused",True,False,(451,None,550,0)[i]]]))
             else:
                 login_steps=["init","complete","accountLogin/com"]+([] if web else ["auth"])
                 login_steps+=["PUT-code","POST-code","trust","accountLogin/com"]
                 require(r["server"]==(["validate/com"] if i else login_steps))
                 require((r["err"]==EMPTY)==(web or bool(i)))
         return
-    plan=("foreign retry permanent unknown logout" if mail else "missing cancel empty authenticate restore logout cleared"
+    plan=("foreign retry redeliver permanent unknown logout" if mail else "missing cancel empty authenticate restore logout cleared"
           if web else "missing cancel code-error denied empty authenticate restore").split()
     require([x["step"] for x in rows]==plan)
     start=[["POST","init",200],["POST","complete",409],["POST","accountLogin",200],["PUT","securitycode",200]]
@@ -128,13 +128,14 @@ def login(name,rows,reference):
             args+=MAIL
             calls=verify
             received=[]
-            if k!="foreign":
+            if k=="redeliver":
+                received=[["message",True,False]]
+                reply["notified"]=True
+            elif k!="foreign":
                 received=[["refused",True,False,{"retry":451,"permanent":550,"unknown":0}[k]]]
-                if k=="retry":
-                    received.append(["message",True,False])
-                reply["notified"]=k=="retry"
+                reply["notified"]=False
             require(r["mail"]==received)
-            timing(r["delay"],int(k=="retry"))
+            timing(r["delay"],0)
         elif k=="restore":
             args+=[] if web else flags
             calls=verify
@@ -169,7 +170,8 @@ def audit(reports,native):
             # The installed collector commits to the unmodified upstream file
             # before running any candidate command. The job seals both files.
             meta["reference"]=digest(json.dumps(reports[0]).encode())
-        require(data==dict(program=program,cases=data["cases"],**meta))
+        require(data==dict(program=program,cases=data["cases"],smtp=data["smtp"],**meta))
+        smtp(data["smtp"],native,ref,seen)
         require(set(data["cases"])==SYNC|AUTH)
         for name,rows in data["cases"].items():
             src=fingerprint(name,native["run"],native["attempt"])
@@ -246,7 +248,7 @@ def compare(upstream,client):
                     return [(user,path.rsplit(".",1)[0],sha) for user,path,sha in r[state]]
                 require(assets(left)==assets(right))
             require(left["signal"]==right["signal"])
-            require((130 if left["status"]==-2 and left["signal"]==2 else left["status"])==right["status"])
+            require(left["status"]==right["status"])
             require(left["server"]==right["server"])
     for name in ("providers","web-login"):
         runs={x["step"]:x for x in client[name]}
@@ -254,11 +256,16 @@ def compare(upstream,client):
             actual=runs[step]
             require(ref["source"]==actual["source"] and ref["status"]==actual["status"]==0)
             require(ref["ui"]==[event for event in actual["ui"] if event[1]==200])
-    first,second=upstream["notification-retry"]
-    retry=next(row for row in client["notification-retry"] if row["step"]=="retry")
-    require(first["source"]==second["source"]==retry["source"])
-    require(first["status"]==second["status"]==retry["status"]==1)
-    require(first["mail"]==retry["mail"][:1] and retry["mail"][1][1:]==second["mail"][0][1:3])
+    first,second,permanent,unknown=upstream["notification-retry"]
+    for row,label in ((permanent,"permanent"),(unknown,"unknown")):
+        peer=next(item for item in client["notification-retry"] if item["step"]==label)
+        require(row["status"]==peer["status"]==1 and row["mail"]==peer["mail"])
+    retry,again=client["notification-retry"][1:3]
+    require(retry["step"]=="retry" and again["step"]=="redeliver")
+    require(retry["id"]!=again["id"] and retry["argv"]==again["argv"])
+    require(first["source"]==second["source"]==retry["source"]==again["source"])
+    require(first["status"]==second["status"]==retry["status"]==again["status"]==1)
+    require(retry["mail"]==first["mail"] and again["mail"]==[["message",*second["mail"][0][1:3]]])
 
 
 def qualify(root,native,decode,required):
@@ -268,3 +275,21 @@ def qualify(root,native,decode,required):
     for report in reports:
         require(set(report["cases"])==scenarios|{"multi-watch"})
     return {AUTOMATION}
+
+def smtp(rows,native,ref,seen):
+    from automation_auth import expiry_digest
+    private=digest(b"Subject: Ferrylight session expired\r\n\r\nProfile 1 requires sign-in.\r\n")
+    expected=fingerprint("public-mail",native["run"],native["attempt"])
+    for r,step,status in zip(rows,("retry","redeliver","permanent","unknown"),(451,250,550,0),strict=True):
+        ident=r["id"]
+        require(re.fullmatch("[a-f0-9]{32}",ident) and ident not in seen)
+        seen.add(ident)
+        require(type(r["status"]) is int and type(r["signal"]) is int)
+        event,=r["wire"]
+        require(len(event)==6 and event[1] is True and event[2] is False and type(event[3]) is int)
+        require(event[4] in ({expiry_digest()} if ref else {private,expiry_digest()}))
+        require(all(re.fullmatch("[a-f0-9]{64}",x) for x in (event[4],event[5],r["out"],r["err"])))
+        require(r["out"]!=EMPTY)
+        require(r==dict(id=ident,source=expected,step=step,argv=["-u","owner","--auth-only",*MAIL],
+                        status=1,signal=0,out=r["out"],err=r["err"],wire=[["DATA",True,False,status,event[4],event[5]]],
+                        server=["validate/com","auth","PUT-code"] if ref else [["POST","validate",200]]))

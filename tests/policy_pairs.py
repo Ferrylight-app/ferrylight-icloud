@@ -88,6 +88,8 @@ def manifest(folder):
             kind="held" if ".icloudpd-pruned" in path.parts or path.name.startswith(".hold-") else "visible"
             leaf="asset.JPG" if path.name.startswith(".hold-") else path.name
             if path.name.endswith(".movie"): leaf="asset.JPG.mov"
+            if path.name.startswith(".hold-") and ".adopt-" in path.name:
+                leaf=path.name.split(".adopt-",1)[1]
             assert leaf in ("keep.txt","asset.JPG","second.JPG","asset.JPG.mov","asset.MOV","asset_JPG.MOV","new.JPG",*EXISTING),leaf
             result.append([kind,leaf,digest(path.read_bytes())])
     return sorted(result)
@@ -106,6 +108,8 @@ def reference(output,selected=CASES):
             peer.policy=dict(MEDIA,motion=MOVIE) if name=="auto-delete" else MEDIA
             with tempfile.TemporaryDirectory() as work:
                 root=Path(work)
+                outside=root/"extra.JPG"
+                outside.write_bytes(MEDIA["second"])
                 folder=root/"out"
                 folder.mkdir(mode=0o700)
                 (folder/"keep.txt").write_bytes(b"untouched")
@@ -150,6 +154,13 @@ def reference(output,selected=CASES):
                     tree=lambda: sorted((x.relative_to(folder),digest(x.read_bytes()) if x.is_file() else None) for x in folder.rglob("*"))
                     prior=tree()
                     p=subprocess.run(cmd,cwd=root,env=env,stdin=subprocess.DEVNULL,capture_output=True,timeout=40)
+                    assert outside.read_bytes()==MEDIA["second"]
+                    if name in ("partial",CLEAN[2],CLEAN[0]):
+                        assert not p.stderr
+                        assert p.stdout.count(b"Could not delete ")==int(name=="partial" and not step)
+                        assert p.stdout.count(b"Quarantined ")==([0,2,1][step] if name==CLEAN[2] else 0)
+                        if name==CLEAN[0] and step==4:
+                            assert p.stdout.count(b"Deleted ")==2
                     if dry or peer.incomplete: assert prior==tree()
                     steps.append(dict(id=secrets.token_hex(16),source=source(name,peer.dates),argv=argv+(["--dry-run"] if dry else []),status=p.returncode,
                                       out=digest(p.stdout),err=digest(p.stderr),before=before,after=manifest(folder),
@@ -158,7 +169,12 @@ def reference(output,selected=CASES):
                     print("Reference policy",name,step,p.returncode,len(peer.calls),len(peer.removed),flush=True)
                 result[name]=steps
         peer.shutdown()
-    Path(output).write_text(json.dumps(bound(result,os.environ["OPTION_SOURCE"])))
+    report=bound(result,os.environ["OPTION_SOURCE"])
+    if set(selected)==set(CASES):
+        import policy_edges
+        report["public"]=[]
+        report["edges"]=policy_edges.reference(report["public"])
+    Path(output).write_text(json.dumps(report))
 
 
 if __name__=="__main__":

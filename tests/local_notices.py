@@ -10,12 +10,16 @@ import time
 
 
 @contextlib.contextmanager
-def sink(cert,key,*,matrix=None,address="127.0.0.1",port=0,credential=None):
+def sink(cert,key,*,matrix=None,address="127.0.0.1",port=0,credential=None,literal=False,wire=None):
     assert address in ("127.0.0.1","127.0.0.2")
     observed=[]
     reject=[]
     times=[]
     secret=credential or secrets.token_hex(18)
+    # Only paired option probes use a literal, public parameter. All other
+    # SMTP trials require the disposable random credential as before.
+    if literal: assert matrix in ("pinned","installed")
+    expected=b"-" if literal else secret.encode()
     login="user@example.invalid"
     tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.minimum_version=ssl.TLSVersion.TLSv1_3
@@ -48,7 +52,7 @@ def sink(cert,key,*,matrix=None,address="127.0.0.1",port=0,credential=None):
                 elif command==b"AUTH":
                     assert secure and line.startswith(b"AUTH PLAIN ")
                     proof=base64.b64decode(line.split()[2],validate=True)
-                    authenticated=proof==b"\0"+login.encode()+b"\0"+secret.encode()
+                    authenticated=proof==b"\0"+login.encode()+b"\0"+expected
                     observed.append(["auth",authenticated])
                     self.wfile.write(b"235 ok\r\n" if authenticated else b"535 denied\r\n")
                 elif command==b"RSET":
@@ -76,6 +80,26 @@ def sink(cert,key,*,matrix=None,address="127.0.0.1",port=0,credential=None):
                         raise ValueError()
                     message=email.message_from_bytes(b"".join(lines))
                     assert sorted(message.keys())==["Date","From","Subject","To"]
+                    if wire is not None:
+                        import hashlib
+                        assert message["From"]==sender=="source@example.invalid"
+                        assert message["To"]==recipient=="target@example.invalid"
+                        # The public receiver has no client-specific expectation.
+                        # Capture the original DATA bytes including Date, plus the
+                        # exact subject line and body for separate diagnostics.
+                        assert secure and not authenticated and not message.defects
+                        raw=b"".join(lines)
+                        headers,separator,body=raw.partition(b"\r\n\r\n")
+                        assert separator
+                        subject,=[h for h in headers.split(b"\r\n") if h.lower().startswith(b"subject:")]
+                        status=reject.pop(0) if reject else 250
+                        wire.append(["DATA",secure,authenticated,status,
+                                     hashlib.sha256(subject+separator+body).hexdigest(),hashlib.sha256(raw).hexdigest()])
+                        times.append(time.monotonic_ns())
+                        observed.append(["DATA",secure,authenticated,status])
+                        if status==0:return
+                        self.wfile.write(f"{status} {'ok' if status==250 else 'denied'}\r\n".encode())
+                        continue
                     if matrix is not None:
                         assert message["From"]==sender and sender in ("target@example.invalid","source@example.invalid")
                         assert message["To"]==recipient in ("target@example.invalid","alternate@example.invalid")
@@ -90,6 +114,7 @@ def sink(cert,key,*,matrix=None,address="127.0.0.1",port=0,credential=None):
                             if reject:
                                 status=reject.pop(0)
                                 observed.append(["refused",secure,authenticated,status])
+                                if status==0:return
                                 self.wfile.write(f"{status} denied\r\n".encode())
                                 continue
                         observed.append(["received",secure,authenticated,sender=="source@example.invalid"])

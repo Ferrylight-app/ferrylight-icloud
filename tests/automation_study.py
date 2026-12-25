@@ -156,7 +156,9 @@ def fingerprint(name,run,attempt):
 
 
 def report(result,binary):
+    mail=result.pop("public-mail",None)
     data=bound(result,binary)
+    if mail is not None:data["smtp"]=mail
     for name,rows in result.items():
         src=fingerprint(name,data["run"],data["attempt"])
         for i,row in enumerate(rows):
@@ -190,5 +192,6 @@ if __name__=="__main__":
     if not exe:
         from automation_auth import reference,mail_reference
         result.update(reference(("providers","web-login")))
-        result["notification-retry"]=mail_reference()
+        result["public-mail"]=[]
+        result["notification-retry"]=mail_reference(result["public-mail"])
     Path(sys.argv[1]).write_text(json.dumps(report(result,digest(exe.read_bytes()) if exe else os.environ["OPTION_SOURCE"])))

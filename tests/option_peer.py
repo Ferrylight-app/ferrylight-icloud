@@ -72,16 +72,6 @@ smtplib.SMTP._get_socket=relay
 # A dotless greeting makes smtplib try to resolve the runner host.
 # Keep the DNS prohibition in force and supply a synthetic EHLO name.
 socket.getfqdn=lambda *args:"localhost.invalid"
-# Only the disposable upstream child sees this parameter. Its process
-# command line contains the sentinel throughout, never the supplied value.
-if os.environ.get("FL_PIPE_PARAMETER")=="1":
-    assert sys.argv.count("--password")==1 and "--smtp-password" not in sys.argv
-    index=sys.argv.index("--password")+1
-    assert sys.argv[index]=="-"
-    sys.argv[index]=sys.stdin.readline().rstrip("\r\n")
-    assert sys.argv[index]
-if "--smtp-password" in sys.argv:
-    sys.argv[sys.argv.index("--smtp-password")+1]=sys.stdin.readline().strip()
 # Passive observation of the isolated null backend. Never inspect credentials.
 if os.environ.get("FL_PROBE_KEYRING")=="1":
     def observe(frame,event,result):

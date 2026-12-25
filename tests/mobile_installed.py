@@ -40,7 +40,9 @@ def probe(exe, ca, port, user, password, start, observe, confidential):
                 launches.append(public)
             def invoke(words, data=b"", cwd=root):
                 record(prefix+words+suffix)
-                return subprocess.run(prefix+words+suffix,env=env,cwd=cwd,input=data,capture_output=True,timeout=30)
+                result=subprocess.run(prefix+words+suffix,env=env,cwd=cwd,input=data,capture_output=True,timeout=30)
+                confidential(result.stdout+result.stderr)
+                return result
             active=name not in ("help","pipeline")
             if active:
                 start(None,None)
@@ -94,10 +96,12 @@ def probe(exe, ca, port, user, password, start, observe, confidential):
                                 while not block.endswith(b": "):
                                     assert block and len(block)<256 and select.select([child.stderr],[],[],15)[0]
                                     block+=os.read(child.stderr.fileno(),256)
+                                confidential(block)
                                 assert block.lstrip(b"\n")==prompt and not termios.tcgetattr(slave)[3]&termios.ECHO
                                 err+=block
                                 os.write(master,value.encode()+b"\n")
                             out,rest=child.communicate(timeout=20)
+                            confidential(out+err+rest)
                             assert termios.tcgetattr(slave)[3]&termios.ECHO and rest==b"\n"
                             p=subprocess.CompletedProcess(child.args,child.returncode,out,err+rest)
                         finally:

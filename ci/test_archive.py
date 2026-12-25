@@ -32,9 +32,43 @@ def test(source, sha):
     required=acceptance.requirements(row["effects"])[acceptance.OPTIONS]
     passed,gaps=option_audit.compare(measured,paired_policies,paired_auth,required)
     assert {"version","help","temp-suffix","no-progress-bar","delete-list","prune-orphans","watch-with-interval"}<=passed
-    assert len(passed)+len(gaps)==35
+    assert len(passed)==35 and not gaps
+    import e750
+    strict=e750.differences(measured,paired_policies,row["effects"],paired_auth)
+    import test_e750
+    name="delete-after-download"
+    ref,denied=[r["cases"][name][1] for r in measured]
+    for change in (dict(status=True),dict(status=2),dict(err=gate.digest(b"Invalid arguments\n")),
+                   dict(out=gate.digest(b"unexpected")),dict(server=[["/libraries",None]]),
+                   dict(files=[["out/item","f"*64]]),dict(profile=True)):
+        test_e750.reject(option_audit.media,name,1,ref,dict(denied,**change))
+    test_e750.controls(source,measured,paired_policies,row["effects"],paired_auth,passed)
+    print("e750 measured differences",len(strict))
+    for side,report in enumerate(paired_policies):
+        rows=report["edges"]
+        for bad in (rows[:-1], [dict(rows[0],status=True),*rows[1:]], [dict(rows[0],requests=[]),*rows[1:]]):
+            try:
+                e750.edges(bad,side)
+            except ValueError:
+                continue
+            raise RuntimeError("accepted incomplete or altered conflict evidence")
     assert auto.qualify(source,direct,gate.decode,acceptance.EXTRA[acceptance.AUTOMATION])=={acceptance.AUTOMATION}
     runs=auto.check(source,direct,gate.decode)
+    smtp=runs[1]["cases"]["notification-retry"]
+    assert smtp[1]["id"]!=smtp[2]["id"] and smtp[1]["argv"]==smtp[2]["argv"]
+    for bad in (smtp[:2]+smtp[3:],smtp[:1]+smtp[1:3][::-1]+smtp[3:],
+                smtp[:2]+[smtp[2]]+smtp[2:],
+                [smtp[0],dict(smtp[1],mail=smtp[1]["mail"]+smtp[2]["mail"]),*smtp[3:]]):
+        test_e750.reject(auto.login,"notification-retry",bad,False)
+    for i in range(1,5):
+        for copies in (0,2):
+            bad=list(smtp)
+            bad[i]=dict(smtp[i],mail=smtp[i]["mail"]*copies)
+            test_e750.reject(auto.login,"notification-retry",bad,False)
+    for group in ("cases","fresh"):
+        observed=[r for rows in measured[1][group].values() for r in rows if r.get("port") is not None]
+        assert len(observed)==(3 if group=="cases" else 6)
+        assert all(r["body"]==r["out"] for r in observed)
     for role in ("cloud","fetch","download"):
         blob=(source/(role+".bin")).read_bytes()
         old=blob.replace(direct["archive"].encode(),b"0"*64)
@@ -113,10 +147,10 @@ def test(source, sha):
     assert len(pairs[1]["cases"]["partial"])==11
     for name in ("auto-delete","prune-orphans-adopt-existing"):
         hold,undo=pairs[1]["cases"][name][-2:]
-        reject_policy(undo,"after",hold["after"])
-        reject_policy(hold,"after",pairs[0]["cases"][name][-1]["after"])
+        reject_policy(undo,"after",hold["before"] if name=="auto-delete" else hold["after"])
+        reject_policy(hold,"after",hold["before"])
     partial,repeat,_,resume=pairs[1]["cases"]["partial"][-4:]
-    reject_policy(partial,"status",0)
+    reject_policy(partial,"status",1)
     reject_policy(partial,"completed",True)
     reject_policy(repeat,"writes",["asset","asset"])
     reject_policy(resume,"after",resume["after"][:-1])
@@ -191,10 +225,15 @@ def test(source, sha):
                         reject_change(rows,side,forged)
                 if report is reports[1]:
                     changes["out"]="a"*64
+                    changes["guards"]=[["foreign-host",405]]
+                    if "stdin" in item: changes["stdin"]=dict(item["stdin"],status=False)
                 for field,value in changes.items():
                     forged=dict(item,**{field:value})
                     forged["binding"]=option_fresh.binding(report,name,side,forged)
                     reject_change(rows,side,forged)
+    for item in reports[1]["preflight"].values():
+        for key,value in (("status",0),("mail",[["received"]]),("server",["validate"]),("files",[["other"]])):
+            reject_change(item,key,value)
     for group in reports[0]["info"]:
         for trial in group:
             for field,value in ((1,["--unknown"]),(2,False),(3,"f"*64),(4,"f"*64),(5,1),(6,1)):
@@ -205,6 +244,8 @@ def test(source, sha):
     for report in reports:
         for terminal in report["tty"]:
             reject_change(terminal,"progress",not terminal["progress"])
+            reject_change(terminal,"progress",int(terminal["progress"]))
+            reject_change(terminal,"clock",["invalid"])
             reject_change(terminal,"files",[])
             reject_change(terminal,"server",[])
         cases=report["cases"]
@@ -234,16 +275,77 @@ def test(source, sha):
             except ValueError:
                 continue
             raise RuntimeError("installed pair accepted substitution "+name+" "+key)
+    name=next(k for k,v in rows.items() if v["server"])
+    altered=[r[:] for r in rows[name]["server"]]
+    altered[0][-1]=float(altered[0][-1])
+    try:
+        mobile_evidence.validate(dict(paired,cases={**rows,name:dict(rows[name],server=altered)}),direct)
+    except ValueError:
+        pass
+    else:
+        raise RuntimeError("floating mobile status accepted")
     for key in ("revision","archive","program","run","attempt"):
         try:
             mobile_evidence.validate({**paired,key:"stale"},direct)
         except ValueError:
             continue
         raise RuntimeError("accepted stale pair")
-    for bad in (row, dict(direct,run="old"), dict(direct,attempt="0"), dict(direct,revision="old"),
+    # These numeric substitutions compare equal in Python.
+    for field,index,value in (("vectors",3,True),("vectors",3,False),("outcomes",1,True),("server",4,200)):
+        changed=[r[:] for r in direct[field]]
+        target=next(r for r in changed if r[index]==value)
+        target[index]=float(value) if field=="server" else int(value)
+        try:
+            delivery.direct(dict(direct,**{field:changed}),sha,package)
+        except ValueError:
+            continue
+        raise RuntimeError("untyped Direct trace accepted")
+    # int(True) compares equal to True. Exercise the validator directly
+    # rather than relying on Python container equality to detect this edit.
+    for field in (4,5,6):
+        for value in (False,True):
+            target=next(r for r in direct["cases"] if r[field] is value)
+            changed=[r[:] for r in direct["cases"]]
+            next(r for r in changed if r[0]==target[0])[field]=int(value)
+            try:
+                delivery.direct(dict(direct,cases=changed),sha,package)
+            except ValueError:
+                continue
+            raise RuntimeError("numeric Direct boolean accepted")
+    # Python equality treats True as 1, so bypass the equality guard here.
+    for key,index in (("writes",3),("modifyLog",1),("modifyLog",2),("modifyLog",3),
+                      ("safety",2),("vectors",2),("ranges",1),("streamed",1),("interrupted",1)):
+        for value in {r[index] for r in direct[key] if len(r)>index}:
+            changed=[r[:] for r in direct[key]]
+            target=next(r for r in changed if len(r)>index and r[index]==value)
+            target[index]=bool(value) if value in (0,1) else float(value)
+            try:
+                delivery.direct(dict(direct,**{key:changed}),sha,package)
+            except ValueError:
+                continue
+            raise RuntimeError("non-integer Direct counter accepted")
+    applied=next(r for r in direct["modifyLog"] if r[2]==1)
+    denied=next(r[0] for r in direct["cases"] if r[1]=="initial-trash-missing")
+    def substitute(ticket):
+        return [ticket if r is applied else r for r in direct["modifyLog"]]
+    for bad in (row, dict(direct,run="old"),
+                dict(direct,modifyLog=[]),
+                dict(direct,modifyLog=substitute([applied[0],0,0,0])),
+                dict(direct,modifyLog=substitute([applied[0],1,1,0])),
+                dict(direct,modifyLog=substitute([applied[0],1,0,1])),
+                dict(direct,modifyLog=direct["modifyLog"]+[[denied,1,0,0]]), dict(direct,attempt="0"), dict(direct,revision="old"),
                 dict(direct,program=row["program"]),dict(direct,archive="other"),
                 dict(direct,cases=[direct["cases"][0]]+direct["cases"][:-1]),
+                dict(direct,cases=[r[:-1] for r in direct["cases"]]),
+                dict(direct,cases=[[*r[:-1],False] if r[1]=="trash" else r for r in direct["cases"]]),
+                dict(direct,cases=[[*r[:-1],True] if r[1]=="ref-after-changed-apply" else r for r in direct["cases"]]),
+                dict(direct,cases=[[*r[:2],1,*r[3:]] if r[1]=="initial" else r for r in direct["cases"]]),
+                dict(direct,cases=[[*r[:-1],False] if r[1]=="closed-output" else r for r in direct["cases"]]),
                 dict(direct,server=direct["server"][1:]),dict(direct,files=direct["files"][::-1]),
+                dict(direct,initialTrash=direct["initialTrash"][1:]),
+                dict(direct,initialTrash=[[cid,["isExpunged"],shape] for cid,_,shape in direct["initialTrash"]]),
+                dict(direct,initialTrash=[[cid,keys,shape[::-1]] for cid,keys,shape in direct["initialTrash"]]),
+                dict(direct,cases=[[*r[:-1],True] if r[1]=="initial-trash-first" else r for r in direct["cases"]]),
                 dict(direct,cursors=direct["cursors"][1:]),dict(direct,chain=direct["chain"][::-1]),
                 dict(direct,outcomes=direct["outcomes"][1:]),
                 dict(direct,edited=direct["motion"]),

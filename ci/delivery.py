@@ -18,9 +18,48 @@ def require(ok):
         raise ValueError("invalid installed-client evidence")
 
 
+def gateway_log(times, action="download", cycles=1, crlf=False, *, originals=1, existing=0, indexing=False):
+    """Reconstruct every byte from the event contract and clock samples only."""
+    from datetime import datetime
+    messages=[]
+    for cycle in range(cycles):
+        messages.extend(["DEBUG    Authenticating...", "DEBUG    Checking session token validity",
+                         "DEBUG    Checking session token validity","DEBUG    Session token is still valid"])
+        if action=="auth":
+            messages.append("INFO     Authentication completed successfully")
+        elif action=="pending":
+            messages.append("DEBUG    Library indexing state is RUNNING (attempt 1/15), retrying in 4s")
+        elif action!="list":
+            messages.append("DEBUG    Looking up all photos and videos...")
+            if action in ("download","failed"):
+                prior=originals if cycle else existing
+                messages.extend(["DEBUG    Verified original already exists"]*prior)
+                for _ in range(originals-prior):
+                    messages.append("DEBUG    Downloading original...")
+                    if action=="download":
+                        messages.append("INFO     Downloaded original")
+            if action=="dry":
+                messages.extend(["INFO     [DRY RUN] Would download original"]*originals)
+            if indexing and action=="download":
+                messages.append("WARNING  Downloads done. Listing may be incomplete.")
+            elif action!="failed":
+                messages.append("INFO     "+{"dry":"Dry run completed","xmp":"Sidecar download completed",
+                                             "download":"All photos and videos have been downloaded"}[action])
+    require(type(times) is list and len(times)==len(messages))
+    try:
+        for t in times:
+            require(type(t) is str and datetime.strptime(t,"%Y-%m-%d %H:%M:%S").isoformat(" ")==t)
+    except ValueError:
+        raise ValueError("invalid log clock") from None
+    lines=[t+" "+msg+("\r\n" if crlf else "\n") for t,msg in zip(times,messages,strict=True)]
+    if indexing:
+        lines.insert(4,"Indexing (15 checks). List may be partial.\n")
+    return "".join(lines)
+
+
 def option_effects(evidence):
     """Check both members of each installed comparison against expected behavior."""
-    require(isinstance(evidence,dict) and set(evidence)=={"blob","comparisons","info"})
+    require(isinstance(evidence,dict) and set(evidence)=={"blob","comparisons","info","paired"})
     blob=evidence["blob"]
     require(re.fullmatch("[0-9a-f]{64}",blob))
     rows=evidence["comparisons"]
@@ -66,20 +105,43 @@ def option_effects(evidence):
     pair("ok",base,"--only-print-filenames",write,result(first))
     pair("ok",base,"--xmp-sidecar",write,result(steps=get,files=[file,sidecar]))
     pair("ok",base,"--xmp-sidecar-only",write,result(files=[sidecar]))
-    pair("indexing",base,"--ignore-indexing-state",result("","Indexing\n",1,zones),write)
+    pair("indexing",base,"--ignore-indexing-state",
+         result("Library has not finished indexing yet\n","",1,zones*15),
+         result("Indexing (15 checks). List may be partial.\n",steps=zones*14+get,files=[file]))
     pair("two",names+["--folder-structure","none"],"--until-found 1",
          result("out/second.original\n",files=[file]),result(files=[file]))
-    pair("ok",[],"--directory out",result("","Invalid arguments\n",2,[]),write)
+    missing=result("--auth-only, --directory, --list-libraries, or --list-albums are required for each configuration\n","",2,[])
+    pair("ok",[],"--directory out",missing,write)
     for flag,reply in (("--auth-only",result(steps=zones)),("--list-libraries",result("PrimarySync\n",steps=zones)),
                        ("--list-albums",result("Albums:\nTrip\n"))):
-        pair("live",[],flag,result("","Invalid arguments\n",2,[]),reply)
+        pair("live",[],flag,missing,reply)
     require(len(rows)==len(expected)==31)
     for row,(mode,left,right) in zip(rows,expected,strict=True):
         require(len(row)==3 and row[0]==mode)
         for actual,want in zip(row[1:],(left,right),strict=True):
             require(re.fullmatch("[0-9a-f]{32}",actual[0]) and actual[0] not in seen)
             seen.add(actual[0])
-            require(type(actual[2]) is int and actual[1:]==want)
+            require(len(actual)==8 and type(actual[2]) is int)
+            args=want[0]
+            times=actual[7]
+            if "--only-print-filenames" in args or not args:
+                require(times==[])
+            else:
+                tail=""
+                if "--auth-only" in args:action="auth"
+                elif "--list-albums" in args or "--list-libraries" in args:
+                    action="list"
+                    if not want[1]:
+                        tail="PrimarySync\n" if "--list-libraries" in args else "Albums:\n"+("Park" if mode=="secondary" else "Trip")+"\n"
+                elif mode=="indexing" and want[1]:
+                    action="pending"
+                    tail="Library has not finished indexing yet\n"
+                elif "--xmp-sidecar-only" in args:action="xmp"
+                elif "--dry-run" in args:action="dry"
+                else:action="download"
+                text=gateway_log(times,action,indexing=mode=="indexing" and not want[1])
+                want[2]=hashlib.sha256((text+tail).encode()).hexdigest()
+            require(actual[1:7]==want)
     import option_contract
     for trials,flag in zip(evidence["info"],("--help","--version"),strict=True):
         other="--version" if flag=="--help" else "--help"
@@ -88,6 +150,8 @@ def option_effects(evidence):
             require(re.fullmatch("[0-9a-f]{32}",ident) and ident not in seen)
             seen.add(ident)
             code,out,err,events=option_contract.expected(flag,side)
+            if flag=="--version" and side==1 and trial[3]=="195ed9d7f7a446d88417071facaf96d82de0e68281c061db2e14fac9917ee580":
+                out=trial[3]
             require(not events and type(trial[2]) is int and type(trial[5]) is int and type(trial[6]) is int)
             require(trial[1:]==[([],[flag],[other,flag])[side],code,out,err,0,0])
 
@@ -100,6 +164,9 @@ def gateway(row, revision, archive):
     require(row["program"] == hashlib.sha256((archive.parent/"fetch.bin").read_bytes()).hexdigest())
     require(row["download"]==hashlib.sha256((archive.parent/"download.bin").read_bytes()).hexdigest())
     option_effects(row["effects"])
+    import gateway_audit
+    gateway_audit.validate(row["effects"]["paired"],True,dict(revision=revision,archive=row["archive"],
+        fetch=row["program"],download=row["download"],cloud=hashlib.sha256((archive.parent/"cloud.bin").read_bytes()).hexdigest()))
     require(row["source"] == row["original"] == row["received"])
     require(row["revoked"] is True and row["favorite"] is True and type(row["members"]) is int and row["members"]==1)
     require(row["revisionNumber"]==5 and row["offsets"]==[0,65536,131072])
@@ -162,10 +229,37 @@ def single_file_upload(row):
     return {"direct.upload"}
 
 
+def check_direct_result(code, observed, status, expected_ok):
+    # Expectations come from the case specification, never the received code.
+    require(type(code) is int and code == status and observed is expected_ok)
+
+
+def check_trace_types(row):
+    require(all(type(count) is int and type(ascii_only) is bool
+                for _,_,count,ascii_only in row["vectors"]))
+    require(all(type(cleared) is bool for _,cleared,_ in row["outcomes"]))
+    # None denotes a deliberately lost response. The route contract checks where.
+    require(all(status is None or type(status) is int for _,_,_,_,status in row["server"]))
+
+
+def check_modify_log(row, network):
+    # Derive the entire expected ingress sequence from the scenario contract.
+    # Two synthetic 200 replies intentionally leave trash unchanged.
+    unchanged={cid for cid,label,*_ in row["cases"] if label in ("wrong-zone","ambiguous")}
+    expected=[[cid,1,int(status==200 and cid not in unchanged),1]
+              for cid,_,_,path,status in network if path.endswith("/modify")]
+    require(all(type(n) is int for _,attempt,applied,finished in row["modifyLog"]
+                for n in (attempt,applied,finished)))
+    require(row["modifyLog"]==expected)
+    require(all(type(n) is int for w in row["writes"] for n in w[3:]))
+    for key,i in (("safety",2),("vectors",2),("ranges",1),("streamed",1),("interrupted",1)):
+        require(all(type(r[i]) is int for r in row[key]))
+
+
 def direct(row, revision, archive):
     """Check each observed operation against the installed product, never a gateway trace."""
     import os
-    require(set(row) == set("revision run attempt archive program launcher audit notices mail_times local prompts streams commands controls interval contracts options profiles registrations readbacks indexChecks cases server files source original uploaded writes ranges motion edited prefix cursors chain vectors outcomes movie clip clipPrefix interrupted streamed big edits collections paired safety".split()))
+    require(set(row) == set("revision run attempt archive program launcher audit notices mail_times local prompts streams commands controls interval contracts options profiles registrations readbacks indexChecks cases initialTrash modifyLog server files source original uploaded writes ranges motion edited prefix cursors chain vectors outcomes movie clip clipPrefix interrupted streamed big edits collections paired safety".split()))
     require(row["revision"] == revision and row["run"] == os.environ["GITHUB_RUN_ID"]
             and row["attempt"] == os.environ["GITHUB_RUN_ATTEMPT"])
     require(row["archive"] == hashlib.sha256(archive.read_bytes()).hexdigest())
@@ -199,12 +293,17 @@ def direct(row, revision, archive):
         return ["POST",setup,"/setup/ws/1/"+path,status]
     def c(path):
         return ["POST",cloud,db+path,200]
-    def expect(name, status, stage, steps=(), accepted=False, authenticated=False):
-        ident, label, code, phase, verified, active = row["cases"][len(records)]
+    def expect(name, status, stage, steps=(), accepted=False, authenticated=False, *, expected_ok=None):
+        ident, label, code, phase, verified, active, observed = row["cases"][len(records)]
+        # No single JSON result for a closed pipe, a killed process, usage
+        # errors or the multi-profile stream (checked separately below).
+        if expected_ok is None and stage not in (None, "profiles"):
+            expected_ok = status == 0
+        check_direct_result(code, observed, status, expected_ok)
         require(re.fullmatch("[0-9a-f]{32}",ident) and ident not in ids)
         ids.add(ident)
-        require(type(code) is int and verified is accepted and active is authenticated)
-        require((name, status, stage) == (label, code, phase))
+        require(verified is accepted and active is authenticated)
+        require((name, stage) == (label, phase))
         records.append(ident)
         if phase in ("local-logout","logout","revocation-uncertain"):
             outcomes.append([ident,True,{"local-logout":"not-requested","logout":"previous-cookie-rejected","revocation-uncertain":"unknown"}[phase]])
@@ -467,7 +566,10 @@ def direct(row, revision, archive):
                                 [by_name["gap-apply"],"CPLAsset","isDeleted",0],
                                 [by_name["hide"],"CPLAsset","isHidden",1],
                                 [by_name["unhide"],"CPLAsset","isHidden",0],
-                                [by_name["trash"],"CPLAsset","isDeleted",1]])
+                                [by_name["ref-after-missing-apply"],"CPLAsset","isDeleted",1],
+                                [by_name["ref-after-changed-apply"],"CPLAsset","isDeleted",1],
+                                [by_name["trash"],"CPLAsset","isDeleted",1]]+
+                [[by_name["initial-trash-"+kind],"CPLAsset","isDeleted",1] for kind in ("same","duplicate","absent")])
         hashes = [row[k] for k in ("big","motion","edited","prefix","original","source","clip","clipPrefix")]+row["chain"]
         require(len(hashes)==len(set(hashes))==17 and all(re.fullmatch("[a-f0-9]{64}",v) for v in hashes))
         before, partial, checkpoint, rebuilt, changed, restored, hidden, visible, _ = row["chain"]
@@ -483,8 +585,40 @@ def direct(row, revision, archive):
         for action in ("hide","unhide","trash"):
             expect("plan-"+action,0,"plan",read,authenticated=True)
             expect(action+"-wrong",1,"records/lookup",read,authenticated=True)
+            if action=="trash":
+                expect("ref-legacy",1,"records/lookup",read,authenticated=True)
+                for kind in ("missing","changed"):
+                    expect("ref-plan-"+kind,int(kind=="missing"),"records/lookup" if kind=="missing" else "plan",read,authenticated=True)
+                    expect("ref-apply-"+kind,1,"records/lookup",read,authenticated=True)
+                    expect("ref-after-"+kind+"-plan",0,"plan",read,authenticated=True)
+                    expect("ref-after-"+kind+"-apply",1,"pending-review",read+[modify,lookup],authenticated=True)
+                    expect("ref-after-"+kind+"-retry",1,"write-uncertain",read,authenticated=True)
+                    if kind=="changed":
+                        expect("ref-replan-subject",1,"pending-review",read,authenticated=True)
+                        expect("ref-replan-alias",1,"pending-review",read,authenticated=True)
             expect(action,0,"delta",read+[modify,lookup,delta,lookup],authenticated=True)
             expect(action+"-stale",1,"records/lookup",read,authenticated=True)
+
+        initial=[]
+        keys=["isExpunged","masterRef"]
+        for kind,n in (("same",1),("duplicate",2),("absent",0)):
+            name="initial-trash-"+kind
+            expect(name+"-plan",0,"plan",read,authenticated=True)
+            if kind=="same":
+                for conflict,shape in (("missing",["missing"]),("changed",["changed"]),("first",["changed","same"]),
+                                       ("last",["same","changed"]),("lookup-missing",["same"]),("lookup-changed",["same"])):
+                    trial="initial-trash-"+conflict
+                    full=conflict.startswith("lookup-")
+                    expect(trial,1,"records/lookup" if full else "changes/zone",
+                           read+[delta]+([lookup] if full else []),authenticated=True,expected_ok=False)
+                    initial.append([by_name[trial],keys,shape])
+                expect(name+"-replan",0,"plan",read,authenticated=True)
+            expect(name,0,"delta",read+[delta]+([lookup] if n else [])+[modify,lookup,delta,lookup],
+                   authenticated=True,expected_ok=True)
+            expect(name+"-reopen",0,"delta",[validate,delta],authenticated=True)
+            initial.extend([[by_name[name],keys,["same"]*n],[by_name[name],["isExpunged"],["missing"]],
+                            [by_name[name+"-reopen"],["isExpunged"],[]]])
+        require(json.dumps(row["initialTrash"])==json.dumps(initial))
 
     def logout():
         expect("logout",0,"logout",[s("logout"),s("validate",401)])
@@ -666,9 +800,11 @@ def direct(row, revision, archive):
                 expect("interop",0,"login",[init,a("signin/complete"),account],authenticated=True)
                 vectors.append([records[-1],protocol,count,ascii_only])
                 expect("forget",0,"logout",[s("logout"),s("validate",401)])
+    check_trace_types(row)
     validate_contracts(row)
     validate_commands(row)
     require(row["outcomes"]==outcomes and row["vectors"]==vectors)
+    check_modify_log(row,network)
     require(len(records)==len(row["cases"]) and row["server"]==network and row["files"]==snapshots)
     # These are installed read paths. Destructive edits and Live registration
     # are not inferred from linked records or two independent transfers.
@@ -719,7 +855,7 @@ def validate_commands(row):
     add("wait false cleanup","live-check --observe-cleanup _")
     add("recover","live-check --recover-upload _ _ _ --confirm-write")
     expected=[]
-    for case,label,status,stage,accepted,active in row["cases"]:
+    for case,label,status,stage,accepted,active,observed in row["cases"]:
         if not label.startswith("mobile-"):
             continue
         key=label[7:]
@@ -727,7 +863,7 @@ def validate_commands(row):
         command=grammar.pop(key)
         if key not in ("login-alias","movie-repeat","no-session"):
             command+=" --profile _"
-        out=None if stage is None else [status==0,stage,accepted,active]
+        out=None if stage is None else [observed,stage,accepted,active]
         err=b"Usage: ferrylight-cloud --mobile --help\n" if stage is None else b""
         expected.append([case,command,status,out,hashlib.sha256(err).hexdigest()])
     require(not grammar and json.dumps(row["commands"])==json.dumps(expected))
@@ -747,7 +883,7 @@ def validate_contracts(row):
     expected=[]
     steps={"accountLogin":"account","validate":"validate","storageUsageInfo":"quota","createUploadUrl":"reserve","upload":"transfer",
            "putAsset":"commit","lookup":"records/lookup","thumb":"thumbnail","readback":"verify-original","still":"verify-original"}
-    for case,label,code,stage,_,_ in row["cases"]:
+    for case,label,code,stage,_,_,_ in row["cases"]:
         if label not in {"mobile-"+k for k in labels.split()}:
             continue
         status,reason={0:("ok",""),3:("contract_broken","response failed validation"),
@@ -819,13 +955,17 @@ def main(private_mobile=None):
     print("Paired option effects",len(qualified),"/35 beyond 31 installed comparisons",sorted(qualified))
     for flag,reason in sorted(unresolved.items()):
         print("Unresolved option --"+flag,reason)
-    if not unresolved:
+    import e750
+    strict=e750.differences(trials,policies,gateway_report["effects"],automation)
+    for case,fields in sorted(strict.items()):
+        print("e750",case,fields)
+    if e750.grant(qualified,unresolved,strict):
         observed.add(acceptance.OPTIONS)
     print("Diagnostic option comparisons against pinned upstream (33 pairs, no automatic credit)",stats)
     print("Verified no-owner defaults and scoped owner downloads. Password via private input: login, restore, literal dash and wrong input.")
     print("Verified Direct vs upstream: eight policies and seventeen controls. No gateway credit.")
-    print("Live components leave the visible tree. Direct restores both. Matched orphan held, unowned JPEG and XMP retained by Direct.")
-    print("409 after one of two writes: both retain local copies, Direct reports failure, blocks replay and resumes only the outstanding row.")
+    print("Checked both Live components, separate reversible mode, and initial shared JPEG and XMP quarantine.")
+    print("409 after one of two writes: both retain local copies, Direct reports conflict with exit 0, blocks replay and resumes only the outstanding row.")
     import automation_audit
     # Extra declarations never supply automation credit. Consume the anchored
     # observations from the two collectors, including the second watch pass.

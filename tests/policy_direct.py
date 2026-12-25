@@ -41,8 +41,10 @@ class Library:
         self.zone=dict(zoneName="PrimarySync",zoneType="REGULAR_CUSTOM_ZONE")
         if self.shared:
             self.zone.update(zoneName="SharedSync-one",ownerRecordName=owner)
+        self.media=MEDIA
         self.ids={k:(secrets.token_hex(16),secrets.token_hex(16)) for k in MEDIA}
         self.trash=set()
+        self.attempts=[]
         self.writes=[]
         self.tags={k:secrets.token_hex(16) for k in MEDIA}
 
@@ -62,7 +64,7 @@ class Library:
             photos.append(photo)
             records[asset]=photo
             original=entry(master,"CPLMaster",isExpunged=0,isDeleted=0,filenameEnc=k+".JPG",
-                           resOriginalRes=dict(size=len(MEDIA[k]),downloadURL=f"https://{cdn}/{k}?sig={flow}"))
+                           resOriginalRes=dict(size=len(self.media[k]),downloadURL=f"https://{cdn}/{k}?sig={flow}"))
             original["fields"]["filenameEnc"]["type"]="STRING"
             if self.live and k=="asset":
                 original["fields"]["resOriginalVidComplRes"]=dict(value=dict(size=len(MOVIE),downloadURL=f"https://{cdn}/motion?sig={flow}"))
@@ -76,7 +78,7 @@ class Library:
                 assert z["syncToken"]=="page"
                 if mode=="policy-pair-cut":
                     return peer.send(503)
-            rows=[photos[int(second)]]
+            rows=photos[1:] if second else photos[:1]
             if self.absent and not second:
                 if mode=="policy-pair-hidden":
                     photos[0]["fields"]["isHidden"]["value"]=1
@@ -97,8 +99,13 @@ class Library:
         key,=[k for k,(a,_) in self.ids.items() if a==record["recordName"]]
         assert op["operationType"]=="update" and record["fields"]=={"isDeleted":{"value":1}}
         assert key not in self.trash and record["recordChangeTag"]==self.tags[key]
-        if mode=="policy-pair-partial" and key=="second":
-            return peer.send(409)
+        self.attempts.append(key)
+        if mode=="policy-pair-denied":
+            return peer.send(403)
+        if mode=="policy-pair-lost-active":
+            return peer.send(200,dict(records=[]))
+        if mode=="policy-pair-partial" and key==getattr(self,"conflict_id","second"):
+            return peer.send(409,getattr(self,"conflict_body",dict(serverErrorCode="TRY_AGAIN_LATER",reason="retry")))
         self.tags[key]=secrets.token_hex(16)
         self.trash.add(key)
         self.writes.append(key)
@@ -129,6 +136,8 @@ def collect_cases(exe,ca,port,profile,root,start,trace,confidential,server,owner
         flag=EXTRA.get(name,name)
         with mirror() as work:
             folder=Path(work)
+            outside=folder.parent/"extra.JPG"
+            outside.write_bytes(MEDIA["second"])
             (folder/"keep.txt").write_bytes(b"untouched")
             server.pair=lib=Library(name,owner)
             if name in AGE:
@@ -138,7 +147,9 @@ def collect_cases(exe,ca,port,profile,root,start,trace,confidential,server,owner
             adopt=name.endswith("adopt-existing")
             listing_case=flag.startswith("delete-list")
             if adopt or name=="adoption-off":
-                for k,raw in EXISTING.items(): (folder/k).write_bytes(raw)
+                for k,raw in EXISTING.items():
+                    (folder/k).write_bytes(raw)
+                    (folder/k).chmod(0o600)
             if adopt or listing_case or name=="adoption-off":
                 for k,raw in MEDIA.items():
                     (folder/(k+".JPG")).write_bytes(raw)
@@ -184,8 +195,8 @@ def collect_cases(exe,ca,port,profile,root,start,trace,confidential,server,owner
                     completed=reply["completed"]
                     assert type(completed) is int and completed==len(lib.writes)-prior
                     assert type(reply["total"]) is int and reply["total"]==len(keys)
-                    expected=dict(ok=status==0,stage=stage,completed=completed,total=len(keys))
-                    if stage=="inspect":
+                    expected=dict(ok=status==0 and stage!="conflict",stage=stage,completed=completed,total=len(keys))
+                    if stage in ("inspect","conflict"):
                         expected["unconfirmed"]=len(keys)-expected["completed"]
                     if stage=="planned":
                         expected["confirmation"]=reply["confirmation"]
@@ -203,7 +214,8 @@ def collect_cases(exe,ca,port,profile,root,start,trace,confidential,server,owner
                     claimed=dict(plans[tuple(keys)],confirmation=approval)
                     used=digest(encode(claimed))
                 assert not p.stderr and p.returncode==status,(name,label,stage,p.returncode,trace())
-                assert (reply.get("ok") is (status==0)) if status!=2 else not reply
+                assert (reply.get("ok") is (status==0 and stage!="conflict")) if status!=2 else not reply
+                assert outside.read_bytes()==MEDIA["second"]
                 after=manifest(folder)
                 steps.append(dict(id=case,source=source(name,lib.dates),step=label,items=list(keys),options=list(options),status=p.returncode,
                                   stage=stage,completed=reply.get("completed"),out=digest(p.stdout),err=digest(p.stderr),
@@ -239,6 +251,11 @@ def collect_cases(exe,ca,port,profile,root,start,trace,confidential,server,owner
                 if adopt or listing_case:
                     opts=["--prune-orphans","--prune-orphans-adopt-existing"]
                     proof=policy("inspect-"+k,[k],opts)
+                    if adopt and k=="asset":
+                        sidecar=folder/"extra.JPG.xmp"
+                        sidecar.write_bytes(b"changed")
+                        policy("change-sidecar",[k],opts,proof,1)
+                        sidecar.write_bytes(EXISTING[sidecar.name])
                     policy("own-"+k,[k],opts,proof)
                 elif name in CLEAN:
                     run("baseline-"+k,[exe,*endpoint,profile,"baseline",*zone,asset,master,k+".JPG"],keys=[k])
@@ -261,9 +278,10 @@ def collect_cases(exe,ca,port,profile,root,start,trace,confidential,server,owner
                     lib.tags["asset"]=secrets.token_hex(16)
                     policy("stale",["asset"],opts,old,1)
                 policy("cut",["asset"],opts,status=1,mode="policy-pair-cut")
-                proof=policy("preview",["asset"],opts)
-                policy("hold",["asset"],opts,proof)
-                policy("undo",["asset"],opts+["--restore"],proof)
+                if not lib.live:
+                    proof=policy("preview",["asset"],opts)
+                    policy("hold",["asset"],opts,proof)
+                    policy("undo",["asset"],opts+["--restore"],proof)
                 if adopt or lib.live:
                     # Additional reversible Direct opt-in. Never include these runs
                     # in the unsolicited-adoption comparison with upstream.
@@ -272,6 +290,7 @@ def collect_cases(exe,ca,port,profile,root,start,trace,confidential,server,owner
                     chosen={"asset.JPG":MEDIA["asset"]}
                     if adopt:
                         for k in EXISTING:
+                            (folder/k).write_bytes(EXISTING[k])
                             (folder/k).chmod(0o600)
                             cmd+=["--mirror-file",k]
                         chosen.update(EXISTING)
@@ -326,8 +345,8 @@ def collect_cases(exe,ca,port,profile,root,start,trace,confidential,server,owner
                     original=tree()
                     assert attempt(apply)["stage"]=="quarantined"
                     held=tree()
-                    assert {k:v for k,v in held.items() if not k.startswith(".hold-")}=={k:v for k,v in original.items() if k not in chosen}
-                    assert sorted(v for k,v in held.items() if k.startswith(".hold-"))==sorted(chosen.values())
+                    assert {k:v for k,v in held.items() if not k.startswith(".hold-")}=={k:v for k,v in original.items() if k not in chosen and not k.startswith(".hold-")}
+                    assert sorted(v for k,v in held.items() if k.startswith(".hold-") and k not in original)==sorted(chosen.values())
                     assert attempt(apply)["stage"]=="quarantined" and tree()==held
                     restore=apply+["--restore"]
                     assert attempt(restore)["stage"]=="restored-local"
@@ -341,6 +360,14 @@ def collect_cases(exe,ca,port,profile,root,start,trace,confidential,server,owner
                     assert attempt(restore)["stage"]=="restored-local"
                     assert tree()=={**original,"saved.txt":b"new"}
                     attempt(restore,1)
+                    if lib.live:
+                        (folder/"saved.txt").rename(Path(root)/secrets.token_hex(14))
+                        reversible=opts+["--show-quarantine"]
+                        safe=policy("reversible",["asset"],reversible)
+                        policy("cross-mode",["asset"],opts,safe,1)
+                        proof=policy("preview",["asset"],opts)
+                        policy("hold",["asset"],opts,proof)
+                        policy("repeat",["asset"],opts,proof,1)
             else:
                 opts=flags(name)
                 if name in AGE:
@@ -368,7 +395,7 @@ def collect_cases(exe,ca,port,profile,root,start,trace,confidential,server,owner
                     policy("alias",MEDIA,opts,proof,1,"policy-pair-alias")
                     policy("cut",MEDIA,opts,proof,1,"policy-pair-cut")
                     policy("wrong-proof",MEDIA,opts,"0"*64,1)
-                    policy("partial",MEDIA,opts,proof,1,"policy-pair-partial")
+                    policy("partial",MEDIA,opts,proof,0,"policy-pair-partial")
                     assert lib.writes==["asset"]
                     policy("repeat",MEDIA,opts,proof,1)
                     listing_file.write_text(listing(name).splitlines(keepends=True)[1])

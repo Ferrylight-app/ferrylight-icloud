@@ -79,7 +79,7 @@ def run(binary,ca,port,profile,root,start,trace,confidential,asset,master,still,
         call("trash",batch,0,listed)
         call("repeat",batch,1,listed)
         assert kept==dict(trash=True,writes=1)
-        for label,flags in (("auto",["--auto-delete"]),("prune",prune)):
+        for label,flags in (("auto",["--auto-delete","--show-quarantine"]),("prune",prune)):
             token=call(label+"-plan",flags,0)
             call(label+"-cut",flags,1,token,"safe-shift")
             call(label+"-hold",flags,0,token)

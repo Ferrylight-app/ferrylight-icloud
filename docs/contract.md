@@ -459,3 +459,32 @@ checks and synthetic media probes. The Java probe still connects only to
 127.0.0.1 with the disposable loopback certificate and redirects disabled.
 The endpoint, Android test resources and service are unchanged. This check
 provides no disposition for a Rust finding or a subsequent source change.
+
+### Direct retention after an interrupted response (Linux fixture)
+
+For an unresolved age or list change, keep the original private directory, profile
+and receipts. In that directory the local simulator supports this inspection command.
+
+```sh
+ferrylight-cloud direct --local-ca "$CA" --port "$PORT" "$PROFILE" reconcile-retention PrimarySync "$ASSET" "$MASTER" "$FILE"
+```
+
+It sends no modify. Two complete views must agree on a changed asset version
+in trash. The original host-bound receipt, local files and remote originals must
+still match. A successful result confirms the current state without attributing
+the change. Active, absent, ambiguous or incomplete records stay blocked.
+Review untouched items separately with a new list, dry run and confirmation.
+Never reset the profile to clear uncertainty.
+
+Private PrimarySync intents, including existing five-field receipts, block the
+same asset or master across service moves in the authenticated owner's profile.
+Other profiles have independent credentials and journals. Do not retry an
+unresolved change through another profile. No cross-profile exclusion is promised.
+
+On Linux a live Direct trash operation also holds abstract Unix socket bindings
+for its authenticated owner, zone and asset, and for the master when supplied
+by a retention operation. Acquisition fails closed before dispatch on contention.
+The guard carries no credentials or permissions. It lasts only for the operation
+in this network namespace. A later fresh confirmation in a different profile
+still has its own independent journal. The guard cannot fence a delayed server
+request after a client crash or coordinate other machines.

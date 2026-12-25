@@ -1,5 +1,6 @@
 //! Read a normalized HTTP gateway using a session provisioned by a trusted host.
 pub mod account;
+pub mod backup;
 pub mod cloud;
 #[cfg(unix)]
 pub mod direct;
@@ -303,10 +304,26 @@ impl<S: Store> Client<S> {
     }
 
     pub fn libraries(&mut self) -> Result<BTreeMap<String, bool>, Error> {
+        self.index_states()?
+            .into_iter()
+            .map(|(zone, state)| Ok((zone, state.ok_or(Error::Invalid)?)))
+            .collect()
+    }
+
+    /// The provider can explicitly return null while determining readiness.
+    /// Missing fields, unknown types and malformed scopes remain hard errors.
+    pub fn index_states(&mut self) -> Result<BTreeMap<String, Option<bool>>, Error> {
         let v = self.json("/libraries")?;
         library::libraries(&v)?
             .into_iter()
-            .map(|(zone, lib)| Ok((zone.into(), lib["indexed"].as_bool().ok_or(Error::Invalid)?)))
+            .map(|(zone, lib)| {
+                let state = match lib.get("indexed") {
+                    Some(Value::Bool(value)) => Some(*value),
+                    Some(Value::Null) => None,
+                    _ => return Err(Error::Invalid),
+                };
+                Ok((zone.into(), state))
+            })
             .collect()
     }
 

@@ -188,19 +188,56 @@ fn exif(date: LocalTime) -> Vec<u8> {
     out
 }
 
+// The downloader uses a second-resolution UTC clock. Keep the high-precision
+// metadata companion API separate from the JPEG interchange representation.
+fn jpeg_time(ms: i64) -> Result<Vec<u8>, Error> {
+    if !(-62135596800000..=253402300799999).contains(&ms) {
+        return Err(Error::Invalid);
+    }
+    let date = local_time(&json!({"localMillis":ms,"offsetSeconds":0}))?.ok_or(Error::Invalid)?;
+    let stamp = format!("{} {}\0", date.calendar.replace('-', ":"), date.clock);
+    if stamp.len() != 20 {
+        return Err(Error::Invalid);
+    }
+    let mut bytes = b"Exif\0\0MM\x00*\x00\x00\x00\x08".to_vec();
+    let entry = |v: &mut Vec<u8>, tag: u16, kind: u16, count: u32, at: u32| {
+        v.extend_from_slice(&tag.to_be_bytes());
+        v.extend_from_slice(&kind.to_be_bytes());
+        v.extend_from_slice(&count.to_be_bytes());
+        v.extend_from_slice(&at.to_be_bytes());
+    };
+    // Two IFD0 entries and the next-IFD pointer occupy 30 bytes after TIFF.
+    let first = 8 + 30;
+    let sub = first + 20;
+    let second = sub + 2 + 2 * 12;
+    bytes.extend_from_slice(&2u16.to_be_bytes());
+    entry(&mut bytes, 306, 2, 20, first);
+    entry(&mut bytes, 0x8769, 4, 1, sub);
+    bytes.extend_from_slice(&0u32.to_be_bytes());
+    bytes.extend_from_slice(stamp.as_bytes());
+    bytes.extend_from_slice(&2u16.to_be_bytes());
+    entry(&mut bytes, 0x9003, 2, 20, second);
+    entry(&mut bytes, 0x9004, 2, 20, second + 20);
+    bytes.extend_from_slice(stamp.as_bytes());
+    bytes.extend_from_slice(stamp.as_bytes());
+    Ok(bytes)
+}
+
 pub(crate) fn sidecar(fields: &Value, format: &str) -> Result<Vec<u8>, Error> {
     use base64::{engine::general_purpose::STANDARD, Engine};
     let data = extract(fields)?;
     let local = local_time(&data)?;
     match format {
         "exif" => return Ok(exif(local.ok_or(Error::Missing)?)),
-        "xmp" => (),
+        "jpeg-time" => return jpeg_time(data["utcMillis"].as_i64().ok_or(Error::Missing)?),
+        "xmp" | "xmp-download" => (),
         _ => return Err(Error::Invalid),
     }
     let mut text = String::from(
         r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmlns:exif="http://ns.adobe.com/exif/1.0/" xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/">"#,
     );
-    let mut emit = |tag: &str, v: &str| text.push_str(&format!("<{tag}>{v}</{tag}>"));
+    let mut elements = Vec::new();
+    let mut emit = |tag: &'static str, v: &str| elements.push((tag, format!("<{tag}>{v}</{tag}>")));
     for (src, tag) in [
         ("captionEnc", "dc:title"),
         ("extendedDescEnc", "dc:description"),
@@ -238,7 +275,44 @@ pub(crate) fn sidecar(fields: &Value, format: &str) -> Result<Vec<u8>, Error> {
         emit("xmp:CreateDate", &stamp);
         emit("photoshop:DateCreated", &stamp);
     }
-    text.push_str("</rdf:Description></rdf:RDF></x:xmpmeta>");
+    if format == "xmp-download" {
+        // xmptk identifies the actual writer. Another writer's identifier
+        // could cause that program to overwrite our companion on a later run.
+        text = format!(
+            r#"<?xml version='1.0' encoding='utf-8'?>
+<x:xml_doc xmlns:x="adobe:ns:meta/" x:xmptk="{} {}"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">"#,
+            env!("CARGO_PKG_NAME"),
+            env!("CARGO_PKG_VERSION")
+        );
+        for (prefix, uri) in [
+            ("dc", "http://purl.org/dc/elements/1.1/"),
+            ("exif", "http://ns.adobe.com/exif/1.0/"),
+            ("photoshop", "http://ns.adobe.com/photoshop/1.0/"),
+            ("xmp", "http://ns.adobe.com/xap/1.0/"),
+        ] {
+            let mut tags = elements
+                .iter()
+                .filter(|(k, _)| k.split_once(':').map(|x| x.0) == Some(prefix))
+                .collect::<Vec<_>>();
+            if tags.is_empty() {
+                continue;
+            }
+            tags.sort_by_key(|(k, _)| *k == "xmp:Rating");
+            text.push_str(&format!(
+                r#"<rdf:Description rdf:about="" xmlns:{prefix}="{uri}">"#
+            ));
+            for (_, v) in tags {
+                text.push_str(v);
+            }
+            text.push_str("</rdf:Description>");
+        }
+        text.push_str("</rdf:RDF></x:xml_doc>");
+    } else {
+        for (_, v) in elements {
+            text.push_str(&v);
+        }
+        text.push_str("</rdf:Description></rdf:RDF></x:xmpmeta>");
+    }
     Ok(text.into_bytes())
 }
 

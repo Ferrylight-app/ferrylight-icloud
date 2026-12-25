@@ -66,9 +66,9 @@ def policy():
     p.add_argument("--port",type=int)
     p.add_argument("-u","--username",required=True)
     p.add_argument("-d","--directory",required=True,type=Path)
-    p.add_argument("--asset-id",required=True,action="append")
-    p.add_argument("--master-id",required=True,action="append")
-    p.add_argument("--downloaded-name",required=True,action="append")
+    p.add_argument("--asset-id",default=[],action="append")
+    p.add_argument("--master-id",default=[],action="append")
+    p.add_argument("--downloaded-name",default=[],action="append")
     p.add_argument("--delete-list-max",type=int)
     p.add_argument("--delete-list-allow-undated",action="store_true")
     p.add_argument("--prune-orphans-adopt-existing",action="store_true")
@@ -83,16 +83,25 @@ def policy():
     actions.add_argument("--keep-icloud-recent-days",type=int)
     actions.add_argument("--auto-delete",action="store_true")
     actions.add_argument("--prune-orphans",action="store_true")
-    mode=p.add_mutually_exclusive_group(required=True)
+    p.add_argument("--folder-structure",choices=["none"])
+    mode=p.add_mutually_exclusive_group()
     mode.add_argument("--dry-run",action="store_true")
     mode.add_argument("--confirm-write")
     a=p.parse_args()
     cleanup=a.auto_delete or a.prune_orphans
     columns=(a.asset_id,a.master_id,a.downloaded_name)
     count=len(a.asset_id)
+    review=a.confirm_write=="-"
+    if review and (not a.delete_after_download or count or a.folder_structure!="none"
+                   or not sys.stdin.isatty() or not sys.stderr.isatty()):
+        return 2
+    implicit=not a.dry_run and a.confirm_write is None
+    if implicit:
+        if count or a.restore: return 2
+        a.dry_run=True
     shared=a.library!="PrimarySync"
     if (a.as_of is not None and (a.keep_icloud_recent_days is None or not 0<a.as_of<=int(time.time()))
-        or count>32 or any(len(c)!=count or len(set(c))!=count for c in columns)
+        or count>100 or any(len(c)!=count or len(set(c))!=count for c in columns)
         or count>1 and cleanup
         or (a.show_quarantine or a.mirror_file) and (not cleanup or a.prune_orphans_adopt_existing)
         or a.mirror_file and (not shared or len(a.mirror_file)>8 or
@@ -100,14 +109,14 @@ def policy():
         or shared and (not a.prune_orphans or not re.fullmatch("SharedSync-[A-Za-z0-9_-]{1,100}",a.library)
                        or not re.fullmatch("[A-Za-z0-9_-]{1,128}",a.shared_owner or ""))
         or not shared and a.shared_owner is not None
-        or a.restore and (not cleanup or a.dry_run or a.prune_orphans_adopt_existing)
+        or a.restore and (a.auto_delete and not a.show_quarantine or not cleanup or a.dry_run or a.prune_orphans_adopt_existing and not shared)
         or a.prune_orphans_adopt_existing and not a.prune_orphans
         or not a.delete_list and (a.delete_list_max is not None or a.delete_list_allow_undated)
         or (a.port is None)!=(a.local_ca is None) or a.port is not None and not 1024<=a.port<=65535
         or not re.fullmatch("[A-Za-z0-9_]{1,48}",a.username)
         or not all(re.fullmatch("[A-Za-z0-9_-]{1,128}",v) for v in a.master_id+a.asset_id)
         or not all(re.fullmatch("[A-Za-z0-9_-][A-Za-z0-9_.-]{0,119}",v) for v in a.downloaded_name)
-        or not a.dry_run and not re.fullmatch("[a-f0-9]{64}",a.confirm_write)):
+        or not a.dry_run and not review and not re.fullmatch("[a-f0-9]{64}",a.confirm_write)):
         return 2
     rows={}
     params=[]
@@ -139,7 +148,7 @@ def policy():
             if not 1<=limit<=100:
                 return 2
             rows=entries(a.delete_list,a.delete_list_allow_undated,limit)
-            if list(rows)!=a.downloaded_name:
+            if count and list(rows)!=a.downloaded_name:
                 return 2
             op="plan-list" if a.dry_run else "apply-list"
     path=Path.cwd()/a.directory
@@ -153,6 +162,41 @@ def policy():
             return 2
         fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
         zone=[a.library]+(["--shared-owner",a.shared_owner] if shared else [])
+        if review:
+            # One locked directory and one authenticated native operation.
+            # The confirmation stays on the terminal, never in argv.
+            child=subprocess.run([a.client,"direct",*peer,a.username,"review-backup",*zone],
+                                 cwd=f"/proc/self/fd/{fd}",pass_fds=(fd,))
+            return 130 if child.returncode==-2 else child.returncode
+        # No raw record IDs are required on the command line. The native
+        # library checks every page and the zone owner before returning names.
+        discovered=None
+        if not count:
+            kind=("adopt" if a.prune_orphans_adopt_existing else "missing" if shared else
+                  "trash" if cleanup else "backup" if implicit and a.delete_after_download else "active")
+            scan=subprocess.run([a.client,"direct",*peer,a.username,"policy-index",*zone,kind],
+                                cwd=f"/proc/self/fd/{fd}",pass_fds=(fd,),stdin=subprocess.DEVNULL,capture_output=True)
+            if scan.returncode or scan.stderr:
+                print('{"ok":false,"stage":"inventory"}')
+                return 1
+            reply=json.loads(scan.stdout)
+            discovered=reply["targets"]
+            if reply.get("ok") is not True or reply.get("stage")!="inventory":
+                return 1
+            if rows:
+                by_name={r[2]:r for r in discovered}
+                if len(by_name)!=len(discovered) or not rows.keys()<=by_name.keys():
+                    print('{"ok":false,"stage":"selection"}')
+                    return 1
+                discovered=[by_name[name] for name in rows]
+            count=len(discovered)
+            if count==0:
+                if not a.dry_run: return 1
+                print('{"ok":true,"stage":"skipped","completed":0}')
+                return 0
+            if count>100 or cleanup and count>1 or any(len(set(c))!=count for c in zip(*discovered,strict=True)):
+                print('{"ok":false,"stage":"selection"}')
+                return 1
         def invoke(item,action,proof=None):
             asset,master,name=item
             cmd=[a.client,"direct",*peer,a.username,action,*zone,asset,master,name,*params]
@@ -160,41 +204,74 @@ def policy():
                 cmd.extend([str(rows[name]["size"]),str(rows[name]["millis"] or 0)])
             if proof is not None:
                 cmd.append(proof)
+            if a.restore and a.prune_orphans_adopt_existing:
+                cmd.append("--restore-adoption")
+            if a.delete_after_download:
+                cmd.append("--download-once")
+            if a.auto_delete and not a.show_quarantine:
+                cmd.append("--unlink-trash")
             if a.show_quarantine or a.mirror_file:
                 cmd.extend(["--show-quarantine",*a.mirror_file])
             return subprocess.run(cmd,cwd=f"/proc/self/fd/{fd}",pass_fds=(fd,),stdin=subprocess.DEVNULL,
-                                  stdout=subprocess.PIPE if count>1 else None)
-        targets=list(zip(*columns,strict=True))
+                                  stdout=subprocess.PIPE if count>1 or a.delete_after_download else None)
+        targets=discovered or list(zip(*columns,strict=True))
+        def retry_later(proc,result):
+            return (a.delete_after_download and proc.returncode==1 and result.get("ok") is False
+                    and result.get("stage")=="records/modify" and result.get("deleteFailure") in ("retry","unconfirmed"))
         if count==1:
-            return invoke(targets[0],op,a.confirm_write).returncode
+            single=invoke(targets[0],op,a.confirm_write)
+            if a.delete_after_download:
+                if retry_later(single,json.loads(single.stdout or b"{}")):
+                    print('{"ok":false,"stage":"conflict","completed":0,"total":1,"unconfirmed":1}')
+                    return 0
+                sys.stdout.buffer.write(single.stdout)
+            return 130 if single.returncode==-2 else single.returncode
         # A partial traversal or one unowned file invalidates the entire preflight.
         import hashlib
         def report(stage,completed=0,**more):
-            ok=stage in ("planned","retained")
+            ok=stage in ("planned","retained","skipped")
             print(json.dumps(dict(ok=ok,stage=stage,completed=completed,total=count,**more),separators=(",",":")))
-            return int(not ok)
+            return 0 if stage=="conflict" else int(not ok)
         proofs=[]
         for item in targets:
             pre=invoke(item,op.replace("apply-","plan-"))
             if pre.returncode:
                 return report("preflight")
             reply=json.loads(pre.stdout)
+            if a.delete_after_download and reply.get("stage")=="skipped" and reply.get("ok") is True:
+                proofs.append(None)
+                continue
             proof=reply.get("confirmation","")
             if reply.get("stage")!="planned" or not re.fullmatch("[a-f0-9]{64}",proof):
                 return report("preflight")
             proofs.append(proof)
         scope=[a.username,zone,targets,params,rows,a.delete_list_max,a.delete_list_allow_undated,a.keep_icloud_recent_days,proofs]
         confirmation=hashlib.sha256(json.dumps(scope,separators=(",",":")).encode()).hexdigest()
+        if all(x is None for x in proofs):
+            return report("skipped",skipped=count) if a.dry_run else report("preflight")
         if a.dry_run:
             return report("planned",confirmation=confirmation)
         if confirmation!=a.confirm_write:
             return report("approval")
-        for index,(item,proof) in enumerate(zip(targets,proofs,strict=True)):
+        completed=conflicts=0
+        skipped=proofs.count(None)
+        details={"skipped":skipped} if skipped else {}
+        for item,proof in zip(targets,proofs,strict=True):
+            if proof is None:
+                continue
             applied=invoke(item,op,proof)
-            if applied.returncode or json.loads(applied.stdout).get("stage")!="retained":
-                # Never retry automatically. Reconcile this item and replan only outstanding rows.
-                return report("inspect",index,unconfirmed=count-index)
-        return report("retained",count)
+            result=json.loads(applied.stdout) if applied.stdout else {}
+            if retry_later(applied,result):
+                conflicts+=1
+                continue
+            if applied.returncode or result.get("stage")!="retained" or result.get("ok") is not True:
+                if result.get("deleteFailure") in ("rejected","unknown","null","truncated","invalid"):
+                    details["failure"]=result["deleteFailure"]
+                return report("inspect",completed,unconfirmed=count-completed-skipped,**details)
+            completed+=1
+        if conflicts:
+            return report("conflict",completed,unconfirmed=conflicts,**details)
+        return report("retained",completed,**details)
     finally:
         os.close(fd)
 

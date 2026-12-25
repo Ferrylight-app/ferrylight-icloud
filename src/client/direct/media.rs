@@ -13,6 +13,26 @@ fn one(v: &V) -> Result<&V> {
 fn field<'a>(r: &'a V, k: &str) -> &'a V {
     &r["fields"][k]["value"]
 }
+fn trash_master(row: &V) -> Result<&str> {
+    id(text(&field(row, "masterRef")["recordName"])?)
+}
+
+fn update_proof(
+    action: &str,
+    library: &str,
+    name: &str,
+    version: &str,
+    master: Option<&str>,
+) -> Result<String> {
+    let identity = if action == "trash" {
+        let master = id(master.ok_or(Failure)?)?;
+        json!([action, library, name, version, master])
+    } else {
+        json!([action, library, name, version])
+    };
+    Ok(hash(identity.to_string()))
+}
+
 fn flag(r: &V, k: &str) -> Result<bool> {
     if r["fields"].get(k).is_none() {
         return Ok(false);
@@ -171,6 +191,7 @@ impl Direct<'_> {
                         && matches!(
                             op,
                             "download"
+                                | "policy-index"
                                 | "plan-adopt"
                                 | "apply-adopt"
                                 | "plan-cleanup"
@@ -407,6 +428,10 @@ impl Direct<'_> {
                 lib.probe()?;
                 lib.upload(job, file, digest, None)
             }
+            #[cfg(target_os = "linux")]
+            ("review-backup", []) => lib.review_backup(ask),
+            #[cfg(target_os = "linux")]
+            ("policy-index", [kind]) => lib.policy_index(kind),
             ("catalog", []) => lib.collection_pages(true, false, false),
             ("catalog", [opt]) if opt == "--labels" => lib.collection_pages(true, true, false),
             ("catalog-changes", []) => lib.collection_pages(true, false, true),
@@ -429,8 +454,17 @@ impl Direct<'_> {
             }
             #[cfg(target_os = "linux")]
             (
-                "baseline" | "plan-retention" | "apply-retention" | "plan-cleanup" | "quarantine"
-                | "plan-list" | "apply-list" | "plan-adopt" | "apply-adopt" | "restore-local",
+                "reconcile-retention"
+                | "baseline"
+                | "plan-retention"
+                | "apply-retention"
+                | "plan-cleanup"
+                | "quarantine"
+                | "plan-list"
+                | "apply-list"
+                | "plan-adopt"
+                | "apply-adopt"
+                | "restore-local",
                 [asset, master, name, rest @ ..],
             ) => lib.safety(op, asset, id(master)?, name, rest),
             ("check-retention", [asset, master, name, cutoff]) => {
@@ -471,6 +505,64 @@ impl Direct<'_> {
         }
     }
 }
+// A fully read page set is not necessarily a publishable mutation result.
+struct AssetDelta {
+    next: String,
+    changes: V,
+    reset: bool,
+}
+
+impl AssetDelta {
+    fn verify(
+        &self,
+        name: &str,
+        version: &str,
+        property: &str,
+        value: bool,
+        action: &str,
+    ) -> Result<()> {
+        let change = &self.changes[name];
+        check(
+            change["tag"] == version
+                && change[property] == value
+                && change["hidden"] == (action == "hide")
+                && change["trash"] == (action == "trash"),
+        )
+    }
+}
+
+#[derive(Clone, Copy)]
+struct TrashCheck<'a> {
+    asset: &'a str,
+    version: &'a str,
+    master: &'a str,
+}
+
+#[derive(Clone, Copy)]
+enum DeltaCheck<'a> {
+    Before(TrashCheck<'a>),
+    After(TrashCheck<'a>),
+}
+
+impl TrashCheck<'_> {
+    // No operation is armed yet. A conflicting observation invalidates
+    // this approval, but cannot create or resolve any durable denial.
+    fn before(self, row: &V) -> Result<()> {
+        if row["recordName"] == self.asset {
+            check(
+                row["recordType"] == "CPLAsset"
+                    && row["deleted"] != true
+                    && !flag(row, "isExpunged")?
+                    && !flag(row, "isDeleted")?
+                    && !flag(row, "isHidden")?
+                    && tag(row)? == self.version
+                    && trash_master(row)? == self.master,
+            )?;
+        }
+        Ok(())
+    }
+}
+
 struct Library<'a, 'b> {
     session: &'a mut Direct<'b>,
     z: V,
@@ -542,11 +634,97 @@ impl Library<'_, '_> {
         self.collection_pages(catalog, false, false)
     }
     fn collection_pages(&mut self, catalog: bool, labels: bool, incremental: bool) -> Result<()> {
+        if let Some(delta) = self.read_pages(catalog, labels, incremental, None)? {
+            self.publish_delta(delta);
+        }
+        Ok(())
+    }
+
+    fn publish_delta(&mut self, delta: AssetDelta) {
+        self.session.state["cursors"][&self.key] = V::String(delta.next);
+        self.session.pending = true;
+        self.session.result["changes"] = delta.changes;
+        self.session.result["reset"] = json!(delta.reset);
+        self.session.stage("delta");
+    }
+
+    fn asset_delta(&mut self, target: Option<DeltaCheck<'_>>) -> Result<AssetDelta> {
+        self.read_pages(false, false, false, target)?.ok_or(Failure)
+    }
+
+    fn prepare_cursor(&mut self, read: impl FnOnce(&mut Self) -> Result<AssetDelta>) -> Result<()> {
+        if self.session.state["cursors"].get(&self.key).is_none() {
+            // Only the starting token joins the intent save. No delivery or
+            // pending cursor advance for the private pre-write snapshot.
+            let baseline = read(self)?;
+            self.session.state["cursors"][&self.key] = V::String(baseline.next);
+        }
+        Ok(())
+    }
+
+    fn submit_update(
+        &mut self,
+        target: Option<TrashCheck<'_>>,
+        read: impl FnOnce(&mut Self, Option<DeltaCheck<'_>>) -> Result<AssetDelta>,
+        send: impl FnOnce(&mut Self) -> Result<V>,
+    ) -> Result<(V, Option<String>)> {
+        self.prepare_cursor(|lib| read(lib, target.map(DeltaCheck::Before)))?;
+        #[cfg(target_os = "linux")]
+        let attempt = target
+            .map(|t| self.arm_trash(t.asset, t.master, t.version))
+            .transpose()?;
+        #[cfg(not(target_os = "linux"))]
+        let attempt = None;
+        let ack = send(self);
+        #[cfg(target_os = "linux")]
+        if let Some(intent) = &attempt {
+            if ack.is_err() && self.modification_refused() {
+                self.clear_trash(intent)?;
+                self.session.save()?;
+                self.session.stage("records/modify");
+            }
+        }
+        Ok((ack?, attempt))
+    }
+
+    fn delta_change(&mut self, row: &V, trash: Option<DeltaCheck<'_>>) -> Result<V> {
+        check(row["recordType"] == "CPLAsset")?;
+        match trash {
+            Some(DeltaCheck::Before(target)) => target.before(row)?,
+            Some(DeltaCheck::After(t)) if row["recordName"] == t.asset => {
+                self.verify_trash_link(t.asset, t.version, t.master, row)?;
+            }
+            _ => {}
+        }
+        if flag(row, "isExpunged")? {
+            return Ok(V::Null);
+        }
+        Ok(json!({
+            "tag": tag(row)?,
+            "favorite": flag(row, "isFavorite")?,
+            "trash": flag(row, "isDeleted")?,
+            "hidden": flag(row, "isHidden")?,
+        }))
+    }
+
+    fn read_pages(
+        &mut self,
+        catalog: bool,
+        labels: bool,
+        incremental: bool,
+        trash: Option<DeltaCheck<'_>>,
+    ) -> Result<Option<AssetDelta>> {
         let mut req = if catalog {
             json!({"desiredRecordTypes":["CPLAlbum","CPLContainerRelation","CPLPerson","CPLFaceCrop","CPLMemory"],"desiredKeys":["albumNameEnc","isDeleted","containerId","itemId","position","personRef","mergeTargetRef","albumType","parentId","manualSortOrder","createDate","isFavorite","isRejected","isUserCreated","assetList","graphData"]})
         } else {
             json!({"desiredRecordTypes":["CPLAsset"],"desiredKeys":["isExpunged"]})
         };
+        if matches!(trash, Some(DeltaCheck::Before(_))) {
+            req["desiredKeys"]
+                .as_array_mut()
+                .ok_or(Failure)?
+                .push(json!("masterRef"));
+        }
         if catalog && self.diagnostic.is_some() {
             req["desiredRecordTypes"]
                 .as_array_mut()
@@ -618,6 +796,10 @@ impl Library<'_, '_> {
                         rows.insert(key, r.clone());
                     }
                 } else {
+                    // Validate every occurrence before the map collapses repeated IDs.
+                    if let Some(DeltaCheck::Before(target)) = trash {
+                        target.before(r)?;
+                    }
                     rows.insert(key, json!(deleted || flag(r, "isExpunged")?));
                 }
             }
@@ -694,7 +876,7 @@ impl Library<'_, '_> {
                     self.session.result["reset"] = json!(reset);
                     self.session.state[cursor][&self.key] = json!(next);
                     self.session.pending = true;
-                    return Ok(());
+                    return Ok(None);
                 }
                 let mut changes = json!({});
                 let mut names = vec![];
@@ -706,18 +888,14 @@ impl Library<'_, '_> {
                 }
                 for batch in names.chunks(100) {
                     for r in self.lookup(batch)? {
-                        check(r["recordType"] == "CPLAsset")?;
-                        if !flag(&r, "isExpunged")? {
-                            changes[text(&r["recordName"])?] = json!({"tag":tag(&r)?,"favorite":flag(&r,"isFavorite")?,"trash":flag(&r,"isDeleted")?,"hidden":flag(&r,"isHidden")?})
-                        }
+                        changes[text(&r["recordName"])?] = self.delta_change(&r, trash)?;
                     }
                 }
-                self.session.state["cursors"][&self.key] = json!(next);
-                self.session.pending = true;
-                self.session.result["changes"] = changes;
-                self.session.result["reset"] = json!(reset);
-                self.session.stage("delta");
-                return Ok(());
+                return Ok(Some(AssetDelta {
+                    next: next.to_owned(),
+                    changes,
+                    reset,
+                }));
             }
         }
         Err(Failure)
@@ -822,7 +1000,37 @@ impl Library<'_, '_> {
         self.session.stage("rename");
         Ok(())
     }
+    fn verify_trash_link(
+        &mut self,
+        asset: &str,
+        version: &str,
+        expected: &str,
+        row: &V,
+    ) -> Result<()> {
+        let observed = trash_master(row).ok();
+        if observed == Some(expected) {
+            return Ok(());
+        }
+        // Never replace the original denial. A new valid link can also
+        // identify this uncertain change through a different asset.
+        #[cfg(target_os = "linux")]
+        if let Some(other) = observed {
+            self.save_trash_link(asset, other, version)?;
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = (asset, version);
+        self.session.stage("pending-review");
+        self.session.result["unconfirmed"] = json!(1);
+        Err(Failure)
+    }
+
     fn update(&mut self, op: &str, name: &str, proof: &str) -> Result<()> {
+        #[cfg(target_os = "linux")]
+        let _asset = if op == "trash-asset" {
+            Some(self.trash_guard("asset", name)?)
+        } else {
+            None
+        };
         let r = &self.lookup(&[name])?[0];
         let marker = hash(json!([self.key, name, proof]).to_string());
         if self.session.state["unverified"][&marker] == true {
@@ -832,6 +1040,19 @@ impl Library<'_, '_> {
         check(r["recordType"] == "CPLAsset" && !flag(r, "isExpunged")?)?;
         let version = tag(r)?;
         let action = op.trim_start_matches("plan-").trim_end_matches("-asset");
+        let linked = (action == "trash").then(|| trash_master(r)).transpose()?;
+        #[cfg(target_os = "linux")]
+        let _master_guard = if let Some(master) = linked {
+            let guards = if op == "trash-asset" {
+                Some(self.trash_guard("master", master)?)
+            } else {
+                None
+            };
+            self.ensure_available(name, master)?;
+            guards
+        } else {
+            None
+        };
         let (key, value, property) = if action == "favorite" {
             check(
                 proof == version
@@ -846,7 +1067,7 @@ impl Library<'_, '_> {
                     && field(r, "isExpunged") == 0
                     && field(r, "isHidden") == i32::from(action == "unhide"),
             )?;
-            let confirmation = hash(json!([action, self.key, name, version]).to_string());
+            let confirmation = update_proof(action, &self.key, name, version, linked)?;
             if op.starts_with("plan-") {
                 self.session.stage("plan");
                 self.session.result["confirmation"] = json!(confirmation);
@@ -859,15 +1080,34 @@ impl Library<'_, '_> {
                 _ => return Err(Failure),
             }
         };
-        if self.session.state["cursors"].get(&self.key).is_none() {
-            self.pages(false)?;
-        }
-        let ack = self.modify(name, version, "CPLAsset", key, json!(value))?;
-        if action != "favorite" || ack.get("zoneID").is_none() || ack["fields"].get(key).is_none() {
+        let target = linked.map(|master| TrashCheck {
+            asset: name,
+            version,
+            master,
+        });
+        let response = self.submit_update(target, Self::asset_delta, |lib| {
+            lib.modify(name, version, "CPLAsset", key, json!(value))
+        })?;
+        let ack = response.0;
+        #[cfg(target_os = "linux")]
+        let attempt = response.1;
+        let readback =
+            action != "favorite" || ack.get("zoneID").is_none() || ack["fields"].get(key).is_none();
+        if readback {
             // Persist the uncertainty before readback, including interrupted lookups.
             self.session.state["unverified"][&marker] = json!(true);
             self.session.save()?;
+            // An ACK can be sparse. A supplied link must agree, and the
+            // independent readback must always identify the approved master.
+            if let Some(master) = linked {
+                if ack["fields"].get("masterRef").is_some() {
+                    self.verify_trash_link(name, version, master, &ack)?;
+                }
+            }
             let saved = &self.lookup(&[name])?[0];
+            if let Some(master) = linked {
+                self.verify_trash_link(name, version, master, saved)?;
+            }
             if field(saved, key).is_null() {
                 self.session.stage("write-uncertain");
                 return Err(Failure);
@@ -891,18 +1131,22 @@ impl Library<'_, '_> {
                     && flag(saved, "isHidden")? == (action == "hide")
                     && flag(saved, "isDeleted")? == (action == "trash"),
             )?;
+        }
+        let delta = self.asset_delta(target.map(DeltaCheck::After))?;
+        self.session.stage("delta");
+        delta.verify(name, tag(&ack)?, property, value == 1, action)?;
+        if readback {
             self.session.state["unverified"]
                 .as_object_mut()
                 .ok_or(Failure)?
                 .remove(&marker);
         }
-        self.pages(false)?;
-        let change = &self.session.result["changes"][name];
-        check(
-            change["tag"] == tag(&ack)?
-                && change[property] == (value == 1)
-                && change["hidden"] == (action == "hide")
-                && change["trash"] == (action == "trash"),
-        )
+        #[cfg(target_os = "linux")]
+        if let Some(intent) = &attempt {
+            // Commit the removal with the verified cursor only after delivery.
+            self.clear_trash(intent)?;
+        }
+        self.publish_delta(delta);
+        Ok(())
     }
 }

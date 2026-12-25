@@ -8,7 +8,6 @@ import os
 from pathlib import Path
 import re
 import secrets
-import select
 import subprocess
 import tempfile
 import threading
@@ -26,7 +25,7 @@ def sample():
     return ("alice@example.invalid","sample-only!A93","123456")
 
 
-def observe(p,ui=(),data=b"",confidential=None,hidden=None):
+def observe(p,ui=(),data=b"",confidential=None,hidden=None,*,witness=None):
     try:
         out,err=p.communicate(data,timeout=25)
     finally:
@@ -39,6 +38,10 @@ def observe(p,ui=(),data=b"",confidential=None,hidden=None):
     if os.getenv("DEBUG_OPTION"):
         print("observer",p.returncode,len(out),len(err),ui,flush=True)
     row=dict(id=secrets.token_hex(16),status=p.returncode,out=digest(out),err=digest(err),ui=list(ui))
+    if witness:
+        import stream_capture
+        row["body"]=row["out"]
+        stream_capture.record("fresh",[row["id"],*witness],p.returncode,out,err)
     if confidential is None:
         row["summary"]=[]
         for line in out.splitlines():
@@ -51,29 +54,32 @@ def observe(p,ui=(),data=b"",confidential=None,hidden=None):
     return row
 
 
-def browser(p,pinned,cancel=False,*,host="127.0.0.1",api=None,password_only=False):
+def listener(p,host="127.0.0.1"):
+    """Read the child's own loopback listening socket. Never consume a pipe."""
+    address={"127.0.0.1":"0100007F","127.0.0.2":"0200007F"}[host]
+    proc=Path("/proc")/str(p.pid)
+    end=time.monotonic()+10
+    while time.monotonic()<end:
+        assert p.poll() is None
+        try:
+            owned={os.readlink(fd) for fd in (proc/"fd").iterdir()}
+            bound=[r[1].split(":") for line in (proc/"net/tcp").read_text().splitlines()[1:]
+                   if (r:=line.split())[3]=="0A" and "socket:["+r[9]+"]" in owned]
+        except FileNotFoundError:
+            bound=[]
+        if bound:
+            assert len(bound)==1 and bound[0][0]==address and p.poll() is None
+            port=int(bound[0][1],16)
+            assert 1024<=port<=65535
+            return port
+        time.sleep(.05)
+    raise TimeoutError("no loopback form")
+
+
+def browser(p,pinned,cancel=False,*,host="127.0.0.1",api=None,password_only=False,guards=None,ports=None):
     events=[]
-    if pinned:
-        # Never submit the sample to an unrelated localhost service.
-        for _ in range(160):
-            assert p.poll() is None
-            try:
-                owned={os.readlink(fd) for fd in Path(f"/proc/{p.pid}/fd").iterdir()}
-                ports=[int(row[1].split(":")[1],16) for item in Path("/proc/net/tcp").read_text().splitlines()[1:]
-                       if (row:=item.split())[3]=="0A" and row[1].startswith(("0100007F:" if host=="127.0.0.1" else "0200007F:")) and "socket:["+row[9]+"]" in owned]
-                if len(ports)==1:
-                    port=ports[0]
-                    break
-            except FileNotFoundError:
-                pass
-            time.sleep(.05)
-        else:
-            raise TimeoutError("no loopback form")
-    else:
-        assert select.select([p.stdout],[],[],8)[0]
-        address=p.stdout.readline().decode().strip()
-        match=re.fullmatch("http://"+re.escape(host)+r":(\d+)",address)
-        port=int(match[1])
+    port=listener(p,host)
+    if ports is not None and not pinned:ports.append(port)
     origin="http://"+host+":"+str(port)
     def request(path,fields=None):
         import contextlib
@@ -87,7 +93,7 @@ def browser(p,pinned,cancel=False,*,host="127.0.0.1",api=None,password_only=Fals
             assert all(v.encode() not in body for v in sample()[1:])
             if path.startswith("/api/"):
                 if fields is not None:
-                    assert r.status==(405 if pinned else 403)
+                    assert r.status==405
                     events.append(["POST"+path,r.status])
                     return body
                 assert r.status==(200 if api else 404)
@@ -110,7 +116,7 @@ def browser(p,pinned,cancel=False,*,host="127.0.0.1",api=None,password_only=Fals
                     connection.request("GET","/api/status",headers={"Host":"foreign.invalid"})
                     denied=connection.getresponse()
                     assert denied.status==403 and not denied.read()
-                    events.append(["foreign-host",denied.status])
+                    guards.append(["foreign-host",denied.status])
             request("/api/status")
             request("/api/activity")
             request("/api/status",{})
@@ -122,6 +128,7 @@ def browser(p,pinned,cancel=False,*,host="127.0.0.1",api=None,password_only=Fals
                 fields["account"]=sample()[0]
             request("/"+field,dict(fields,nonce="wrong"))
             assert events[-1][1]==403
+            if guards is not None: guards.append(events.pop())
         if cancel:
             request("/"+field,dict(fields,cancel="1"))
             assert events[-1][1]==200
@@ -136,6 +143,7 @@ class Login(Peer):
     def serve(self):
         from srp import _pysrp as srp
         who,secret,code=sample()
+        if getattr(self.server,"literal",False): secret="-"
         path=self.path.rsplit("/",1)[1]
         s=self.server
         if path not in ("init","complete"):
@@ -271,11 +279,23 @@ def installed(exe,ca,key,port,root,start,trace,confidential):
                         reject.append(status)
                     run(label,base+opts,behavior=behavior,mail=(seen,times))
                     assert not reject
+                    if label=="retry":
+                        assert seen==[["refused",True,False,451]] and len(times)==1
+                        seen.clear()
+                        times.clear()
+                        run("redeliver",base+opts,behavior=behavior,mail=(seen,times))
+                        assert seen==[["message",True,False]] and len(times)==1
+                    elif status is not None:
+                        assert seen==[["refused",True,False,status]] and len(times)==1
+                    else:
+                        assert not seen and not times
+            result["public-mail"]=public_mail(ca,key,root,base=base[:-1],start=start,trace=trace,confidential=confidential)
+            labelled_mail(ca,key,root,base[:-1],start,trace,confidential)
             run("logout",[exe,*endpoint,profile,"local-logout"])
     return result
 
 
-def mail_reference():
+def mail_reference(extra=None):
     result=[]
     with tempfile.TemporaryDirectory() as work,ThreadingHTTPServer(("127.0.0.1",0),Peer) as server:
         threading.Thread(target=server.serve_forever,daemon=True).start()
@@ -286,8 +306,9 @@ def mail_reference():
         subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","1","-subj","/CN=localhost",
                         "-addext","subjectAltName=IP:127.0.0.1","-keyout",key,"-out",ca],check=True,stderr=subprocess.DEVNULL)
         with sink(ca,key,matrix="retry") as (seen,flags,_,_,reject,times):
-            reject.append(451)
-            for i in range(2):
+            # One process per attempt. A separate command follows the 451.
+            for status in (451,None,550,0):
+                if status is not None: reject.append(status)
                 (folder/"alice.session").write_text(json.dumps(dict(session_token="offline",session_id="fake",scnt="state")))
                 server.flag="smtp-port"
                 server.calls=[]
@@ -300,5 +321,77 @@ def mail_reference():
                 row.update(server=server.calls.copy(),mail=seen.copy(),argv=["smtp" if x==flags[3] else x for x in cmd[5:]])
                 if os.getenv("DEBUG_OPTION"): print("mail",server.calls,seen,flush=True)
                 result.append(row)
+        if extra is not None:
+            extra.extend(public_mail(ca,key,root,server=server))
         server.shutdown()
     return result
+
+
+def public_mail(ca,key,root,*,server=None,base=None,start=None,trace=None,confidential=None):
+    """Separate public invocations. Do not mix the Direct-only foreign-owner probes into the pair."""
+    import stream_capture
+    from automation_study import fingerprint
+    rows=[]
+    wire=[]
+    source=fingerprint("public-mail",os.environ["GITHUB_RUN_ID"],os.environ["GITHUB_RUN_ATTEMPT"])
+    with sink(ca,key,wire=wire) as (seen,flags,_,_,reject,times):
+        for step,code in zip(("retry","redeliver","permanent","unknown"),(451,250,550,0),strict=True):
+            wire.clear()
+            seen.clear()
+            times.clear()
+            if code!=250:reject.append(code)
+            if server:
+                server.calls=[]
+                server.trust=server.verified=False
+                server.flag="smtp-port"
+                cmd=[*cli(server.server_port,flags[3]),"-u","alice","--auth-only",*flags]
+                env=dict(isolated(root),SSL_CERT_FILE=str(ca))
+                argv=cmd[5:]
+            else:
+                start("matrix-mail")
+                cmd=[*base,*flags]
+                env=dict(os.environ,PATH="/nonexistent")
+                argv=cmd[cmd.index("-u"):]
+            p=subprocess.run(cmd,cwd=root,env=env,stdin=subprocess.DEVNULL,capture_output=True,timeout=25)
+            if confidential:confidential(p.stdout+p.stderr)
+            assert not reject and seen==[["DATA",True,False,code]] and len(times)==len(wire)==1 and wire[0][:4]==seen[0]
+            # Only the ephemeral owner alias and bound port are transport roles.
+            assert argv[0]=="-u" and argv[2:]==["--auth-only",*flags]
+            public=list(argv)
+            public[1]="owner"
+            public[6]="smtp"
+            ident=secrets.token_hex(16)
+            stream_capture.record("smtp",[ident,source,step],p.returncode,p.stdout,p.stderr)
+            row=dict(id=ident,source=source,step=step,argv=public,status=p.returncode,signal=max(0,-p.returncode),
+                     out=digest(p.stdout),err=digest(p.stderr),wire=wire.copy(),server=server.calls.copy() if server else trace())
+            stream_capture.observation("smtp","DATA",step,row)
+            rows.append(row)
+    return rows
+
+def labelled_mail(ca,key,root,base,start,trace,confidential):
+    """Additional opt-in only. Never replace the public comparison above."""
+    wire=[]
+    with sink(ca,key,wire=wire) as (seen,flags,_,_,reject,times):
+        profile=base[base.index("-u")+1]
+        for label in (profile,"unsafe\nheader","address@example.invalid"):
+            start("matrix-mail")
+            p=subprocess.run([*base,*flags,"--notification-label",label],cwd=root,env=dict(os.environ,PATH="/nonexistent"),
+                             stdin=subprocess.DEVNULL,capture_output=True,timeout=25)
+            assert (p.returncode,p.stdout,p.stderr)==(2,b"",b"Invalid direct options\n") and not trace() and not wire
+        for code in (451,250,550,0):
+            start("matrix-mail")
+            if code!=250:reject.append(code)
+            p=subprocess.run([*base,*flags,"--notification-label","alice"],cwd=root,env=dict(os.environ,PATH="/nonexistent"),
+                             stdin=subprocess.DEVNULL,capture_output=True,timeout=25)
+            confidential(p.stdout+p.stderr)
+            assert p.returncode==1 and not p.stderr and profile.encode() not in p.stdout
+            assert p.stdout.count(b"Sending 'two-step expired' notification via email...")==1
+            assert p.stdout.count(b"Notification of the required MFA failed")==int(code!=250)
+            assert trace()==[["POST","validate",200]] and not reject and wire[-1][:4]==["DATA",True,False,code]
+        assert len(wire)==len(seen)==len(times)==4 and [r[:4] for r in wire]==seen
+        assert all(r[4]==expiry_digest() for r in wire)
+
+def expiry_digest():
+    return digest(b"Subject: icloud_photos_downloader: Two step authentication has expired\r\n\r\n"
+                  b"Hello,\r\n\r\nalice's two-step authentication has expired for the icloud_photos_downloader script.\r\n"
+                  b"Please log in to your server and run the script manually to update two-step authentication.\r\n")

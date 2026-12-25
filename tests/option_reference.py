@@ -8,7 +8,7 @@ import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
-from option_matrix import communicate, environment, Requests, bound, Parts, MAIL, FLAGS, args, files, digest, network, prepare, stamp
+from option_matrix import communicate, watch_boundary, environment, Requests, bound, Parts, MAIL, FLAGS, args, files, digest, network, prepare, stamp
 from local_notices import sink
 
 class Peer(BaseHTTPRequestHandler):
@@ -97,14 +97,16 @@ class Peer(BaseHTTPRequestHandler):
             reply=dict(records=rows)
         elif op=="modify":
             rec=data["operations"][0]["record"]
-            assert rec["fields"]["isDeleted"]["value"]==1 and rec["recordName"] in ("passet","psecond")
+            assert rec["fields"]["isDeleted"]["value"]==1 and rec["recordName"] in ("passet","psecond","pthird")
             assert rec["recordName"] not in self.server.removed
-            if policy and self.server.conflict and rec["recordName"]=="psecond":
-                self.server.calls.append("conflict-psecond")
+            if policy and self.server.conflict and rec["recordName"]==getattr(self.server,"conflict_id","psecond"):
+                self.server.calls.append("conflict-"+rec["recordName"])
                 self.send_response(409)
                 self.send_header("Content-Type","application/json")
-                raw=json.dumps(dict(serverErrorCode="TRY_AGAIN_LATER",reason="retry")).encode()
-                self.send_header("Content-Length",str(len(raw)))
+                raw=getattr(self.server,"conflict_body",json.dumps(dict(serverErrorCode="TRY_AGAIN_LATER",reason="retry")).encode())
+                cut=getattr(self.server,"conflict_cut",False)
+                self.send_header("Content-Length",str(len(raw)+int(cut)))
+                if cut: self.close_connection=True
                 self.end_headers()
                 self.wfile.write(raw)
                 return
@@ -195,7 +197,7 @@ def collect(output,selected):
         ca,key=[Path(work)/name for name in ("cert","key")]
         subprocess.run(["openssl","req","-x509","-newkey","rsa:2048","-nodes","-days","1","-subj","/CN=localhost",
                         "-addext","subjectAltName=IP:127.0.0.1,IP:127.0.0.2","-keyout",key,"-out",ca],check=True,stderr=subprocess.DEVNULL)
-        with sink(ca,key,matrix="pinned") as (received,mail,_,secret,*_):
+        with sink(ca,key,matrix="pinned",literal=True) as (received,mail,_,secret,*_):
             port=mail[3]
             for name in selected:
                 result[name]=[]
@@ -219,24 +221,30 @@ def collect(output,selected):
                         parts=Parts(root)
                         ident=secrets.token_hex(16)
                         with subprocess.Popen(cmd,cwd=root,env=environment(env,root,name),stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE) as p:
-                            stdin=secret.encode()+b"\n" if "--smtp-password" in argv else b"123456\n" if name.startswith("mfa-") else b""
+                            assert list(p.args[5:])==argv
+                            stdin=b"123456\n" if name.startswith("mfa-") else b""
                             if name=="adp-web-access":
                                 from adp_observer import observe
                                 out,err=p.communicate(stdin,timeout=35)
                                 observations.append(observe(out,root,ident,side,peer.calls))
                                 watch=None
                             else:
-                                out,err,watch=communicate(p,stdin,name=="watch-with-interval" and side)
+                                out,err,watch=communicate(p,stdin,name=="watch-with-interval" and side,reference=True)
+                                if watch:
+                                    assert watch_boundary(out,True)==peer.calls.count("CheckIndexingState")
                         assert secret.encode() not in out+err
                         if os.getenv("DEBUG_OPTION"):
                             print(name,side,p.returncode,peer.calls[:10],received,len(files(root)),flush=True)
                         parsed=auth_log(out,root) if name in ("adp-web-access","webui-api","webui-host") else None
+                        import stream_capture
+                        stream_capture.record("option",[ident,name,side,stamp(name)],p.returncode,out,err)
                         result[name].append(dict(raw=digest(out),id=ident,argv=args(name,side),source=stamp(name),watch=watch,status=p.returncode,parts=parts.close(),out=parsed or digest(out),
                                                  err=digest(err),files=files(root),server=peer.calls,mail=received.copy(),peak=peer.counter.peak,
                                                  profile=[(root/d/"alice").exists() for d in (".pyicloud","private")]))
                         if parsed:
                             row=result[name][-1]
                             row["stream"]=digest(json.dumps([row["id"],row["source"],row["raw"],parsed]).encode())
+                        stream_capture.observation("option",name,side,result[name][-1])
         from option_matrix import terminal_progress
         tty=terminal_progress(None,work,peer)
         peer.shutdown()
@@ -245,6 +253,8 @@ def collect(output,selected):
             from option_fresh import collect as fresh
             report["fresh"]=fresh(report,ca,key)
     if set(selected)==set(FLAGS):
+        import gateway_pairs
+        report["gateway"]=gateway_pairs.collect()
         report["info"]=information()
         report["tty"]=tty
     if observations:
