@@ -9,6 +9,7 @@ import tempfile
 import gate
 import option_audit
 import stop_audit
+import stream_capture
 
 
 def reject(fn, *args):
@@ -39,6 +40,20 @@ def test_stops(report, native):
                     step[key] = old
 
 
+def replace_reference_digest(root, native, key, before, after):
+    # The disposable reference journal binds the pipe and the public row separately.
+    path = root/"reference-streams.jsonl"
+    lines = path.read_bytes().splitlines(keepends=True)
+    header = [native[k] for k in ("revision", "run", "attempt")]
+    prefix = header + key
+    matches = [i for i, line in enumerate(lines) if gate.decode(line)[:5] == prefix]
+    gate.require(len(matches) == 1 and before != after)
+    index = matches[0]
+    gate.require(lines[index] == gate.encode(prefix + before) + b"\n")
+    lines[index] = gate.encode(prefix + after) + b"\n"
+    path.write_bytes(b"".join(lines))
+
+
 def test_adp(root, native, witness):
     name = "adp-web-access"
     inputs = [root / ("option-" + role + ".json") for role in ("reference", "installed")]
@@ -64,6 +79,19 @@ def test_adp(root, native, witness):
     changed = copy.deepcopy(witness)
     changed["cases"][name][1]["raw"] = row["raw"]
     (root/"adp-witness.json").write_bytes(gate.encode(changed))
+    option_audit.audit([ref, installed], native, changed)
+    reject(option_audit.check, root, native, gate.decode)
+    original = reports[0]["cases"][name][1]
+    replace_reference_digest(root, native, ["option", [row["id"], name, 1, row["source"]]],
+                             [row["status"], original["raw"], row["err"]],
+                             [row["status"], row["raw"], row["err"]])
+    reject(option_audit.check, root, native, gate.decode)
+
+    def observation(r):
+        return [r["status"], stream_capture.footprint(r, "option", name, 1), r["source"]]
+
+    replace_reference_digest(root, native, ["observation", ["option", name, 1, row["id"]]],
+                             observation(original), observation(row))
     option_audit.check(root, native, gate.decode)
 
 
@@ -77,12 +105,23 @@ def test(source, anchor, adp):
         native = read("direct.json")
         test_stops(read("policy-stops.json"), native)
         test_adp(root, native, read("adp-witness.json"))
+        # Original seal and ADP still match the old report, but the files differ.
+        original = gate.verify((root/"report.json").read_bytes(), anchor, who, "preview")
+        rebuilt = gate.evidence(root, "preview", who)
+        gate.require(original["files"]["adp-witness.json"] == adp and original != rebuilt)
         reject(gate.consume, root, "preview", who, needs)
-        forged = gate.encode(gate.evidence(root, "preview", who))
+
+        # A rebuilt report no longer matches the original producer digest.
+        forged = gate.encode(rebuilt)
+        reject(gate.verify, forged, anchor, who, "preview")
         (root/"report.json").write_bytes(forged)
         reject(gate.consume, root, "preview", who, needs)
-        needs["preview"]["outputs"]["digest"] = gate.digest(forged)
-        reject(gate.consume, root, "preview", who, needs)
+        # Even with a synthetic report digest, the independent ADP anchor rejects it.
+        simulated = copy.deepcopy(needs)
+        simulated["preview"]["outputs"]["digest"] = gate.digest(forged)
+        gate.require(gate.verify(forged, gate.digest(forged), who, "preview") == rebuilt)
+        gate.require(rebuilt["files"]["adp-witness.json"] != adp)
+        reject(gate.consume, root, "preview", who, simulated)
 
 
 if __name__ == "__main__":
