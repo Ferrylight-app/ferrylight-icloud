@@ -1,0 +1,373 @@
+{
+  "source": "6cc05a48c0224d1d80d6fbcc3aee131a13fba2af",
+  "binary": "184e3809ce69ebdcb13653c81006c86ed8845ae87f9dfb9d97d96dab45672dee",
+  "archive": "3e5a8486d4251fcf9220df6844f96da7645d3137af70d2f4ee453975974b9417",
+  "rows": {
+    "session.success": {
+      "args": [
+        "session",
+        "login"
+      ],
+      "run": {
+        "execution": "2887cee8c74f4c3a8fdbdd1ec3456c51",
+        "argv": "f751acc60e53b5e45519cc1e68697b9b940eedb37a4382551c6e901023ea28e3",
+        "inputs": "e3952322c71bcb334d21dfe4fa9c465af3e3d6b70bb941e7e5f684ce56036287",
+        "flags": []
+      },
+      "result": {
+        "code": 0,
+        "out": "c284bac2862facf4a65bd154df33dcc57ab9eafd0d1978050787139d98df35d8",
+        "err": "6b8c22f8211f440f075e3819ced319df119956f953a61de2fa748404fff08a03",
+        "effects": "67ad26f004e2e8e44b4554ede8d2e219d916679fe58836346379a79d30b0a39d"
+      },
+      "effects": {
+        "session": true,
+        "restore": false,
+        "range": 0,
+        "upload": 0,
+        "modify": 0
+      }
+    },
+    "login.success": {
+      "args": [
+        "login",
+        "snapshot"
+      ],
+      "run": {
+        "execution": "f5d464ed44850e410ec08cda71b1ee30",
+        "argv": "52d4946465da2987779fa0d122073dfa3d7c7f51fce8076725c2420fbda65873",
+        "inputs": "e8e547a3377d7d7a598eafd55887bfb2aa9bba1c41923a5f971e802bb8717c0b",
+        "flags": []
+      },
+      "result": {
+        "code": 0,
+        "out": "ca43599b8a22d4474d6b353edf314f909ac16463b6d51f04525298fc1056621e",
+        "err": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "effects": "67ad26f004e2e8e44b4554ede8d2e219d916679fe58836346379a79d30b0a39d"
+      },
+      "effects": {
+        "session": true,
+        "restore": false,
+        "range": 0,
+        "upload": 0,
+        "modify": 0
+      }
+    },
+    "relogin.success": {
+      "args": [
+        "live-check",
+        "--relogin"
+      ],
+      "run": {
+        "execution": "613d97c7f265364f2c40ce3fa24ed90b",
+        "argv": "825b3024cf42b656dbcb465e38b0ab420fb709f7f36883019d253c4f35f9c525",
+        "inputs": "65de81bc47f0ededaa63b77b69ea809daf3661d3b93165fac163aa9f6131bc26",
+        "flags": [
+          "--relogin"
+        ]
+      },
+      "result": {
+        "code": 0,
+        "out": "95a1e413f809f1f192a403223696cdf6848c064d5475cc4626f4d26255cb7814",
+        "err": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "effects": "2d7e63174043a805b912e45ec27476343155dcaff73ad5ae0dd0e1c0099ec977"
+      },
+      "effects": {
+        "session": false,
+        "restore": true,
+        "range": 0,
+        "upload": 0,
+        "modify": 0
+      }
+    },
+    "storage.success": {
+      "args": [
+        "live-check",
+        "--storage"
+      ],
+      "run": {
+        "execution": "eb745e06c5363d4d19891a7f3b752613",
+        "argv": "effcbb7bafe26df7044da9374d0b8f10d74849a6a4793382cbe5e40c28e10627",
+        "inputs": "606f9352a7df778973d609b1124ac4b2c58327c837c90580998356327c8419d2",
+        "flags": [
+          "--storage"
+        ]
+      },
+      "result": {
+        "code": 0,
+        "out": "2b56d80a42730d30bf926bd3e3f03f02955a0aca2a7a68bdf30e5ec26d576e0c",
+        "err": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "effects": "2d7e63174043a805b912e45ec27476343155dcaff73ad5ae0dd0e1c0099ec977"
+      },
+      "effects": {
+        "session": false,
+        "restore": true,
+        "range": 0,
+        "upload": 0,
+        "modify": 0
+      }
+    },
+    "people.success": {
+      "args": [
+        "live-check",
+        "--people"
+      ],
+      "run": {
+        "execution": "ae3d8c56f90ddfff53112e6f2dcefcae",
+        "argv": "7b9b4068801dff5adce6c820df0288f5a3dd7ff089d5c0a49fe22ce98feba1d6",
+        "inputs": "930458b82f4303cd89511fd513d5e04d22d6c04fa3f21193b48e5c862c961e12",
+        "flags": [
+          "--people"
+        ]
+      },
+      "result": {
+        "code": 0,
+        "out": "624c773c03a7b8bac1db14844cb6df0a7119c83437ff808debc8ef6b402521ec",
+        "err": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "effects": "2d7e63174043a805b912e45ec27476343155dcaff73ad5ae0dd0e1c0099ec977"
+      },
+      "effects": {
+        "session": false,
+        "restore": true,
+        "range": 0,
+        "upload": 0,
+        "modify": 0
+      }
+    },
+    "albums.success": {
+      "args": [
+        "live-check",
+        "--albums"
+      ],
+      "run": {
+        "execution": "3f65c7d4d28f3612a0c4e31c3dbeb2cd",
+        "argv": "9e230c83362cf89a9c26c0dd77ed7401ef81ed9103b0d7d29bc6e44d826805da",
+        "inputs": "6d64561ae145d999907789c4b5d1962cf0ff6500424f3406abc9999cccc0c8d6",
+        "flags": [
+          "--albums"
+        ]
+      },
+      "result": {
+        "code": 0,
+        "out": "e7aee8769a4452be58ab6e1ebe4be79d72a030cd3e992edd819d72f8d009eb30",
+        "err": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "effects": "2d7e63174043a805b912e45ec27476343155dcaff73ad5ae0dd0e1c0099ec977"
+      },
+      "effects": {
+        "session": false,
+        "restore": true,
+        "range": 0,
+        "upload": 0,
+        "modify": 0
+      }
+    },
+    "album-create.success": {
+      "args": [
+        "live-check",
+        "--album-create",
+        "folder",
+        "Summer"
+      ],
+      "run": {
+        "execution": "443957a728c020200ea99439d082a559",
+        "argv": "cb18baf43a3cc0e70b8d70154f3cf05968d715144c2b988b65a35357e89f7e56",
+        "inputs": "dc88ac7862ca3039ff4b25b086922abc8d364b380acc59f72a7d12581f3f5903",
+        "flags": [
+          "--album-create"
+        ]
+      },
+      "result": {
+        "code": 0,
+        "out": "51bf1d7eb547767ee63d82c5f4c75a10830b81cc45a484ff40f2d6ca13cfa88d",
+        "err": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "effects": "918871421bcb0700a1b2b2a8044e8d80291658f20de7eeae27c6743652c7e94b"
+      },
+      "effects": {
+        "session": false,
+        "restore": true,
+        "range": 0,
+        "upload": 0,
+        "modify": 1
+      }
+    },
+    "since.success": {
+      "args": [
+        "live-check",
+        "--album-create",
+        "folder",
+        "Summer",
+        "1700000000"
+      ],
+      "run": {
+        "execution": "a380d90f26bf4cd879aa3c2c634fe7ef",
+        "argv": "4738d211dc91c9069efb8160647f9692b7d6dd58365bb6744c5dc7fc5db424da",
+        "inputs": "aaa5e2026d823632abd6c3d1eb8147a7da1008d95bc2c8c47e0ecb5b74d61a02",
+        "flags": [
+          "--album-create"
+        ]
+      },
+      "result": {
+        "code": 0,
+        "out": "da04b050a3f8ae62b7eaa90e60e3df2733f4890d73ecef5f55bedd2bcaaf460c",
+        "err": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "effects": "918871421bcb0700a1b2b2a8044e8d80291658f20de7eeae27c6743652c7e94b"
+      },
+      "effects": {
+        "session": false,
+        "restore": true,
+        "range": 0,
+        "upload": 0,
+        "modify": 1
+      }
+    },
+    "album-add.success": {
+      "args": [
+        "live-check",
+        "--album-add",
+        "album",
+        "first",
+        "second"
+      ],
+      "run": {
+        "execution": "71abf5a3ecb79529e37d7928baab30af",
+        "argv": "5f283dba35334101481b18d01d54d42f3c40ddca4c152802c3d2e4504d110284",
+        "inputs": "e198dd8120bef7daaf4e23c389d14d1cde91d382450245653441135eb7555733",
+        "flags": [
+          "--album-add"
+        ]
+      },
+      "result": {
+        "code": 0,
+        "out": "9298e28430de55fb500a0b3a1ca5adecfff6a33998f196ce3ebaef6839b144aa",
+        "err": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "effects": "918871421bcb0700a1b2b2a8044e8d80291658f20de7eeae27c6743652c7e94b"
+      },
+      "effects": {
+        "session": false,
+        "restore": true,
+        "range": 0,
+        "upload": 0,
+        "modify": 1
+      }
+    },
+    "contract.success": {
+      "args": [
+        "contract-check",
+        "--session",
+        "snapshot"
+      ],
+      "run": {
+        "execution": "4093267034b72e93123a4c3cb5b6a367",
+        "argv": "24a3892ef2fd6cdf7a4f8d7b66038778080a915c7203c627bb2e8412e88a419c",
+        "inputs": "ec582288ce4eacfb2abd74c7da65e9d1893b079953516fdc33cf321cf2edf921",
+        "flags": [
+          "--session"
+        ]
+      },
+      "result": {
+        "code": 0,
+        "out": "94ed59f08d6266d7fc72c238b1b6df49682c6c228799f709b3fdb3e5f755774c",
+        "err": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "effects": "dc5f19b2c215240a71a962ab6d9dbd82893ad1fb9f9c00ed97a1e4c315fd3e8e"
+      },
+      "effects": {
+        "session": false,
+        "restore": true,
+        "range": 1,
+        "upload": 0,
+        "modify": 0
+      }
+    },
+    "contract-upload.success": {
+      "args": [
+        "contract-check",
+        "--session",
+        "snapshot",
+        "--upload",
+        "media"
+      ],
+      "run": {
+        "execution": "3a5bf800fd81588c6fe9039cb3412a0b",
+        "argv": "62dbe2a9b7dedf8c2b67f01684b38193278f71bb9c62a8dc27e99b2815a8fd14",
+        "inputs": "05a9aea4a558b0d6709dc3d61cebc707c6427674634d0ca52d3867bb327ec8fe",
+        "flags": [
+          "--session",
+          "--upload"
+        ]
+      },
+      "result": {
+        "code": 0,
+        "out": "94ed59f08d6266d7fc72c238b1b6df49682c6c228799f709b3fdb3e5f755774c",
+        "err": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "effects": "750db204596d2edec3b6f3cd7dc72014271d27505639fb0f44faa3aa5d8dafeb"
+      },
+      "effects": {
+        "session": false,
+        "restore": true,
+        "range": 1,
+        "upload": 1,
+        "modify": 0
+      }
+    },
+    "write.success": {
+      "args": [
+        "live-check",
+        "--write",
+        "media"
+      ],
+      "run": {
+        "execution": "39ac81f19304945226d07dcdf26850b7",
+        "argv": "575f06beb5259aca51978a61d833a68f8ad8eb442a13c21602053b3921c7a521",
+        "inputs": "61a880bf2595beec6ac12c3682fbc2c47b231982b9f59acc4dc500250bab75c6",
+        "flags": [
+          "--write"
+        ]
+      },
+      "result": {
+        "code": 0,
+        "out": "669e4ce45e0fd0d1812bd938e261fde634b83189a574fcbc1aefc06298c3a33e",
+        "err": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "effects": "8a27328447061e81de8fe62e5d7e7ee6c59b14dc61cf3c2cd7144f21fc7bd746"
+      },
+      "effects": {
+        "session": false,
+        "restore": true,
+        "range": 2,
+        "upload": 2,
+        "modify": 0
+      }
+    },
+    "large-video.success": {
+      "args": [
+        "contract-check",
+        "--session",
+        "snapshot",
+        "--upload",
+        "media"
+      ],
+      "run": {
+        "execution": "92d2cc3c4f09f787a7d3645a6159f63b",
+        "argv": "62dbe2a9b7dedf8c2b67f01684b38193278f71bb9c62a8dc27e99b2815a8fd14",
+        "inputs": "81f2ad4435df198b89caa1b6c3f13053df146fbcd51a2c4aee6d77e54ccf9474",
+        "flags": [
+          "--session",
+          "--upload"
+        ]
+      },
+      "result": {
+        "code": 0,
+        "out": "94ed59f08d6266d7fc72c238b1b6df49682c6c228799f709b3fdb3e5f755774c",
+        "err": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "effects": "04dca399f346055e5a7fc694d0f32fbace86b6778c7a74147712181c56b89c50"
+      },
+      "effects": {
+        "session": false,
+        "restore": true,
+        "range": 1,
+        "upload": 1,
+        "modify": 0,
+        "sha256": "87af7ee73a7163f6543a443ee723de684538f9e969c71d651d1c6029748956d5"
+      }
+    }
+  }
+}

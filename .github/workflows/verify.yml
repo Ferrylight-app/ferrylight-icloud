@@ -1,0 +1,400 @@
+name: Verify
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+defaults:
+  run:
+    shell: bash
+jobs:
+  preview:
+    outputs:
+      digest: ${{ steps.seal.outputs.digest }}
+      adp: ${{ steps.reference.outputs.adp }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - run: bash ci/secrets.sh
+      - run: |
+          python3 -B ci/gate.py --check
+          python3 -B ci/test_gate.py
+          python3 -B tests/test_mobile_reports.py
+      - name: Locked checks
+        run: |
+          rustup toolchain install 1.91.1 --profile minimal --component rustfmt,clippy
+          rustup override set 1.91.1
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked | tee target/rust.log
+          RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
+          python3 licenses.py | diff - DEPENDENCIES.md
+      - run: bash ci/dependencies.sh
+      - name: Bounded coverage-guided and CLI campaigns
+        run: bash ci/fuzz.sh | tee target/fuzz.log
+      - name: Reference comparisons
+        id: reference
+        run: |
+          python3 -B ci/capture.py reference | tee target/reference.log
+          printf 'adp=%s\n' "$(sha256sum target/adp-witness.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Offline installation and smoke tests
+        run: |
+          python3 -m venv "$RUNNER_TEMP/client"
+          source "$RUNNER_TEMP/client/bin/activate"
+          python -m pip install --only-binary=:all: --no-deps -r tests/client.lock
+          python3 -B ci/capture.py package | tee target/package.log
+      - id: seal
+        run: |
+          out="target/preview-$EXPECTED_SHA"
+          python3 -B ci/test_archive.py "$out" "$EXPECTED_SHA"
+          cp target/{rust,reference,package,fuzz}.log target/comparisons.jsonl "$out/"
+          python3 -B ci/gate.py record preview "$out"
+      - name: Check crash evidence and coordinated ADP substitutions
+        env:
+          ADP: ${{ steps.reference.outputs.adp }}
+          ANCHOR: ${{ steps.seal.outputs.digest }}
+        run: python3 -B ci/test_witness.py "target/preview-$EXPECTED_SHA" "$ANCHOR" "$ADP"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: preview-${{ env.EXPECTED_SHA }}-${{ github.run_attempt }}
+          path: target/preview-${{ env.EXPECTED_SHA }}/
+          if-no-files-found: error
+          retention-days: 7
+  build-timers:
+    outputs:
+      digest: ${{ steps.compile.outputs.digest }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - id: compile
+        run: |
+          rustup toolchain install 1.91.1 --profile minimal
+          rustup override set 1.91.1
+          bash ci/paired.sh build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: timers-${{ env.EXPECTED_SHA }}-${{ github.run_attempt }}
+          path: target/timers/
+          if-no-files-found: error
+          retention-days: 7
+  performance:
+    needs: build-timers
+    outputs:
+      digest: ${{ steps.seal.outputs.digest }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: timers-${{ env.EXPECTED_SHA }}-${{ github.run_attempt }}
+          path: target/timers
+      - name: Measure all three series on a fresh runner
+        env:
+          BUILD_DIGEST: ${{ needs.build-timers.outputs.digest }}
+        run: bash ci/paired.sh measure
+      - id: seal
+        run: |
+          mkdir target/results
+          cp target/{paired.json,revisions.txt,control-trace.json} target/results
+          python3 -B ci/gate.py record performance target/results
+          cp target/results/report.json target/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: performance-${{ env.EXPECTED_SHA }}-${{ github.run_attempt }}
+          path: |
+            target/paired.json
+            target/control-trace.json
+            target/revisions.txt
+            target/report.json
+          if-no-files-found: error
+          retention-days: 7
+  platform:
+    outputs:
+      bindings: ${{ steps.bundle.outputs.bindings }}
+      sdk: ${{ steps.seal.outputs.sdk }}
+      digest: ${{ steps.seal.outputs.digest }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - id: seal
+        run: |
+          rustup toolchain install 1.91.1 --profile minimal
+          rustup override set 1.91.1
+          mkdir -p target/platform
+          bash ci/platform.sh | tee target/platform.log
+          grep '^PASS ' target/platform.log > target/platform/platform.log
+          python3 -B ci/gate.py record platform target/platform
+          echo "sdk=$(sha256sum target/android/ferrylight-icloud.aar | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: aar-kit-${{ env.EXPECTED_SHA }}-${{ github.run_attempt }}
+          path: target/aar-kit/
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: aar-emulator-${{ env.EXPECTED_SHA }}-${{ github.run_attempt }}
+          path: target/aar-emulator/
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: android-sdk-${{ env.EXPECTED_SHA }}-${{ github.run_attempt }}
+          path: target/android/
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: platform-${{ env.EXPECTED_SHA }}-${{ github.run_attempt }}
+          path: target/platform/
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: device-kit-${{ env.EXPECTED_SHA }}-${{ github.run_attempt }}
+          path: target/device-kit/
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: emulator-result-${{ env.EXPECTED_SHA }}-${{ github.run_attempt }}
+          path: target/emulator.json
+          if-no-files-found: error
+          retention-days: 7
+      - id: bundle
+        run: |
+          mkdir target/comparison
+          cp target/binding/{host.jar,libprojection_probe.so} target/binding/jvm/{kotlin-stdlib,json,jna}.jar target/comparison/
+          cd target/comparison
+          git rev-parse HEAD > REVISION
+          sha256sum REVISION *.jar *.so > SHA256SUMS
+          echo "bindings=$(sha256sum SHA256SUMS | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: bindings-${{ env.EXPECTED_SHA }}-${{ github.run_attempt }}
+          path: target/comparison/
+          if-no-files-found: error
+          retention-days: 7
+  cross:
+    needs: [platform, build-timers]
+    outputs:
+      digest: ${{ steps.seal.outputs.digest }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: bindings-${{ env.EXPECTED_SHA }}-${{ github.run_attempt }}
+          path: target/comparison
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: timers-${{ env.EXPECTED_SHA }}-${{ github.run_attempt }}
+          path: target/timers
+      - name: Verify and compare all projections on a separate runner
+        env:
+          TIMERS: ${{ needs.build-timers.outputs.digest }}
+          BINDINGS: ${{ needs.platform.outputs.bindings }}
+        run: |
+          echo "$TIMERS  target/timers/SHA256SUMS" | sha256sum -c -
+          echo "$BINDINGS  target/comparison/SHA256SUMS" | sha256sum -c -
+          (cd target/timers && sha256sum -c SHA256SUMS)
+          (cd target/comparison && sha256sum -c SHA256SUMS)
+          test "$(sed -n '2p' target/timers/revisions.txt)" = "$EXPECTED_SHA"
+          test "$(cat target/comparison/REVISION)" = "$EXPECTED_SHA"
+          install -m 700 target/timers/candidate target/comparison/
+          mkdir target/cross
+          bash ci/reference.sh compare
+      - id: seal
+        run: python3 -B ci/gate.py record cross target/cross
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: cross-${{ env.EXPECTED_SHA }}-${{ github.run_attempt }}
+          path: target/cross/
+          if-no-files-found: error
+          retention-days: 7
+  jvm-scan:
+    outputs:
+      digest: ${{ steps.seal.outputs.digest }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - run: |
+          rustup toolchain install 1.91.1 --profile minimal
+          rustup override set 1.91.1
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'platforms;android-35'
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
+        with:
+          languages: java-kotlin
+          build-mode: manual
+          queries: security-extended
+      - run: bash ci/binding/build.sh scan
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
+        with:
+          output: ${{ runner.temp }}/scan/sarif
+          upload: never
+          upload-database: false
+      - id: seal
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p target/jvm-scan
+          if ! python3 -B ci/security.py "$RUNNER_TEMP/scan" target/jvm-scan/jvm.json jvm; then
+            if test -s target/blocked/blocked.json; then
+              node ci/reconcile.cjs "$RUNNER_TEMP/scan/sarif" target/blocked/blocked.json
+            fi
+            exit 1
+          fi
+          node ci/reconcile.cjs "$RUNNER_TEMP/scan/sarif" target/jvm-scan/jvm.json
+          python3 -B ci/gate.py record jvm-scan target/jvm-scan
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: jvm-scan-${{ env.EXPECTED_SHA }}-${{ github.run_attempt }}
+          path: target/jvm-scan/
+          if-no-files-found: error
+          retention-days: 7
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: blocked-jvm-${{ env.EXPECTED_SHA }}-${{ github.run_attempt }}
+          path: |
+            target/blocked/*.sarif
+            target/blocked/blocked.json
+            target/blocked/reconciliation.json
+          if-no-files-found: warn
+          retention-days: 7
+  security:
+    outputs:
+      digest: ${{ steps.seal.outputs.digest }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - run: |
+          rustup toolchain install 1.91.1 --profile minimal
+          rustup override set 1.91.1
+          export SECURITY_DIR="$RUNNER_TEMP/scan"
+          mkdir -p "$SECURITY_DIR" target/security
+          bash ci/secrets.sh
+          bash ci/dependencies.sh
+      - id: codeql
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
+        with:
+          languages: rust,python,javascript-typescript,actions
+          build-mode: none
+          queries: security-extended
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
+        with:
+          output: ${{ runner.temp }}/scan/sarif
+          upload: never
+          upload-database: false
+      - name: Check isolated password hashing positive control
+        env:
+          CODEQL: ${{ steps.codeql.outputs.codeql-path }}
+        run: bash ci/hash-control.sh
+      - id: seal
+        if: ${{ !cancelled() }}
+        run: |
+          if ! python3 -B ci/security.py "$RUNNER_TEMP/scan" target/security/security.json; then
+            if test -s target/blocked/blocked.json; then
+              node ci/reconcile.cjs "$RUNNER_TEMP/scan/sarif" target/blocked/blocked.json
+            fi
+            exit 1
+          fi
+          node ci/reconcile.cjs "$RUNNER_TEMP/scan/sarif" target/security/security.json
+          python3 -B ci/gate.py record security target/security
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: security-${{ env.EXPECTED_SHA }}-${{ github.run_attempt }}
+          path: target/security/
+          if-no-files-found: error
+          retention-days: 7
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: blocked-security-${{ env.EXPECTED_SHA }}-${{ github.run_attempt }}
+          path: |
+            target/blocked/*.sarif
+            target/blocked/blocked.json
+            target/blocked/reconciliation.json
+          if-no-files-found: warn
+          retention-days: 7
+  delivery:
+    needs: [preview, platform]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: preview-${{ env.EXPECTED_SHA }}-${{ github.run_attempt }}
+          path: installed
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: android-sdk-${{ env.EXPECTED_SHA }}-${{ github.run_attempt }}
+          path: sdk
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: platform-${{ env.EXPECTED_SHA }}-${{ github.run_attempt }}
+          path: platform
+      - name: Require installed product coverage beyond regression results
+        run: python3 -B ci/delivery.py
+        env:
+          PRODUCERS: ${{ toJSON(needs) }}
+  release-contract:
+    if: always()
+    needs: [preview, performance, platform, security, cross, jvm-scan, delivery]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          path: evidence
+          pattern: '*-${{ env.EXPECTED_SHA }}-${{ github.run_attempt }}'
+      - run: python3 -B ci/gate.py
+        if: always()
+        env:
+          SECURITY_REVIEWER_ID: ${{ vars.SECURITY_REVIEWER_ID }}
+          PRODUCERS: ${{ toJSON(needs) }}

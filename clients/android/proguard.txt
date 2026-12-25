@@ -1,0 +1,2 @@
+-keep class uniffi.projection_probe.** { *; }
+-keep class com.sun.jna.** { *; }

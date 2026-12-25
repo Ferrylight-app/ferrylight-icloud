@@ -1,0 +1,1227 @@
+{
+  "source": "6cc05a48c0224d1d80d6fbcc3aee131a13fba2af",
+  "rows": [
+    {
+      "args": [
+        "--help"
+      ],
+      "run": {
+        "execution": "f53dd263778ef7af659fb89bd2bf6b58",
+        "argv": "52a5f911ec69a2a984b9b8ea7e8197433ec1c3c44486b99c47ff36516fa53ad5",
+        "inputs": "e6845188b1d2aebdf19d13c1613d7a49b5806a7fe336ec775fa182b36719bbc1",
+        "flags": [
+          "--help"
+        ]
+      },
+      "result": {
+        "code": 0,
+        "out": "528371cbf738aa4e7a5baa71f9b330afb7e8ba78fe4b08c285598a70469b5c6a",
+        "err": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [],
+      "run": {
+        "execution": "ea9b08297fbb7b69b86a86b67f0be63b",
+        "argv": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+        "inputs": "e6845188b1d2aebdf19d13c1613d7a49b5806a7fe336ec775fa182b36719bbc1",
+        "flags": []
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "33d81d4f2c2e7ebfc14b0e9bcf61972bcbcb040aed8cbbfb8538029e8b72a998",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "unknown"
+      ],
+      "run": {
+        "execution": "f9509fb9d126777469edd2de450ec347",
+        "argv": "a69f50eee46e418afc253e05b3768b9e53f8c2beb44287e16aea3f2de18b700f",
+        "inputs": "e6845188b1d2aebdf19d13c1613d7a49b5806a7fe336ec775fa182b36719bbc1",
+        "flags": []
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "33d81d4f2c2e7ebfc14b0e9bcf61972bcbcb040aed8cbbfb8538029e8b72a998",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "session"
+      ],
+      "run": {
+        "execution": "3844ae67fc66aa0b230487624dc112e0",
+        "argv": "a1a38d79061041fb30ff7eff49222aecbf14a4933a88d1be6cf03cdf1c14f953",
+        "inputs": "e6845188b1d2aebdf19d13c1613d7a49b5806a7fe336ec775fa182b36719bbc1",
+        "flags": []
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "958582a6d0f4e2f572ed909368db27029cc2570c6ae05d74e72197a4dc60b839",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "session",
+        "other"
+      ],
+      "run": {
+        "execution": "0f947f9ff1576d379b426f6119b278b9",
+        "argv": "5c811d67353ea3b50ac73045b6d3537aa2d517cdb0a418ce73b4f607c6c0eb6c",
+        "inputs": "e6845188b1d2aebdf19d13c1613d7a49b5806a7fe336ec775fa182b36719bbc1",
+        "flags": []
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "958582a6d0f4e2f572ed909368db27029cc2570c6ae05d74e72197a4dc60b839",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "session",
+        "login"
+      ],
+      "run": {
+        "execution": "26f87485394fdc2e4c28c3e7c83912f8",
+        "argv": "f751acc60e53b5e45519cc1e68697b9b940eedb37a4382551c6e901023ea28e3",
+        "inputs": "e6845188b1d2aebdf19d13c1613d7a49b5806a7fe336ec775fa182b36719bbc1",
+        "flags": []
+      },
+      "result": {
+        "code": 1,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "79974cedfe915b2c43a6165b669fb6ab0071187954f343c7ec77834315f1d32c",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "session",
+        "login",
+        "x"
+      ],
+      "run": {
+        "execution": "159ec2075ae95e51f07a42b6667080d1",
+        "argv": "717db8b66a68f17a291ec783f915c783b181bfbf799b4a422742552e9be25865",
+        "inputs": "e6845188b1d2aebdf19d13c1613d7a49b5806a7fe336ec775fa182b36719bbc1",
+        "flags": []
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "958582a6d0f4e2f572ed909368db27029cc2570c6ae05d74e72197a4dc60b839",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "contract-check"
+      ],
+      "run": {
+        "execution": "b689ea1f30242b3ddd819285886607c9",
+        "argv": "04b576d6e12dd4ab7b3761a310b6ab05b757106b70588cd218d75bbb71b69974",
+        "inputs": "e6845188b1d2aebdf19d13c1613d7a49b5806a7fe336ec775fa182b36719bbc1",
+        "flags": []
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "0e1e3be3784310addff1f4c6369a12523637854657d6c3113bf1755c5024b4a1",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "contract-check",
+        "--upload",
+        "missing"
+      ],
+      "run": {
+        "execution": "d66433021ac046d3a7f9a8837bcebfc2",
+        "argv": "8dffe2e74d7d18a75f086267a050bdb172193163471ea532f823093020126deb",
+        "inputs": "e6845188b1d2aebdf19d13c1613d7a49b5806a7fe336ec775fa182b36719bbc1",
+        "flags": [
+          "--upload"
+        ]
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "0e1e3be3784310addff1f4c6369a12523637854657d6c3113bf1755c5024b4a1",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "login"
+      ],
+      "run": {
+        "execution": "bd3c6f01486a524e2cfebb9d1b5e2cfd",
+        "argv": "88fbbe5dbccc3d7bd09351e54df0da56a9de285cd196d6cd418c984762ae904c",
+        "inputs": "e6845188b1d2aebdf19d13c1613d7a49b5806a7fe336ec775fa182b36719bbc1",
+        "flags": []
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "33d81d4f2c2e7ebfc14b0e9bcf61972bcbcb040aed8cbbfb8538029e8b72a998",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "live-check"
+      ],
+      "run": {
+        "execution": "a2e7badcc0eea2ad0add1cb561b4557b",
+        "argv": "a7ac330fd75d34b68ce35b53bc5398e08eb43ff27d27f5bf20135faea700debf",
+        "inputs": "e6845188b1d2aebdf19d13c1613d7a49b5806a7fe336ec775fa182b36719bbc1",
+        "flags": []
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "72786751cfa20b666053486852a13a5040eb0f433c9d8e7d94f73bf91044f2a1",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "live-check",
+        "--storage"
+      ],
+      "run": {
+        "execution": "3b175fd4dea79ac6742a0803a1621de7",
+        "argv": "effcbb7bafe26df7044da9374d0b8f10d74849a6a4793382cbe5e40c28e10627",
+        "inputs": "e6845188b1d2aebdf19d13c1613d7a49b5806a7fe336ec775fa182b36719bbc1",
+        "flags": [
+          "--storage"
+        ]
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "72786751cfa20b666053486852a13a5040eb0f433c9d8e7d94f73bf91044f2a1",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "live-check",
+        "--albums"
+      ],
+      "run": {
+        "execution": "92f4373a17728bbc9fe9e8ff8eb7ca65",
+        "argv": "9e230c83362cf89a9c26c0dd77ed7401ef81ed9103b0d7d29bc6e44d826805da",
+        "inputs": "e6845188b1d2aebdf19d13c1613d7a49b5806a7fe336ec775fa182b36719bbc1",
+        "flags": [
+          "--albums"
+        ]
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "72786751cfa20b666053486852a13a5040eb0f433c9d8e7d94f73bf91044f2a1",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "live-check",
+        "--people"
+      ],
+      "run": {
+        "execution": "8ff35ed6d77666b7570c9aaf8ae59a50",
+        "argv": "7b9b4068801dff5adce6c820df0288f5a3dd7ff089d5c0a49fe22ce98feba1d6",
+        "inputs": "e6845188b1d2aebdf19d13c1613d7a49b5806a7fe336ec775fa182b36719bbc1",
+        "flags": [
+          "--people"
+        ]
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "72786751cfa20b666053486852a13a5040eb0f433c9d8e7d94f73bf91044f2a1",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "live-check",
+        "--relogin"
+      ],
+      "run": {
+        "execution": "d6a8141df833b47b309236f5d81a5058",
+        "argv": "825b3024cf42b656dbcb465e38b0ab420fb709f7f36883019d253c4f35f9c525",
+        "inputs": "e6845188b1d2aebdf19d13c1613d7a49b5806a7fe336ec775fa182b36719bbc1",
+        "flags": [
+          "--relogin"
+        ]
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "72786751cfa20b666053486852a13a5040eb0f433c9d8e7d94f73bf91044f2a1",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "live-check",
+        "--bad"
+      ],
+      "run": {
+        "execution": "f5d86206a8091d08c93a0ca77295dfff",
+        "argv": "f348519b432a784a5a1dc27a24f954f7e0a57fe7a12dc199322e424e56b2c47f",
+        "inputs": "e6845188b1d2aebdf19d13c1613d7a49b5806a7fe336ec775fa182b36719bbc1",
+        "flags": [
+          "--bad"
+        ]
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "33d81d4f2c2e7ebfc14b0e9bcf61972bcbcb040aed8cbbfb8538029e8b72a998",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "fixtures"
+      ],
+      "run": {
+        "execution": "d20f69019829f0215a47f79bb0887ae9",
+        "argv": "90ba456563684cf86be1992b6fb92982edb4bb94db8d5ece9dd5be0a2af973dc",
+        "inputs": "e6845188b1d2aebdf19d13c1613d7a49b5806a7fe336ec775fa182b36719bbc1",
+        "flags": []
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "33d81d4f2c2e7ebfc14b0e9bcf61972bcbcb040aed8cbbfb8538029e8b72a998",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "--version"
+      ],
+      "run": {
+        "execution": "250987c8036e3b354ef6d00cf704e323",
+        "argv": "9fdf2694b9ead23bc82a47690dfe436e0ea7fcc138ce85ef7d6d71d4521f6232",
+        "inputs": "e6845188b1d2aebdf19d13c1613d7a49b5806a7fe336ec775fa182b36719bbc1",
+        "flags": [
+          "--version"
+        ]
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "33d81d4f2c2e7ebfc14b0e9bcf61972bcbcb040aed8cbbfb8538029e8b72a998",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "help"
+      ],
+      "run": {
+        "execution": "e9925ca8756f89a55103bffd62e348e6",
+        "argv": "74f8312970e9821704bd07532d09292a2d109ed9dc0fefbc3c9118831558e0c2",
+        "inputs": "e6845188b1d2aebdf19d13c1613d7a49b5806a7fe336ec775fa182b36719bbc1",
+        "flags": []
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "33d81d4f2c2e7ebfc14b0e9bcf61972bcbcb040aed8cbbfb8538029e8b72a998",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "-h"
+      ],
+      "run": {
+        "execution": "cf5a0c3ba83d2f44be34c345e994af6b",
+        "argv": "6ed6f8317776684afdc0648cbd27e251ad1f7514d47aa774b0e48c00abe20f6f",
+        "inputs": "e6845188b1d2aebdf19d13c1613d7a49b5806a7fe336ec775fa182b36719bbc1",
+        "flags": [
+          "-h"
+        ]
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "33d81d4f2c2e7ebfc14b0e9bcf61972bcbcb040aed8cbbfb8538029e8b72a998",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "session",
+        "--help"
+      ],
+      "run": {
+        "execution": "c354a411353ec15293314c3dc5c211a5",
+        "argv": "63b7511bfc333eac2f1ccad2aa14888731bfc6e5a82b11d61adbb4e1d1c996bd",
+        "inputs": "e6845188b1d2aebdf19d13c1613d7a49b5806a7fe336ec775fa182b36719bbc1",
+        "flags": [
+          "--help"
+        ]
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "958582a6d0f4e2f572ed909368db27029cc2570c6ae05d74e72197a4dc60b839",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "session",
+        "status"
+      ],
+      "run": {
+        "execution": "860bf7c6c96b0a332d9004547f4204a0",
+        "argv": "4e55dff74b5f190b5d2e368475ad7dd25f2eff20d0b7edfef7c9523dccdd0ec3",
+        "inputs": "e6845188b1d2aebdf19d13c1613d7a49b5806a7fe336ec775fa182b36719bbc1",
+        "flags": []
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "958582a6d0f4e2f572ed909368db27029cc2570c6ae05d74e72197a4dc60b839",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "session",
+        "login",
+        "--help"
+      ],
+      "run": {
+        "execution": "37b696240175252d315dba1be33be787",
+        "argv": "bc09ac59f212703cbabaa192037054fd6a5a27346c4f655924188e1173313c9e",
+        "inputs": "e6845188b1d2aebdf19d13c1613d7a49b5806a7fe336ec775fa182b36719bbc1",
+        "flags": [
+          "--help"
+        ]
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "958582a6d0f4e2f572ed909368db27029cc2570c6ae05d74e72197a4dc60b839",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "live-check",
+        "--help"
+      ],
+      "run": {
+        "execution": "1b2fada1173e6669cc5e92bd629afe68",
+        "argv": "8cbd4dcb92df0cef25df639268dc4b090304299e124ac160209025bc1d7de0fa",
+        "inputs": "e6845188b1d2aebdf19d13c1613d7a49b5806a7fe336ec775fa182b36719bbc1",
+        "flags": [
+          "--help"
+        ]
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "33d81d4f2c2e7ebfc14b0e9bcf61972bcbcb040aed8cbbfb8538029e8b72a998",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "contract-check",
+        "--help"
+      ],
+      "run": {
+        "execution": "48a7c674dc5168c8d84bc7176f23226f",
+        "argv": "24f32a7264c9401e37b434e53d496390106961800715e621bae2134d4e3c5289",
+        "inputs": "e6845188b1d2aebdf19d13c1613d7a49b5806a7fe336ec775fa182b36719bbc1",
+        "flags": [
+          "--help"
+        ]
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "0e1e3be3784310addff1f4c6369a12523637854657d6c3113bf1755c5024b4a1",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "contract-check",
+        "--session",
+        "missing"
+      ],
+      "run": {
+        "execution": "2c1be6b8907ca146358d1d09a5d76271",
+        "argv": "bfc6c882e8f7c4e4b17c0502f527dd44bec566032e96d0f9f3758830511ca10d",
+        "inputs": "e6845188b1d2aebdf19d13c1613d7a49b5806a7fe336ec775fa182b36719bbc1",
+        "flags": [
+          "--session"
+        ]
+      },
+      "result": {
+        "code": 4,
+        "out": "328b2c850fb9e6b1f680b15f429017fc28a2f97fe1b5a6cfa4288d3350bfcdcd",
+        "err": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "live-check",
+        "--write",
+        "out"
+      ],
+      "run": {
+        "execution": "9428a93be8f11623b776b84fe1825610",
+        "argv": "68ff310cc4be5ba33403b62b1a16e37ac623e5b327b9b486d9536b8371712a5c",
+        "inputs": "e6845188b1d2aebdf19d13c1613d7a49b5806a7fe336ec775fa182b36719bbc1",
+        "flags": [
+          "--write"
+        ]
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "33d81d4f2c2e7ebfc14b0e9bcf61972bcbcb040aed8cbbfb8538029e8b72a998",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "live-check",
+        "--storage",
+        "x"
+      ],
+      "run": {
+        "execution": "6e5e43376ba097c74873c40e08f71a2a",
+        "argv": "b2d6bfc33b088d97dec37004de47f4c58b250684b177f93966bf36fa10a53ed1",
+        "inputs": "e6845188b1d2aebdf19d13c1613d7a49b5806a7fe336ec775fa182b36719bbc1",
+        "flags": [
+          "--storage"
+        ]
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "33d81d4f2c2e7ebfc14b0e9bcf61972bcbcb040aed8cbbfb8538029e8b72a998",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "login",
+        "missing"
+      ],
+      "run": {
+        "execution": "567ca5e9fa3fceb2db9e644a68bd0e3f",
+        "argv": "20e6f73e8c8acf65b4d957fc872094769a9ee1b91d29dc27c4ab40efea270665",
+        "inputs": "e6845188b1d2aebdf19d13c1613d7a49b5806a7fe336ec775fa182b36719bbc1",
+        "flags": []
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "72786751cfa20b666053486852a13a5040eb0f433c9d8e7d94f73bf91044f2a1",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "live-check",
+        "--albums",
+        "--people"
+      ],
+      "run": {
+        "execution": "a59d2a0496913e6ba7792b1fe91bbc92",
+        "argv": "34d4653b4052a6251113eae6179988b5d9e409289506528a4360b379639239e6",
+        "inputs": "e6845188b1d2aebdf19d13c1613d7a49b5806a7fe336ec775fa182b36719bbc1",
+        "flags": [
+          "--albums",
+          "--people"
+        ]
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "33d81d4f2c2e7ebfc14b0e9bcf61972bcbcb040aed8cbbfb8538029e8b72a998",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "live-check",
+        "--relogin",
+        "--storage"
+      ],
+      "run": {
+        "execution": "8f179f72cd93f0cf0a743019d3b3c0eb",
+        "argv": "10c589db8f066bccd7ac6c47d9ffb68b0f69b982381fac68d5f141bce5f3da96",
+        "inputs": "e6845188b1d2aebdf19d13c1613d7a49b5806a7fe336ec775fa182b36719bbc1",
+        "flags": [
+          "--relogin",
+          "--storage"
+        ]
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "33d81d4f2c2e7ebfc14b0e9bcf61972bcbcb040aed8cbbfb8538029e8b72a998",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "session",
+        "logout"
+      ],
+      "run": {
+        "execution": "14fa44bb4bb6f23c7a57d37511c57fb2",
+        "argv": "f21ac96d0e3ac4cf867b546e1ab142f14e8cc98284ce90d5421d1a29b757c3e6",
+        "inputs": "e6845188b1d2aebdf19d13c1613d7a49b5806a7fe336ec775fa182b36719bbc1",
+        "flags": []
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "958582a6d0f4e2f572ed909368db27029cc2570c6ae05d74e72197a4dc60b839",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "contract-check",
+        "--session",
+        "missing",
+        "--upload",
+        "missing"
+      ],
+      "run": {
+        "execution": "c47ddd42eff57fa3d3874ef6718735ec",
+        "argv": "e9f25ababfac8120e451d36d427fd9b79a858bbe7ac295506c07d72ee3baaf34",
+        "inputs": "e6845188b1d2aebdf19d13c1613d7a49b5806a7fe336ec775fa182b36719bbc1",
+        "flags": [
+          "--session",
+          "--upload"
+        ]
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "0e1e3be3784310addff1f4c6369a12523637854657d6c3113bf1755c5024b4a1",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "--help",
+        "x"
+      ],
+      "run": {
+        "execution": "f885a6a8451705ca209bd27823fb6457",
+        "argv": "4dd2f1e7d4ccc8786d083d33132d3e3ee83624d5c837b9554f18c2ba7b4e5edb",
+        "inputs": "e6845188b1d2aebdf19d13c1613d7a49b5806a7fe336ec775fa182b36719bbc1",
+        "flags": [
+          "--help"
+        ]
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "33d81d4f2c2e7ebfc14b0e9bcf61972bcbcb040aed8cbbfb8538029e8b72a998",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "live-check",
+        "--timeline"
+      ],
+      "run": {
+        "execution": "85aa02bfe24c724a48224a71549c257d",
+        "argv": "0bcf5f244e171e17704da0eb07497424f5ae6d47cae3cf563f59c2fc8429e22c",
+        "inputs": "e6845188b1d2aebdf19d13c1613d7a49b5806a7fe336ec775fa182b36719bbc1",
+        "flags": [
+          "--timeline"
+        ]
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "33d81d4f2c2e7ebfc14b0e9bcf61972bcbcb040aed8cbbfb8538029e8b72a998",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "live-check",
+        "--upload",
+        "missing"
+      ],
+      "run": {
+        "execution": "6f57833e162a0e4b4d3460c9c04d0f62",
+        "argv": "d2e031284bfc2f809ba6d6016b81db332d19c9a442a5032bfae6b05d323c1e1b",
+        "inputs": "e6845188b1d2aebdf19d13c1613d7a49b5806a7fe336ec775fa182b36719bbc1",
+        "flags": [
+          "--upload"
+        ]
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "33d81d4f2c2e7ebfc14b0e9bcf61972bcbcb040aed8cbbfb8538029e8b72a998",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "live-check",
+        "--album-create"
+      ],
+      "run": {
+        "execution": "e96cb7ed94921b82ff277c0cbe3532b8",
+        "argv": "8c7bd3131d885db8ed44622c69dc9afeba21ba567f513c54815e8acdeb848c79",
+        "inputs": "c4a335446487eb2e5a6ab2023a178426caba7edb10fb7b3af644787a38668b31",
+        "flags": [
+          "--album-create"
+        ]
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "33d81d4f2c2e7ebfc14b0e9bcf61972bcbcb040aed8cbbfb8538029e8b72a998",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "live-check",
+        "--album-create",
+        "f"
+      ],
+      "run": {
+        "execution": "205ae9e44abccf4fdb0393e0feaa57a9",
+        "argv": "39e11c39fe56f1c8524fb4d66e6aabfba2972487ce53f4d40f10eebc0308a994",
+        "inputs": "c4a335446487eb2e5a6ab2023a178426caba7edb10fb7b3af644787a38668b31",
+        "flags": [
+          "--album-create"
+        ]
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "72786751cfa20b666053486852a13a5040eb0f433c9d8e7d94f73bf91044f2a1",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "live-check",
+        "--album-create",
+        "f",
+        "value"
+      ],
+      "run": {
+        "execution": "12bdb92390b3c46f9299e93ef3a63e2d",
+        "argv": "ef38c27692ec28d74a48ac684cc0429c262c507149809b090e1414d59e557cab",
+        "inputs": "c4a335446487eb2e5a6ab2023a178426caba7edb10fb7b3af644787a38668b31",
+        "flags": [
+          "--album-create"
+        ]
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "72786751cfa20b666053486852a13a5040eb0f433c9d8e7d94f73bf91044f2a1",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "live-check",
+        "--album-create",
+        "f",
+        "value",
+        "since"
+      ],
+      "run": {
+        "execution": "d94fcc313b2790f8dbf0ef31270375af",
+        "argv": "b5d91ecb561dc6dd48a18625fd65d730aa3027a9d71bfd6699cb7e20c72e189a",
+        "inputs": "c4a335446487eb2e5a6ab2023a178426caba7edb10fb7b3af644787a38668b31",
+        "flags": [
+          "--album-create"
+        ]
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "72786751cfa20b666053486852a13a5040eb0f433c9d8e7d94f73bf91044f2a1",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "live-check",
+        "--album-create",
+        "f",
+        "value",
+        "since",
+        "extra"
+      ],
+      "run": {
+        "execution": "e87903b3514c80113748ec6261953f39",
+        "argv": "bfb03036727cecd880056c35c5638a428ed1f48c93b2d2868f345bd902483d02",
+        "inputs": "c4a335446487eb2e5a6ab2023a178426caba7edb10fb7b3af644787a38668b31",
+        "flags": [
+          "--album-create"
+        ]
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "72786751cfa20b666053486852a13a5040eb0f433c9d8e7d94f73bf91044f2a1",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "live-check",
+        "--album-create",
+        "empty"
+      ],
+      "run": {
+        "execution": "ce5553d68cff4ade575c41c32e834ce9",
+        "argv": "ed7af53054e0fbd50a422dbdf908552c9aa07c1067c0333ede6d50bc6175eca0",
+        "inputs": "c4a335446487eb2e5a6ab2023a178426caba7edb10fb7b3af644787a38668b31",
+        "flags": [
+          "--album-create"
+        ]
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "72786751cfa20b666053486852a13a5040eb0f433c9d8e7d94f73bf91044f2a1",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "live-check",
+        "--album-create",
+        "empty",
+        "foo"
+      ],
+      "run": {
+        "execution": "6ab67125e94f88d4a8a62f091c45067f",
+        "argv": "879de7215bd3bd80d0b8af4df8931dde191fc063995ed06c4a3bb1964702daaa",
+        "inputs": "c4a335446487eb2e5a6ab2023a178426caba7edb10fb7b3af644787a38668b31",
+        "flags": [
+          "--album-create"
+        ]
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "72786751cfa20b666053486852a13a5040eb0f433c9d8e7d94f73bf91044f2a1",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "live-check",
+        "--album-create",
+        "abc",
+        "--bad"
+      ],
+      "run": {
+        "execution": "cd70c38a593d1223b31ccacdaaea09f5",
+        "argv": "c03b8a8eabb8a84bc2635338360c446c6bd15267b806f578432a74f1f8ef66d9",
+        "inputs": "c4a335446487eb2e5a6ab2023a178426caba7edb10fb7b3af644787a38668b31",
+        "flags": [
+          "--album-create",
+          "--bad"
+        ]
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "72786751cfa20b666053486852a13a5040eb0f433c9d8e7d94f73bf91044f2a1",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "live-check",
+        "--album-add"
+      ],
+      "run": {
+        "execution": "5a45940b825020aeb010c48b49812e95",
+        "argv": "8916b447e0b967b395887f3f5387b214317fd739beff1bba364fc86a1637c2be",
+        "inputs": "c4a335446487eb2e5a6ab2023a178426caba7edb10fb7b3af644787a38668b31",
+        "flags": [
+          "--album-add"
+        ]
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "33d81d4f2c2e7ebfc14b0e9bcf61972bcbcb040aed8cbbfb8538029e8b72a998",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "live-check",
+        "--album-add",
+        "f"
+      ],
+      "run": {
+        "execution": "d4c5ec533785ea364fb66b6a62ecf9b2",
+        "argv": "28cd37917c1da213b6cdff83ce27427bc7030ee531d96c6f2cd39cc28344900c",
+        "inputs": "c4a335446487eb2e5a6ab2023a178426caba7edb10fb7b3af644787a38668b31",
+        "flags": [
+          "--album-add"
+        ]
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "72786751cfa20b666053486852a13a5040eb0f433c9d8e7d94f73bf91044f2a1",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "live-check",
+        "--album-add",
+        "f",
+        "value"
+      ],
+      "run": {
+        "execution": "9a5624b1ca510da9435258a9a48cf0a8",
+        "argv": "a14967f7cdc22be7149f3cb7f85cf5f10cf434cb811cdd10b931a00938fa0c0f",
+        "inputs": "c4a335446487eb2e5a6ab2023a178426caba7edb10fb7b3af644787a38668b31",
+        "flags": [
+          "--album-add"
+        ]
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "72786751cfa20b666053486852a13a5040eb0f433c9d8e7d94f73bf91044f2a1",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "live-check",
+        "--album-add",
+        "f",
+        "value",
+        "since"
+      ],
+      "run": {
+        "execution": "6361586ef877f7ac48b0c894da0b0331",
+        "argv": "58b61f71689a234a4be22e9542abe34800fb652891e4f7b0ee2217fae8abd97c",
+        "inputs": "c4a335446487eb2e5a6ab2023a178426caba7edb10fb7b3af644787a38668b31",
+        "flags": [
+          "--album-add"
+        ]
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "72786751cfa20b666053486852a13a5040eb0f433c9d8e7d94f73bf91044f2a1",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "live-check",
+        "--album-add",
+        "f",
+        "value",
+        "since",
+        "extra"
+      ],
+      "run": {
+        "execution": "06ad689d7ff180ef25d65842c3016969",
+        "argv": "b725d09d45c7ed28cd1786e6b903c4956ffc9ec895088f8f60eaf3ecbf82d187",
+        "inputs": "c4a335446487eb2e5a6ab2023a178426caba7edb10fb7b3af644787a38668b31",
+        "flags": [
+          "--album-add"
+        ]
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "72786751cfa20b666053486852a13a5040eb0f433c9d8e7d94f73bf91044f2a1",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "live-check",
+        "--album-add",
+        "empty"
+      ],
+      "run": {
+        "execution": "17c0759a57631df81c995f198b4d82c4",
+        "argv": "9848dd74887aa318c8ee6cc8ecceff632f09baca2a2960b2fa74d1fea81c775d",
+        "inputs": "c4a335446487eb2e5a6ab2023a178426caba7edb10fb7b3af644787a38668b31",
+        "flags": [
+          "--album-add"
+        ]
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "72786751cfa20b666053486852a13a5040eb0f433c9d8e7d94f73bf91044f2a1",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "live-check",
+        "--album-add",
+        "empty",
+        "foo"
+      ],
+      "run": {
+        "execution": "39e94dce8ff354dc5d1bfbdac5a73077",
+        "argv": "32ffb5ca654b53af0558de04b8f63250fcd1ce9c8189202a5e576fa632105831",
+        "inputs": "c4a335446487eb2e5a6ab2023a178426caba7edb10fb7b3af644787a38668b31",
+        "flags": [
+          "--album-add"
+        ]
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "72786751cfa20b666053486852a13a5040eb0f433c9d8e7d94f73bf91044f2a1",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "live-check",
+        "--album-add",
+        "abc",
+        "--bad"
+      ],
+      "run": {
+        "execution": "84fb8287cf3bea5f6d18a852b9e032cd",
+        "argv": "ada8ae5e44ddaf0a6a32c9ed04ac3d1a2dc4989defc5994496915cbaa83a76f3",
+        "inputs": "c4a335446487eb2e5a6ab2023a178426caba7edb10fb7b3af644787a38668b31",
+        "flags": [
+          "--album-add",
+          "--bad"
+        ]
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "72786751cfa20b666053486852a13a5040eb0f433c9d8e7d94f73bf91044f2a1",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "live-check",
+        "--write"
+      ],
+      "run": {
+        "execution": "00f61ee46b855acdbef8ca2006ac684f",
+        "argv": "52f1d78296c9feee3de7eb17a7988e364b948e843d9009f6eb27c20927e5047e",
+        "inputs": "c4a335446487eb2e5a6ab2023a178426caba7edb10fb7b3af644787a38668b31",
+        "flags": [
+          "--write"
+        ]
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "33d81d4f2c2e7ebfc14b0e9bcf61972bcbcb040aed8cbbfb8538029e8b72a998",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "live-check",
+        "--write",
+        "f"
+      ],
+      "run": {
+        "execution": "edc74a1cd24f235d41e5a18926f7b747",
+        "argv": "680efe5b55ac53cb6ceeba4c27e7126da502b0e872b4dcda7e95c09a4e6af872",
+        "inputs": "c4a335446487eb2e5a6ab2023a178426caba7edb10fb7b3af644787a38668b31",
+        "flags": [
+          "--write"
+        ]
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "33d81d4f2c2e7ebfc14b0e9bcf61972bcbcb040aed8cbbfb8538029e8b72a998",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "live-check",
+        "--write",
+        "f",
+        "value"
+      ],
+      "run": {
+        "execution": "859b1a29ba8e3054baf992bc21d7075c",
+        "argv": "8fa8a0acf69a08f1cb12e6f2597f1831e28f916e0d038dd60adb2ac20d839cde",
+        "inputs": "c4a335446487eb2e5a6ab2023a178426caba7edb10fb7b3af644787a38668b31",
+        "flags": [
+          "--write"
+        ]
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "33d81d4f2c2e7ebfc14b0e9bcf61972bcbcb040aed8cbbfb8538029e8b72a998",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "live-check",
+        "--write",
+        "f",
+        "value",
+        "since"
+      ],
+      "run": {
+        "execution": "29fec22c9d1d764c01ff433248bb8d4a",
+        "argv": "87ae19472fabbcc0776b4c214bc0d44bda7d51775564d5888b9592233099ea44",
+        "inputs": "c4a335446487eb2e5a6ab2023a178426caba7edb10fb7b3af644787a38668b31",
+        "flags": [
+          "--write"
+        ]
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "33d81d4f2c2e7ebfc14b0e9bcf61972bcbcb040aed8cbbfb8538029e8b72a998",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "live-check",
+        "--write",
+        "f",
+        "value",
+        "since",
+        "extra"
+      ],
+      "run": {
+        "execution": "c9aa5c6f044ee6fc02781d8e0367df5d",
+        "argv": "ad6bad4858194a4f3735e0eadebe86de1359fac9ae4bd81a0a56de1630af43c5",
+        "inputs": "c4a335446487eb2e5a6ab2023a178426caba7edb10fb7b3af644787a38668b31",
+        "flags": [
+          "--write"
+        ]
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "33d81d4f2c2e7ebfc14b0e9bcf61972bcbcb040aed8cbbfb8538029e8b72a998",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "live-check",
+        "--write",
+        "empty"
+      ],
+      "run": {
+        "execution": "045c025ee7dfd9cdc34106931b615765",
+        "argv": "46c02e0a8a324c7eb09e506000c67a84aa2cc81dc823e8f20555b6e0d1811879",
+        "inputs": "c4a335446487eb2e5a6ab2023a178426caba7edb10fb7b3af644787a38668b31",
+        "flags": [
+          "--write"
+        ]
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "72786751cfa20b666053486852a13a5040eb0f433c9d8e7d94f73bf91044f2a1",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "live-check",
+        "--write",
+        "empty",
+        "foo"
+      ],
+      "run": {
+        "execution": "1663a03fee7c40d956d4b0313bc107d2",
+        "argv": "ba9753c772876276c52059fcc118b9aa5572b9c3850925eb543185fc7bf7d5b1",
+        "inputs": "c4a335446487eb2e5a6ab2023a178426caba7edb10fb7b3af644787a38668b31",
+        "flags": [
+          "--write"
+        ]
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "33d81d4f2c2e7ebfc14b0e9bcf61972bcbcb040aed8cbbfb8538029e8b72a998",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    },
+    {
+      "args": [
+        "live-check",
+        "--write",
+        "abc",
+        "--bad"
+      ],
+      "run": {
+        "execution": "50baf7ce81ac3a32991fdf306ab3d572",
+        "argv": "7ee3716dce9953f2160cca38bbc4a49ebe2bddaff4104fbeb90e3c25ce7125da",
+        "inputs": "c4a335446487eb2e5a6ab2023a178426caba7edb10fb7b3af644787a38668b31",
+        "flags": [
+          "--write",
+          "--bad"
+        ]
+      },
+      "result": {
+        "code": 2,
+        "out": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "err": "33d81d4f2c2e7ebfc14b0e9bcf61972bcbcb040aed8cbbfb8538029e8b72a998",
+        "effects": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+      }
+    }
+  ]
+}

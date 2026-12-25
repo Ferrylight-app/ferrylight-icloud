@@ -1,0 +1,102 @@
+{
+  "libraries": [
+    {
+      "zone": "PrimarySync",
+      "indexed": false,
+      "pages": []
+    },
+    {
+      "zone": "SharedSync-test",
+      "indexed": true,
+      "pages": [
+        {
+          "zone": "SharedSync-test",
+          "status": 200,
+          "cursor": null,
+          "next": "p2",
+          "base": null,
+          "token": null,
+          "changes": [
+            {
+              "id": "a",
+              "kind": "image",
+              "master": {
+                "resOriginalRes": {
+                  "value": {
+                    "size": 8,
+                    "sha256": "5c7ee2074b65853f71fc5a01ce194ff26deedf6daacdb715c6beefdfd3f31b35"
+                  }
+                },
+                "resOriginalVidComplRes": {
+                  "value": {
+                    "size": 3,
+                    "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+                  }
+                }
+              },
+              "asset": {
+                "resOriginalRes": {
+                  "value": {
+                    "size": 3,
+                    "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "zone": "SharedSync-test",
+          "status": 200,
+          "cursor": "p2",
+          "next": null,
+          "base": null,
+          "token": "t1",
+          "changes": [
+            {
+              "id": "b",
+              "kind": "video",
+              "master": {
+                "resOriginalRes": {
+                  "value": {
+                    "size": 3,
+                    "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+                  }
+                }
+              },
+              "asset": {}
+            }
+          ]
+        },
+        {
+          "zone": "SharedSync-test",
+          "status": 200,
+          "cursor": null,
+          "next": null,
+          "base": "t1",
+          "token": "t2",
+          "changes": [
+            {
+              "id": "b",
+              "deleted": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "responses": [
+    {
+      "status": 200,
+      "offset": 0,
+      "total": 3,
+      "body": "a"
+    },
+    {
+      "status": 206,
+      "offset": 1,
+      "total": 3,
+      "body": "bc"
+    }
+  ]
+}
