@@ -395,6 +395,46 @@ class Evidence(unittest.TestCase):
             with self.assertRaises(ValueError):
                 retention_proof(bad)
 
+    def test_literal_forms_need_independent_complete_sequences(self):
+        from option_fresh import check_form
+        pinned = ["init", "complete", "accountLogin/com", "auth", "PUT-code", "POST-code", "trust", "accountLogin/com"]
+        installed = [["POST", "init", 200], ["POST", "complete", 409], ["POST", "accountLogin", 200],
+                     ["PUT", "securitycode", 200], ["POST", "securitycode", 200], ["GET", "trust", 200],
+                     ["POST", "accountLogin", 200]]
+        for reference, full in ((True, pinned), (False, installed)):
+            partial = full[:-1]
+            for form in ("base", 0, 1, 2):
+                check_form(form, 0, full, reference, full)
+                with self.assertRaisesRegex(AssertionError, "^invalid form schema$"):
+                    check_form(form, 0, full, int(reference), full)
+                with self.assertRaisesRegex(AssertionError, f"^FRESH_FORM {form} ok short {len(partial)}$"):
+                    check_form(form, 0, partial, reference, partial)
+                with self.assertRaisesRegex(AssertionError, f"^FRESH_FORM {form} exit1 match -$"):
+                    check_form(form, 1, full, reference, full)
+                if form != "base":
+                    with self.assertRaises(AssertionError):
+                        check_form(form, 0, full, reference, partial)
+
+        for i, event in enumerate(installed):
+            changed = copy.deepcopy(installed)
+            changed[i][2] = float(event[2])
+            for form in ("base", 0, 1, 2):
+                reason = f"^FRESH_FORM {form} ok different {i}$"
+                with self.assertRaisesRegex(AssertionError, reason):
+                    check_form(form, 0, changed, False, changed)
+                if form != "base":
+                    with self.assertRaisesRegex(AssertionError, reason):
+                        check_form(form, 0, installed, False, changed)
+                    with self.assertRaisesRegex(AssertionError, reason):
+                        check_form(form, 0, changed, False, installed)
+
+        frame = b'  File "/private/tests/option_fresh.py", line 80, in check_form\n'
+        marker = b"AssertionError: FRESH_FORM base exit1 short 2\n"
+        for site in (reference_site, failure_site):
+            self.assertTrue(site(frame+marker).endswith(", form base status exit1 sequence short first 2"))
+            for bad in (marker*2, marker.replace(b"2", b"9"), marker.replace(b"2", b"2::error::private")):
+                self.assertEqual(site(frame+bad), site(frame))
+
     def test_reference_diagnostics_cannot_echo_untrusted_strings(self):
         message=(b"helper password\nHELPER_FETCH 2 mirrors.edge.kernel.org 35\n"
                  b"HELPER_FETCH 3 other.invalid 35\nHELPER_FETCH 2 archive.ubuntu.com 35::error::token\n"

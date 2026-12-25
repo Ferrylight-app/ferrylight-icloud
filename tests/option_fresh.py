@@ -71,6 +71,40 @@ def check_pipe(p,credential):
     raise RuntimeError("no live password-stdin command observed")
 
 
+def check_form(index, status, actual, pinned, original=None):
+    from stream_capture import same
+
+    if type(pinned) is not bool:
+        raise AssertionError("invalid form schema")
+    if index != "base" and (type(index) is not int or index not in (0, 1, 2)):
+        raise AssertionError("invalid form index")
+    expected = (["init", "complete", "accountLogin/com", "auth", "PUT-code", "POST-code", "trust", "accountLogin/com"]
+                if pinned else [["POST", "init", 200], ["POST", "complete", 409], ["POST", "accountLogin", 200],
+                                ["PUT", "securitycode", 200], ["POST", "securitycode", 200], ["GET", "trust", 200],
+                                ["POST", "accountLogin", 200]])
+    matches = same(actual, expected)
+    if index != "base" and matches:
+        # The alias must also reproduce the original invocation.
+        expected = original
+        matches = same(actual, expected)
+    if type(status) is int and status == 0 and matches:
+        return
+    if type(status) is not int:
+        code = "invalid"
+    elif status < 0:
+        code = "signal"
+    else:
+        code = {0: "ok", 1: "exit1", 2: "exit2"}.get(status, "other")
+    if type(actual) is not list or type(expected) is not list:
+        raise AssertionError(f"FRESH_FORM {index} {code} different 0")
+    sequence = "match" if matches else "different"
+    if len(actual) != len(expected):
+        sequence = "short" if len(actual) < len(expected) else "long"
+    first = "-" if sequence == "match" else next(
+        (i for i, (a, b) in enumerate(zip(actual, expected)) if not same(a, b)), min(len(actual), len(expected)))
+    raise AssertionError(f"FRESH_FORM {index} {code} {sequence} {first}")
+
+
 def collect(report,ca,key,installed=None):
     pinned=installed is None
     if not pinned:
@@ -212,6 +246,7 @@ def collect(report,ca,key,installed=None):
                         assert trace()==row["server"] and guard["status"]==row["status"]
                         row["stdin"]=dict(guard,server=trace())
                     if name=="password" and side==3:
+                        check_form("base", row["status"], row["server"], pinned)
                         # Only a literal sentinel is passed as a parameter. Each
                         # spelling gets fresh storage and a real protocol exchange.
                         j=argv.index("--password")
@@ -228,7 +263,7 @@ def collect(report,ca,key,installed=None):
                             with subprocess.Popen(base+alias,cwd=root,env=env,stdin=subprocess.PIPE,
                                                   stdout=subprocess.PIPE,stderr=subprocess.PIPE) as p:
                                 outcome=observe(p,data=data,confidential=None if pinned else confidential)
-                            assert outcome["status"]==0 and (peer.calls if pinned else trace())==row["server"]
+                            check_form(n, outcome["status"], peer.calls if pinned else trace(), pinned, row["server"])
                         if not pinned:
                             import pty
                             master,slave=pty.openpty()

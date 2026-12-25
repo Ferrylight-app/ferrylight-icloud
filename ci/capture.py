@@ -34,7 +34,17 @@ def failure_site(stderr):
         step += ", stop compiler " + errors[-1].decode()
     elif any(name == "stop_matrix" for name, _ in sites) and b"rustup could not choose a version of rustc" in stderr:
         step += ", rustup selection failed"
-    return "package line " + step + ", frames " + " ".join(f"{name}:{line}" for name,line in sites[-5:])
+    # Only the fixed categories from the failing fresh-form check may escape.
+    forms = re.findall(rb"^AssertionError: FRESH_FORM (base|[012]) (ok|exit1|exit2|other|signal|invalid) "
+                       rb"(match|short|long|different) (-|[0-8])$", stderr, re.MULTILINE)
+    detail = ""
+    if len(forms) == 1 and sites and sites[-1][0] == "option_fresh":
+        index, code, sequence, first = forms[0]
+        if (sequence == b"match") == (first == b"-") and (code, sequence) != (b"ok", b"match"):
+            detail = f", form {index.decode()} status {code.decode()} sequence {sequence.decode()}"
+            if first != b"-":
+                detail += f" first {int(first)}"
+    return "package line " + step + ", frames " + " ".join(f"{name}:{line}" for name,line in sites[-5:]) + detail
 
 
 def reference_site(stderr):
